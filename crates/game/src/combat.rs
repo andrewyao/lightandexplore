@@ -1,0 +1,619 @@
+//! Blows, shots, skills, and what happens when health runs out.
+
+use crate::actor::{Actor, Kind, Status, Striker, Turret};
+use crate::authority::{DOWNED_TICKS, Flight, Goods, Room};
+use crate::beast::Species;
+use crate::geom::{Vec2, facing, yaw_toward};
+use crate::item::{Material, Potion, Reach, ShotLook};
+use crate::model::{ActorId, Body, Event, Input, TICK_HZ, flag};
+use crate::stats::Skill;
+
+/// Damage after defense, before a floor of 1.
+pub fn mitigate(raw: f32, defense: u32) -> f32 {
+    raw * 50.0 / (50.0 + defense as f32)
+}
+
+/// Shield Wall takes this share of a blow.
+const GUARD_TAKES: f32 = 0.35;
+/// Aim assist turns a shot toward a beast this far off the crosshair.
+const ASSIST: f32 = 0.3;
+
+impl Room {
+    /// `striker` hits `target` with `power` times its attack.
+    pub(crate) fn strike(&mut self, s: Striker, target: ActorId, power: f32) {
+        let now = self.now;
+        let roll = self.rng.unit() * 100.0;
+        let spread = self.rng.range(0.85, 1.15);
+        let crit_roll = self.rng.unit() * 100.0;
+        let Some(t) = self.actors.get_mut(&target) else {
+            return;
+        };
+        if !t.alive() || t.friendly() == s.hero {
+            return;
+        }
+        let pos = t.body.pos;
+        if roll < t.dodge() {
+            self.events.push((pos, Event::Dodged { target }));
+            return;
+        }
+        let crit = crit_roll < s.crit;
+        let mut dmg = mitigate(s.attack as f32 * power * spread, t.defense());
+        if crit {
+            dmg *= 1.75;
+        }
+        if t.guard_until > now {
+            dmg *= GUARD_TAKES;
+        }
+        let amount = (dmg.round() as u32).max(1);
+        t.hp = t.hp.saturating_sub(amount);
+        t.hurt_at = now;
+        t.pulse |= flag::HURT;
+        if let Kind::Beast(b) = &mut t.kind
+            && s.hero
+        {
+            // A turret's shots draw the beast to whoever set it.
+            b.target.get_or_insert(s.by);
+        }
+        self.events.push((
+            pos,
+            Event::Hit {
+                target,
+                amount,
+                crit,
+            },
+        ));
+        if self.actors.get(&target).is_some_and(|t| t.hp == 0) {
+            self.felled(target, s.by);
+        }
+    }
+
+    /// `target` ran out of health.
+    fn felled(&mut self, target: ActorId, by: ActorId) {
+        let Some(t) = self.actors.get_mut(&target) else {
+            return;
+        };
+        let pos = t.body.pos;
+        match &t.kind {
+            Kind::Hero(_) => {
+                t.status = Status::Downed {
+                    until: self.now + DOWNED_TICKS,
+                };
+                t.guard_until = 0;
+                self.events.push((pos, Event::Downed { who: target }));
+            }
+            Kind::Turret(_) => {
+                self.actors.remove(&target);
+            }
+            Kind::Beast(b) => {
+                let (species, level, chunk, guards) = (b.species, b.level, b.chunk, b.guards);
+                self.actors.remove(&target);
+                self.events.push((pos, Event::Died { who: target }));
+                let killer = self
+                    .actors
+                    .get(&by)
+                    .and_then(|a| match &a.kind {
+                        Kind::Turret(t) => Some(t.owner),
+                        Kind::Hero(_) => Some(by),
+                        Kind::Beast(_) => None,
+                    })
+                    .unwrap_or(by);
+                self.award(killer, pos, species.spec().xp * u32::from(level));
+                self.drop_beast_loot(species, level, pos);
+                self.beast_gone(chunk, target);
+                if let Some(town) = guards {
+                    self.guardian_fell(town, pos);
+                }
+            }
+        }
+    }
+
+    fn drop_beast_loot(&mut self, species: Species, level: u8, at: Vec2) {
+        let guardian = species == Species::Guardian;
+        if self.rng.chance(0.7) || guardian {
+            let mult = if guardian { 25 } else { 1 };
+            let n = u32::from(level) * (2 + self.rng.below(5) as u32) * mult;
+            self.drop_loot(at, Goods::Gold(n));
+        }
+        if self.rng.chance(0.12) || guardian {
+            let p = match self.rng.below(10) {
+                0..=5 => Potion::Health,
+                6..=8 => Potion::Blood,
+                _ => Potion::Revive,
+            };
+            self.drop_loot(at, Goods::Potion(p));
+        }
+        if species != Species::Fox && self.rng.chance(0.4) {
+            let m = if self.rng.chance(0.6) {
+                Material::Hide
+            } else {
+                Material::Bone
+            };
+            self.drop_loot(at, Goods::Material(m, 1));
+        }
+        let chance = match species {
+            Species::Guardian => 1.0,
+            Species::DireWolf => 0.35,
+            Species::Stag => 0.15,
+            _ => 0.08,
+        };
+        if self.rng.chance(chance) {
+            let goods = self.random_item(level, 1.0);
+            self.drop_loot(at, goods);
+        }
+        if guardian {
+            let goods = self.random_item(level.saturating_add(2), 1.0);
+            self.drop_loot(at, goods);
+        }
+    }
+
+    /// Living beasts near `pos`, nearest first.
+    pub(crate) fn beasts_near(&self, pos: Vec2, reach: f32) -> Vec<(ActorId, f32)> {
+        let mut out: Vec<(ActorId, f32)> = self
+            .actors
+            .values()
+            .filter(|a| a.beast().is_some() && a.alive())
+            .map(|a| (a.id, a.body.pos.distance(pos)))
+            .filter(|(_, d)| *d <= reach)
+            .collect();
+        out.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        out
+    }
+
+    /// Living heroes within `reach` of `pos` in `id`'s party.
+    pub(crate) fn allies_near(&self, id: ActorId, pos: Vec2, reach: f32) -> Vec<ActorId> {
+        let party = self
+            .party_of_hero(id)
+            .map(|l| self.party_heroes(l))
+            .unwrap_or_else(|| vec![id]);
+        party
+            .into_iter()
+            .filter(|a| {
+                self.actors
+                    .get(a)
+                    .is_some_and(|x| x.body.pos.distance(pos) <= reach)
+            })
+            .collect()
+    }
+
+    /// Every hero's attack button and skill keys.
+    pub(crate) fn hero_attacks(&mut self) {
+        let ids: Vec<ActorId> = self
+            .actors
+            .values()
+            .filter(|a| a.hero().is_some() && a.alive())
+            .map(|a| a.id)
+            .collect();
+        for id in ids {
+            let Some(a) = self.actors.get(&id) else {
+                continue;
+            };
+            let input = a.input;
+            if (1..=3).contains(&input.skill) {
+                self.use_skill(id, usize::from(input.skill - 1));
+            }
+            if input.attack {
+                self.basic_attack(id);
+            }
+        }
+    }
+
+    fn basic_attack(&mut self, id: ActorId) {
+        let now = self.now;
+        let Some(a) = self.actors.get_mut(&id) else {
+            return;
+        };
+        let Some(h) = a.hero() else {
+            return;
+        };
+        if now < a.ready {
+            return;
+        }
+        let attack = h.gear.attack();
+        let haste = h.derived.haste * if a.haste_until > now { 2.0 } else { 1.0 };
+        a.ready = now + ((attack.every / haste) * TICK_HZ as f32).round().max(1.0) as u32;
+        a.pulse |= flag::SWING;
+        let striker = a.striker(now);
+        let body = a.body;
+        match attack.kind {
+            Reach::Melee { range, arc } => {
+                self.melee(striker, body, range, arc, attack.power);
+            }
+            Reach::Shot {
+                range,
+                speed,
+                spread,
+                look,
+            } => {
+                let yaw = self.aim(body, range) + self.rng.range(-spread, spread);
+                self.shoot(striker, body.pos, yaw, speed, range, attack.power, false, look, None);
+            }
+        }
+    }
+
+    /// Strikes every beast within `range` and `arc` of the way `body` faces.
+    fn melee(&mut self, s: Striker, body: Body, range: f32, arc: f32, power: f32) -> usize {
+        let ahead = facing(body.yaw);
+        let targets: Vec<ActorId> = self
+            .actors
+            .values()
+            .filter(|t| t.beast().is_some() && t.alive())
+            .filter(|t| {
+                let d = t.body.pos - body.pos;
+                let dist = d.length();
+                dist <= range + t.radius()
+                    && (dist < 0.5 || ahead.dot(d * (1.0 / dist)) >= arc.cos())
+            })
+            .map(|t| t.id)
+            .collect();
+        let n = targets.len();
+        for t in targets {
+            self.strike(s, t, power);
+        }
+        n
+    }
+
+    /// The yaw to shoot along: the crosshair's, or a beast's just off it.
+    fn aim(&self, body: Body, range: f32) -> f32 {
+        let ahead = facing(body.yaw);
+        self.actors
+            .values()
+            .filter(|t| t.beast().is_some() && t.alive())
+            .filter_map(|t| {
+                let d = t.body.pos - body.pos;
+                let dist = d.length();
+                if dist > range || dist < 0.1 {
+                    return None;
+                }
+                let off = ahead.dot(d * (1.0 / dist)).clamp(-1.0, 1.0).acos();
+                (off < ASSIST).then_some((off + dist * 0.01, yaw_toward(d)))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(body.yaw, |(_, yaw)| yaw)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "one shot's whole description")]
+    pub(crate) fn shoot(
+        &mut self,
+        s: Striker,
+        from: Vec2,
+        yaw: f32,
+        speed: f32,
+        range: f32,
+        power: f32,
+        pierce: bool,
+        look: ShotLook,
+        burst: Option<f32>,
+    ) {
+        let id = self.next_flight();
+        self.flights.push(Flight {
+            id,
+            striker: s,
+            pos: from + facing(yaw) * 0.6,
+            yaw,
+            speed: speed / TICK_HZ as f32,
+            left: range,
+            power,
+            pierce,
+            hit: Vec::new(),
+            look,
+            burst,
+        });
+    }
+
+    fn use_skill(&mut self, id: ActorId, k: usize) {
+        let now = self.now;
+        let Some(a) = self.actors.get(&id) else {
+            return;
+        };
+        let Some(h) = a.hero() else {
+            return;
+        };
+        let skill = h.class.skills()[k];
+        if now < a.skill_ready[k] || a.blood < u32::from(skill.cost()) {
+            return;
+        }
+        let used = self.perform(id, skill);
+        if !used {
+            return;
+        }
+        if let Some(a) = self.actors.get_mut(&id) {
+            a.blood -= u32::from(skill.cost());
+            a.skill_ready[k] = now + (skill.cooldown_secs() * TICK_HZ as f32) as u32;
+            a.pulse |= flag::SWING;
+            let pos = a.body.pos;
+            self.events.push((pos, Event::Skill { who: id, skill }));
+        }
+    }
+
+    /// Does `skill`. False when there was nothing to do it to.
+    fn perform(&mut self, id: ActorId, skill: Skill) -> bool {
+        let now = self.now;
+        let Some(a) = self.actors.get(&id) else {
+            return false;
+        };
+        let Some(h) = a.hero() else {
+            return false;
+        };
+        let (body, striker, heal) = (a.body, a.striker(now), h.derived.heal);
+        let attack = h.gear.attack();
+        match skill {
+            Skill::Cleave => {
+                self.melee(striker, body, 2.8, std::f32::consts::PI, 1.6);
+                true
+            }
+            Skill::ShieldWall => {
+                if let Some(a) = self.actors.get_mut(&id) {
+                    a.guard_until = now + 5 * TICK_HZ;
+                }
+                for (b, _) in self.beasts_near(body.pos, 12.0) {
+                    if let Some(Kind::Beast(beast)) = self.actors.get_mut(&b).map(|x| &mut x.kind) {
+                        beast.target = Some(id);
+                    }
+                }
+                true
+            }
+            Skill::Charge => {
+                let map = self.map.as_ref().expect("a room with heroes has a map");
+                let mut pos = body.pos;
+                let input = Input {
+                    mv: Vec2::new(1.0, 0.0),
+                    yaw: body.yaw,
+                    ..Input::default()
+                };
+                for _ in 0..8 {
+                    let next = crate::physics::step(Body { pos, yaw: body.yaw }, &input, 20.0, map);
+                    pos = next.pos;
+                    if !self.beasts_near(pos, 1.6).is_empty() {
+                        break;
+                    }
+                }
+                if let Some(a) = self.actors.get_mut(&id) {
+                    a.body.pos = pos;
+                }
+                self.melee(striker, Body { pos, yaw: body.yaw }, 2.4, 1.2, 1.8);
+                true
+            }
+            Skill::Mend => {
+                let target = self
+                    .allies_near(id, body.pos, 14.0)
+                    .into_iter()
+                    .filter_map(|x| self.actors.get(&x))
+                    .filter(|x| x.alive())
+                    .min_by(|a, b| {
+                        let fa = a.hp as f32 / a.max_hp().max(1) as f32;
+                        let fb = b.hp as f32 / b.max_hp().max(1) as f32;
+                        fa.total_cmp(&fb)
+                    })
+                    .map(|x| x.id);
+                let Some(t) = target else { return false };
+                self.heal(t, heal * 2);
+                if let Some(x) = self.actors.get_mut(&t) {
+                    x.blood = (x.blood + x.max_blood() / 6).min(x.max_blood());
+                }
+                true
+            }
+            Skill::Sanctuary => {
+                for t in self.allies_near(id, body.pos, 9.0) {
+                    self.heal(t, heal * 13 / 10);
+                }
+                true
+            }
+            Skill::Revive => {
+                let down = self
+                    .allies_near(id, body.pos, 12.0)
+                    .into_iter()
+                    .chain(
+                        self.actors
+                            .values()
+                            .filter(|x| x.hero().is_some() && x.body.pos.distance(body.pos) <= 12.0)
+                            .map(|x| x.id),
+                    )
+                    .find(|x| self.actors.get(x).is_some_and(|x| !x.alive()));
+                let Some(t) = down else { return false };
+                self.revive(t, 0.45);
+                true
+            }
+            Skill::AimedShot => {
+                let yaw = self.aim(body, 30.0);
+                self.shoot(striker, body.pos, yaw, 50.0, 30.0, 2.6, true, ShotLook::Arrow, None);
+                true
+            }
+            Skill::Volley => {
+                let yaw = self.aim(body, 24.0);
+                let look = match attack.kind {
+                    Reach::Shot { look, .. } => look,
+                    Reach::Melee { .. } => ShotLook::Arrow,
+                };
+                for i in -2..=2 {
+                    let y = yaw + i as f32 * 0.14;
+                    self.shoot(striker, body.pos, y, 34.0, 24.0, 0.9, false, look, None);
+                }
+                true
+            }
+            Skill::RapidFire => {
+                if let Some(a) = self.actors.get_mut(&id) {
+                    a.haste_until = now + 5 * TICK_HZ;
+                }
+                true
+            }
+            Skill::Turret => {
+                let tid = self.fresh_id();
+                let pos = crate::physics::slide(
+                    body.pos,
+                    body.pos + facing(body.yaw) * 1.5,
+                    0.5,
+                    self.map(),
+                );
+                self.actors.insert(
+                    tid,
+                    Actor {
+                        id: tid,
+                        body: Body { pos, yaw: body.yaw },
+                        hp: 200,
+                        blood: 0,
+                        status: Status::Alive,
+                        ready: 0,
+                        skill_ready: [0; 3],
+                        guard_until: 0,
+                        haste_until: 0,
+                        bless_until: 0,
+                        hurt_at: 0,
+                        pulse: 0,
+                        input: Input::default(),
+                        kind: Kind::Turret(Turret {
+                            owner: id,
+                            until: now + 15 * TICK_HZ,
+                            attack: striker.attack * 6 / 10,
+                            crit: striker.crit,
+                        }),
+                    },
+                );
+                true
+            }
+            Skill::Bomb => {
+                let yaw = self.aim(body, 9.0);
+                self.shoot(striker, body.pos, yaw, 16.0, 9.0, 0.0, false, ShotLook::Bomb, Some(3.5));
+                true
+            }
+            Skill::Repair => {
+                for t in self.allies_near(id, body.pos, 6.0) {
+                    self.heal(t, heal + striker.attack / 3);
+                }
+                true
+            }
+        }
+    }
+
+    pub(crate) fn heal(&mut self, target: ActorId, amount: u32) {
+        let Some(t) = self.actors.get_mut(&target) else {
+            return;
+        };
+        if !t.alive() {
+            return;
+        }
+        let before = t.hp;
+        t.hp = (t.hp + amount).min(t.max_hp());
+        let gained = t.hp - before;
+        if gained > 0 {
+            let pos = t.body.pos;
+            self.events.push((pos, Event::Healed { target, amount: gained }));
+        }
+    }
+
+    pub(crate) fn run_turrets(&mut self) {
+        let now = self.now;
+        let ids: Vec<ActorId> = self
+            .actors
+            .values()
+            .filter(|a| matches!(a.kind, Kind::Turret(_)))
+            .map(|a| a.id)
+            .collect();
+        for id in ids {
+            let Some(t) = self.actors.get(&id) else { continue };
+            if now < t.ready {
+                continue;
+            }
+            let pos = t.body.pos;
+            let Some(&(target, _)) = self.beasts_near(pos, 18.0).first() else {
+                continue;
+            };
+            let Some(goal) = self.actors.get(&target).map(|b| b.body.pos) else {
+                continue;
+            };
+            let yaw = yaw_toward(goal - pos);
+            let Some(t) = self.actors.get_mut(&id) else { continue };
+            t.ready = now + TICK_HZ / 2;
+            t.body.yaw = yaw;
+            t.pulse |= flag::SWING;
+            let s = t.striker(now);
+            self.shoot(s, pos, yaw, 40.0, 18.0, 1.0, false, ShotLook::Bolt, None);
+        }
+    }
+
+    /// Moves every shot and lands those that hit.
+    pub(crate) fn fly(&mut self) {
+        let mut flights = std::mem::take(&mut self.flights);
+        let mut kept = Vec::with_capacity(flights.len());
+        for mut f in flights.drain(..) {
+            let mut done = false;
+            let mut travelled = 0.0;
+            while travelled < f.speed && !done {
+                let d = (f.speed - travelled).min(0.5);
+                let next = f.pos + facing(f.yaw) * d;
+                travelled += d;
+                f.left -= d;
+                let blocked = !crate::physics::clear_line(f.pos, next, self.map());
+                f.pos = next;
+                if blocked {
+                    done = true;
+                    break;
+                }
+                let hit: Option<ActorId> = self
+                    .actors
+                    .values()
+                    .filter(|t| t.alive() && t.friendly() != f.striker.hero)
+                    .filter(|t| !f.hit.contains(&t.id))
+                    .find(|t| t.body.pos.distance(f.pos) <= t.radius() + 0.35)
+                    .map(|t| t.id);
+                if let Some(t) = hit {
+                    if f.burst.is_none() {
+                        self.strike(f.striker, t, f.power);
+                    }
+                    f.hit.push(t);
+                    if !f.pierce {
+                        done = true;
+                    }
+                }
+                if f.left <= 0.0 {
+                    done = true;
+                }
+            }
+            if done {
+                if let Some(r) = f.burst {
+                    self.burst(f.striker, f.pos, r);
+                }
+            } else {
+                kept.push(f);
+            }
+        }
+        self.flights = kept;
+    }
+
+    fn burst(&mut self, s: Striker, at: Vec2, radius: f32) {
+        self.events.push((at, Event::Burst { at, radius }));
+        for (t, _) in self.beasts_near(at, radius) {
+            self.strike(s, t, 2.0);
+        }
+    }
+
+    fn next_flight(&mut self) -> u32 {
+        let id = self.next_flight;
+        self.next_flight = self.next_flight.wrapping_add(1).max(1);
+        id
+    }
+
+    /// Heroes that were felled since last tick stay down; checked here so a
+    /// hero dropped by any path is downed the same way.
+    pub(crate) fn fall(&mut self) {
+        let now = self.now;
+        for a in self.actors.values_mut() {
+            if a.hero().is_some() && a.alive() && a.hp == 0 {
+                a.status = Status::Downed {
+                    until: now + DOWNED_TICKS,
+                };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mitigate;
+
+    #[test]
+    fn defense_softens_but_never_cancels() {
+        assert!((mitigate(100.0, 0) - 100.0).abs() < 1e-4);
+        assert!((mitigate(100.0, 50) - 50.0).abs() < 1e-4);
+        assert!(mitigate(100.0, 10_000) > 0.0);
+    }
+}

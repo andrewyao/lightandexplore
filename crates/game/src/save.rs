@@ -1,0 +1,182 @@
+//! What a browser keeps between visits: its hero, the companions it
+//! recruited, and how far its world got. The room hands these out and
+//! takes them back in a hello, where it treats them as hostile: a save
+//! that could not have come from play is cut back to one that could.
+
+use serde::{Deserialize, Serialize};
+
+use crate::item::{BACKPACK, Equipment, MAX_GOLD, MAX_MATERIAL, MAX_POTIONS, Pack, Slot};
+use crate::stats::{Attributes, Class, MAX_LEVEL, attribute_budget, xp_to_next};
+use crate::world::MAX_TOWNS;
+
+pub const MAX_COMPANIONS: usize = 5;
+pub const MAX_NAME: usize = 24;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Companion {
+    /// By `world::hero_name`.
+    pub name: u16,
+    pub class: Class,
+    pub female: bool,
+    pub level: u8,
+    pub gear: Equipment,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterSave {
+    pub class: Class,
+    pub female: bool,
+    pub level: u8,
+    pub xp: u32,
+    /// Attributes before gear, with spent points.
+    pub base: Attributes,
+    pub points: u16,
+    pub gear: Equipment,
+    pub pack: Pack,
+    pub companions: Vec<Companion>,
+    /// The world seed its saved town belongs to.
+    pub world: u64,
+    pub town: u16,
+}
+
+impl CharacterSave {
+    pub fn new(class: Class, female: bool) -> CharacterSave {
+        CharacterSave {
+            class,
+            female,
+            level: 1,
+            xp: 0,
+            base: class.base(),
+            points: 0,
+            gear: crate::item::starter(class),
+            pack: Pack::default(),
+            companions: Vec::new(),
+            world: 0,
+            town: 0,
+        }
+    }
+
+    /// The save as it could have come from play. `None` when it is too far
+    /// gone to keep: the caller starts a new hero.
+    pub fn sanitized(mut self) -> Option<CharacterSave> {
+        self.level = self.level.clamp(1, MAX_LEVEL);
+        self.xp = self.xp.min(xp_to_next(self.level));
+        let budget = attribute_budget(self.class, self.level);
+        let spent = self.base.sum() + u32::from(self.points);
+        let floor = self.class.base();
+        let below = Attributes::new(
+            self.base.str.min(floor.str),
+            self.base.dex.min(floor.dex),
+            self.base.vit.min(floor.vit),
+            self.base.spi.min(floor.spi),
+        ) != floor;
+        if spent > budget || below {
+            return None;
+        }
+        let class = self.class;
+        let level = self.level;
+        let gear_ok = |gear: &Equipment, class: Class, level: u8| {
+            gear.iter().all(|(slot, item)| {
+                let fits = item.base.slot() == *slot
+                    || (*slot == Slot::Ring2 && item.base.slot() == Slot::Ring1);
+                fits && item.base.usable_by(class)
+                    && item.plausible()
+                    && item.level <= level.saturating_add(5)
+            })
+        };
+        if !gear_ok(&self.gear, class, level) {
+            return None;
+        }
+        self.pack.items.retain(|i| i.plausible() && i.level <= level.saturating_add(5));
+        self.pack.items.truncate(BACKPACK);
+        for n in self.pack.potions.values_mut() {
+            *n = (*n).min(MAX_POTIONS);
+        }
+        for n in self.pack.materials.values_mut() {
+            *n = (*n).min(MAX_MATERIAL);
+        }
+        self.pack.gold = self.pack.gold.min(MAX_GOLD);
+        self.companions.truncate(MAX_COMPANIONS);
+        self.companions.retain(|c| {
+            c.level >= 1
+                && c.level <= level.saturating_add(2).min(MAX_LEVEL)
+                && gear_ok(&c.gear, c.class, c.level)
+        });
+        self.town = self.town.min(MAX_TOWNS as u16 - 1);
+        Some(self)
+    }
+}
+
+/// How far a room's world got, kept by its host's browser.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldSave {
+    pub seed: u64,
+    /// The furthest town whose guardian has fallen.
+    pub reached: u16,
+}
+
+/// A player's name with control characters gone, trimmed, at most
+/// `MAX_NAME` characters, and never empty.
+pub fn clean_name(raw: &str) -> String {
+    let s: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME)
+        .collect();
+    let s = s.trim();
+    if s.is_empty() {
+        "Wanderer".into()
+    } else {
+        s.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::item::{Affix, Base, Item, Stat};
+
+    #[test]
+    fn a_new_save_survives_sanitizing_unchanged() {
+        for class in Class::ALL {
+            let s = CharacterSave::new(class, false);
+            assert_eq!(s.clone().sanitized(), Some(s));
+        }
+    }
+
+    #[test]
+    fn inflated_attributes_or_gear_are_refused_and_piles_are_capped() {
+        let mut s = CharacterSave::new(Class::Fighter, false);
+        s.base.str += 50;
+        assert_eq!(s.sanitized(), None);
+
+        let mut s = CharacterSave::new(Class::Fighter, false);
+        let mut sword = Item::plain(Base::Sword, 1);
+        sword.affixes.push(Affix {
+            stat: Stat::Attack,
+            value: 5000,
+        });
+        s.gear.put(Slot::MainHand, sword);
+        assert_eq!(s.sanitized(), None);
+
+        let mut s = CharacterSave::new(Class::Healer, true);
+        s.gear.put(Slot::MainHand, Item::plain(Base::MachineGun, 1));
+        assert_eq!(s.sanitized(), None, "a healer cannot wield a machine gun");
+
+        let mut s = CharacterSave::new(Class::Archer, false);
+        s.pack.gold = u32::MAX;
+        s.pack.potions.insert(crate::item::Potion::Revive, 9999);
+        s.level = 200;
+        let s = s.sanitized().expect("kept");
+        assert_eq!(s.level, MAX_LEVEL);
+        assert_eq!(s.pack.gold, MAX_GOLD);
+        assert_eq!(s.pack.potions(crate::item::Potion::Revive), MAX_POTIONS);
+    }
+
+    #[test]
+    fn names_are_cleaned() {
+        assert_eq!(clean_name("  \u{7}Ann\n "), "Ann");
+        assert_eq!(clean_name(""), "Wanderer");
+        assert_eq!(clean_name(&"x".repeat(100)).chars().count(), MAX_NAME);
+    }
+}

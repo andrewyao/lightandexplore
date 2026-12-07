@@ -1,0 +1,261 @@
+//! The byte format. Everything here except `Frame` and `WireError` is private.
+//!
+//! `Room` and `Replica` take bytes and return `Frame`s, so neither shell
+//! names a message and postcard stays changeable in this file.
+//!
+//! Layout: byte 0 is `VERSION`, the rest is postcard. Decode rejects another
+//! version, trailing bytes, and non-finite floats (via `geom`'s leaf types).
+//!
+//! WIRE STABILITY: enum variants and struct fields are append-only.
+
+use serde::{Deserialize, Serialize};
+
+use crate::geom::Vec2;
+use crate::item::{Base, Material, Potion, Slot};
+use crate::model::{
+    ActorId, ActorState, Event, FlightView, Input, LootView, Member, PartyView, Sheet, Tick, Vitals,
+};
+use crate::save::{CharacterSave, WorldSave};
+use crate::stats::{Attr, Class};
+use crate::world::{Chunk, ChunkKey};
+
+pub(crate) const VERSION: u8 = 1;
+/// The largest frame a client may send. Saves are the biggest.
+pub const MAX_CLIENT_FRAME: usize = 64 * 1024;
+
+/// One WebSocket binary message. Opaque to shells.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame(pub(crate) Vec<u8>);
+
+impl Frame {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WireError {
+    Version {
+        got: u8,
+    },
+    Malformed,
+    /// A well-formed message that is not valid at this point in the protocol.
+    Unexpected,
+}
+
+/// Who a brand-new hero is, when the browser has no save.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewHero {
+    pub class: Class,
+    pub female: bool,
+}
+
+/// What a merchant sells.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ware {
+    Potion(Potion),
+    Item(Base),
+}
+
+/// Something a player does once, apart from moving and fighting.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    /// Wear the backpack item at this index.
+    Equip(u8),
+    Unequip(Slot),
+    /// Throw away the backpack item at this index.
+    Discard(u8),
+    /// Sell the backpack item at this index. In town.
+    Sell(u8),
+    /// Buy from the merchant. In town.
+    Buy(Ware),
+    /// Spend a point on an attribute.
+    Spend(Attr),
+    /// Drink a potion. A revive draught goes to the nearest downed ally,
+    /// else to yourself.
+    Drink(Potion),
+    /// Use a chest, ore, log, or shrine.
+    Use { chunk: ChunkKey, prop: u16 },
+    /// Ask a bot hero to join you.
+    Recruit(ActorId),
+    /// Send a companion home.
+    Dismiss(ActorId),
+    /// Ask the host to let you into their party.
+    Ask,
+    /// The host lets a player in, or not.
+    Decide { who: ActorId, accept: bool },
+    /// The host sends a player out of the party.
+    Kick(ActorId),
+    /// Leave the host's party.
+    LeaveParty,
+    /// Forge at a town's anvil. Mechanics only. `timing` is how close each
+    /// strike of heat, hammer, and quench landed, 0 to 100.
+    Forge {
+        base: Base,
+        material: Material,
+        timing: [u8; 3],
+    },
+    /// While downed: give up and go back to town now.
+    Respawn,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) enum ClientMsg {
+    /// First frame on every socket. `resume` is the id a reloaded client held.
+    Hello {
+        name: String,
+        hero: NewHero,
+        save: Option<CharacterSave>,
+        world: Option<WorldSave>,
+        resume: Option<ActorId>,
+    },
+    Input(Input),
+    Act(Action),
+    /// The player leaves the room for good.
+    Leave,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) enum ServerMsg {
+    /// First frame on every socket.
+    Welcome {
+        you: ActorId,
+        host: Option<ActorId>,
+        seed: u64,
+        tick: Tick,
+    },
+    Roster {
+        host: Option<ActorId>,
+        members: Vec<Member>,
+    },
+    /// A chunk came into reach. `opened` lists its used-up props.
+    Chunk {
+        chunk: Box<Chunk>,
+        opened: Vec<u16>,
+    },
+    /// A chunk went out of reach.
+    Forget(ChunkKey),
+    /// The towns whose guardians have fallen.
+    Progress {
+        slain: Vec<u16>,
+    },
+    /// Every tick. Filtered per recipient by distance. `ack` is the last
+    /// `Input::tick` the room consumed for the recipient.
+    Snapshot {
+        tick: Tick,
+        ack: Tick,
+        actors: Vec<ActorState>,
+        flights: Vec<FlightView>,
+        loot: Vec<LootView>,
+        events: Vec<Event>,
+        /// The recipient's own pools, while it has a hero.
+        vitals: Option<Vitals>,
+    },
+    Sheet(Box<Sheet>),
+    Party(Option<PartyView>),
+    /// A line for this player alone.
+    Notice(String),
+    Save(Box<CharacterSave>),
+    World(WorldSave),
+    /// A prop was used up.
+    Opened {
+        chunk: ChunkKey,
+        prop: u16,
+    },
+    /// Sent instead of a welcome when the room is full of players. The
+    /// socket closes after it.
+    Refused(String),
+    /// Sent to a socket whose player a newer socket resumed, just before it
+    /// closes.
+    Replaced,
+    /// Sent instead of a welcome when the hello would start a room past
+    /// `rooms::MAX_ROOMS`. The socket closes after it.
+    Full,
+    /// Where the road's towns are, for the map. Sent after the welcome.
+    Towns(Vec<Vec2>),
+}
+
+pub(crate) fn encode<T: Serialize>(msg: &T) -> Vec<u8> {
+    let mut out = vec![VERSION];
+    out.extend(postcard::to_allocvec(msg).expect("in-memory encode cannot fail"));
+    out
+}
+
+pub(crate) fn frame<T: Serialize>(msg: &T) -> Frame {
+    Frame(encode(msg))
+}
+
+pub(crate) fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, WireError> {
+    let (&version, body) = bytes.split_first().ok_or(WireError::Malformed)?;
+    if version != VERSION {
+        return Err(WireError::Version { got: version });
+    }
+    match postcard::take_from_bytes(body) {
+        Ok((msg, [])) => Ok(msg),
+        _ => Err(WireError::Malformed),
+    }
+}
+
+pub(crate) fn decode_client(bytes: &[u8]) -> Result<ClientMsg, WireError> {
+    if bytes.len() > MAX_CLIENT_FRAME {
+        return Err(WireError::Malformed);
+    }
+    decode(bytes)
+}
+
+/// A message from the room, with any chunk in it held to
+/// `Chunk::within_limits`.
+pub(crate) fn decode_server(bytes: &[u8]) -> Result<ServerMsg, WireError> {
+    let msg: ServerMsg = decode(bytes)?;
+    match &msg {
+        ServerMsg::Chunk { chunk, .. } if !chunk.within_limits() => Err(WireError::Malformed),
+        ServerMsg::Towns(t) if t.len() > crate::world::MAX_TOWNS => Err(WireError::Malformed),
+        _ => Ok(msg),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{Map, generate};
+
+    #[test]
+    fn a_generated_chunk_round_trips() {
+        let map = Map::new(3);
+        let chunk = generate(3, ChunkKey::new(0, 0), &map.route);
+        let bytes = encode(&ServerMsg::Chunk {
+            chunk: Box::new(chunk.clone()),
+            opened: vec![1],
+        });
+        match decode_server(&bytes) {
+            Ok(ServerMsg::Chunk { chunk: got, .. }) => {
+                assert_eq!(got.props, chunk.props);
+                assert!(got.spawns.is_empty(), "spawns stay on the server");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn decode_rejects_trailing_bytes_wrong_version_non_finite_and_oversized() {
+        let input = ClientMsg::Input(Input::default());
+        let mut bytes = encode(&input);
+        assert!(decode_client(&bytes).is_ok());
+        bytes.push(0);
+        assert_eq!(decode_client(&bytes).err(), Some(WireError::Malformed));
+        let mut wrong = encode(&input);
+        wrong[0] = 99;
+        assert_eq!(
+            decode_client(&wrong).err(),
+            Some(WireError::Version { got: 99 })
+        );
+        assert_eq!(decode_client(&[]).err(), Some(WireError::Malformed));
+        let nan = encode(&ClientMsg::Input(Input {
+            yaw: f32::NAN,
+            ..Input::default()
+        }));
+        assert_eq!(decode_client(&nan).err(), Some(WireError::Malformed));
+        let big = vec![VERSION; MAX_CLIENT_FRAME + 1];
+        assert_eq!(decode_client(&big).err(), Some(WireError::Malformed));
+    }
+}

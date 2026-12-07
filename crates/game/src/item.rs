@@ -1,0 +1,816 @@
+//! Gear, potions, materials, and what a hero carries.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::rng::Rng;
+use crate::stats::Class;
+
+pub const BACKPACK: usize = 30;
+pub const MAX_AFFIXES: usize = 5;
+pub const MAX_POTIONS: u16 = 20;
+pub const MAX_MATERIAL: u16 = 999;
+pub const MAX_GOLD: u32 = 10_000_000;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Slot {
+    MainHand,
+    OffHand,
+    Head,
+    Body,
+    Gloves,
+    Boots,
+    Ring1,
+    Ring2,
+    Amulet,
+}
+
+impl Slot {
+    pub const ALL: [Slot; 9] = [
+        Slot::MainHand,
+        Slot::OffHand,
+        Slot::Head,
+        Slot::Body,
+        Slot::Gloves,
+        Slot::Boots,
+        Slot::Ring1,
+        Slot::Ring2,
+        Slot::Amulet,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Slot::MainHand => "Main hand",
+            Slot::OffHand => "Off hand",
+            Slot::Head => "Head",
+            Slot::Body => "Body",
+            Slot::Gloves => "Gloves",
+            Slot::Boots => "Boots",
+            Slot::Ring1 | Slot::Ring2 => "Ring",
+            Slot::Amulet => "Amulet",
+        }
+    }
+}
+
+/// What kind of thing an item is.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Base {
+    Sword,
+    Axe,
+    /// 刀: a single-edged blade.
+    Blade,
+    Shield,
+    Staff,
+    Bow,
+    Gun,
+    MachineGun,
+    Wrench,
+    /// Forged by mechanics only.
+    FlameThrower,
+    /// Forged by mechanics only.
+    ArcGun,
+    Cap,
+    Helm,
+    Robe,
+    Leather,
+    Plate,
+    Gloves,
+    Gauntlets,
+    Boots,
+    Greaves,
+    Ring,
+    Amulet,
+}
+
+/// How a weapon attacks.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Attack {
+    /// Seconds between attacks at haste 1.
+    pub every: f32,
+    /// Damage multiplier.
+    pub power: f32,
+    pub kind: Reach,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Reach {
+    /// Strikes whatever is within `range` and `arc` radians either side.
+    Melee { range: f32, arc: f32 },
+    /// Fires a shot flying at `speed` up to `range`.
+    Shot {
+        range: f32,
+        speed: f32,
+        /// Radians of random spread.
+        spread: f32,
+        look: ShotLook,
+    },
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ShotLook {
+    Arrow,
+    Bullet,
+    Bolt,
+    Flame,
+    Spark,
+    Bomb,
+}
+
+impl Base {
+    pub const WEAPONS: [Base; 11] = [
+        Base::Sword,
+        Base::Axe,
+        Base::Blade,
+        Base::Shield,
+        Base::Staff,
+        Base::Bow,
+        Base::Gun,
+        Base::MachineGun,
+        Base::Wrench,
+        Base::FlameThrower,
+        Base::ArcGun,
+    ];
+
+    pub const ALL: [Base; 22] = [
+        Base::Sword,
+        Base::Axe,
+        Base::Blade,
+        Base::Shield,
+        Base::Staff,
+        Base::Bow,
+        Base::Gun,
+        Base::MachineGun,
+        Base::Wrench,
+        Base::FlameThrower,
+        Base::ArcGun,
+        Base::Cap,
+        Base::Helm,
+        Base::Robe,
+        Base::Leather,
+        Base::Plate,
+        Base::Gloves,
+        Base::Gauntlets,
+        Base::Boots,
+        Base::Greaves,
+        Base::Ring,
+        Base::Amulet,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Base::Sword => "Sword",
+            Base::Axe => "Axe",
+            Base::Blade => "Blade",
+            Base::Shield => "Shield",
+            Base::Staff => "Staff",
+            Base::Bow => "Bow",
+            Base::Gun => "Gun",
+            Base::MachineGun => "Machine Gun",
+            Base::Wrench => "Wrench",
+            Base::FlameThrower => "Flame Thrower",
+            Base::ArcGun => "Arc Gun",
+            Base::Cap => "Cap",
+            Base::Helm => "Helm",
+            Base::Robe => "Robe",
+            Base::Leather => "Leather Armor",
+            Base::Plate => "Plate Armor",
+            Base::Gloves => "Gloves",
+            Base::Gauntlets => "Gauntlets",
+            Base::Boots => "Boots",
+            Base::Greaves => "Greaves",
+            Base::Ring => "Ring",
+            Base::Amulet => "Amulet",
+        }
+    }
+
+    /// Where it is worn. Rings go in either ring slot.
+    pub fn slot(self) -> Slot {
+        match self {
+            Base::Shield => Slot::OffHand,
+            Base::Cap | Base::Helm => Slot::Head,
+            Base::Robe | Base::Leather | Base::Plate => Slot::Body,
+            Base::Gloves | Base::Gauntlets => Slot::Gloves,
+            Base::Boots | Base::Greaves => Slot::Boots,
+            Base::Ring => Slot::Ring1,
+            Base::Amulet => Slot::Amulet,
+            _ => Slot::MainHand,
+        }
+    }
+
+    pub fn is_weapon(self) -> bool {
+        self.slot() == Slot::MainHand
+    }
+
+    pub fn ranged(self) -> bool {
+        matches!(self.attack().kind, Reach::Shot { .. }) && self.is_weapon()
+    }
+
+    /// Whether `class` may use it. Armour and jewellery suit anyone.
+    pub fn usable_by(self, class: Class) -> bool {
+        match self {
+            Base::Sword | Base::Axe | Base::Blade => {
+                matches!(class, Class::Fighter | Class::Mechanic)
+            }
+            Base::Shield => class == Class::Fighter,
+            Base::Staff => class == Class::Healer,
+            Base::Bow | Base::MachineGun => class == Class::Archer,
+            Base::Gun => matches!(class, Class::Archer | Class::Mechanic),
+            Base::Wrench | Base::FlameThrower | Base::ArcGun => class == Class::Mechanic,
+            _ => true,
+        }
+    }
+
+    /// The attack it makes in the main hand. Bare hands punch.
+    pub fn attack(self) -> Attack {
+        let melee = |every, power, range, arc| Attack {
+            every,
+            power,
+            kind: Reach::Melee { range, arc },
+        };
+        let shot = |every, power, range, speed, spread, look| Attack {
+            every,
+            power,
+            kind: Reach::Shot {
+                range,
+                speed,
+                spread,
+                look,
+            },
+        };
+        match self {
+            Base::Sword => melee(0.6, 1.0, 2.2, 1.0),
+            Base::Axe => melee(0.9, 1.5, 2.3, 1.2),
+            Base::Blade => melee(0.5, 0.9, 2.1, 0.9),
+            Base::Wrench => melee(0.7, 1.0, 2.0, 0.9),
+            Base::Staff => shot(0.8, 0.8, 16.0, 22.0, 0.02, ShotLook::Bolt),
+            Base::Bow => shot(0.8, 1.1, 26.0, 34.0, 0.01, ShotLook::Arrow),
+            Base::Gun => shot(0.6, 1.0, 22.0, 60.0, 0.03, ShotLook::Bullet),
+            Base::MachineGun => shot(0.15, 0.35, 20.0, 60.0, 0.09, ShotLook::Bullet),
+            Base::FlameThrower => shot(0.12, 0.3, 7.0, 14.0, 0.25, ShotLook::Flame),
+            Base::ArcGun => shot(0.5, 1.3, 18.0, 45.0, 0.0, ShotLook::Spark),
+            _ => melee(0.7, 0.6, 1.8, 0.8),
+        }
+    }
+
+    /// Damage, armour, and the like it gives at item level 1, before grade.
+    fn implicit(self) -> &'static [(Stat, i16)] {
+        match self {
+            Base::Sword => &[(Stat::Attack, 6)],
+            Base::Axe => &[(Stat::Attack, 9)],
+            Base::Blade => &[(Stat::Attack, 5), (Stat::Crit, 3)],
+            Base::Shield => &[(Stat::Defense, 6), (Stat::MaxHp, 15)],
+            Base::Staff => &[(Stat::Heal, 6), (Stat::Attack, 2)],
+            Base::Bow => &[(Stat::Attack, 6)],
+            Base::Gun => &[(Stat::Attack, 7)],
+            Base::MachineGun => &[(Stat::Attack, 4)],
+            Base::Wrench => &[(Stat::Attack, 4), (Stat::Defense, 2)],
+            Base::FlameThrower => &[(Stat::Attack, 8)],
+            Base::ArcGun => &[(Stat::Attack, 10)],
+            Base::Cap => &[(Stat::Defense, 2), (Stat::MaxBlood, 6)],
+            Base::Helm => &[(Stat::Defense, 4)],
+            Base::Robe => &[(Stat::Defense, 3), (Stat::MaxBlood, 12)],
+            Base::Leather => &[(Stat::Defense, 5), (Stat::Dodge, 2)],
+            Base::Plate => &[(Stat::Defense, 9), (Stat::Speed, -3)],
+            Base::Gloves => &[(Stat::Defense, 1), (Stat::Haste, 3)],
+            Base::Gauntlets => &[(Stat::Defense, 3)],
+            Base::Boots => &[(Stat::Defense, 1), (Stat::Speed, 4)],
+            Base::Greaves => &[(Stat::Defense, 3)],
+            Base::Ring | Base::Amulet => &[],
+        }
+    }
+
+    /// What the forge needs: material and how much, and whether only a
+    /// mechanic's forge can make it.
+    pub fn recipe(self) -> (u16, bool) {
+        match self {
+            Base::FlameThrower | Base::ArcGun => (8, true),
+            Base::Plate | Base::MachineGun => (6, false),
+            Base::Ring | Base::Amulet => (3, false),
+            _ => (4, false),
+        }
+    }
+}
+
+/// How well an item was made. Forging follows 锻刀武者: crude to spirit.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Grade {
+    /// 粗制
+    Crude,
+    /// 凡品
+    Mundane,
+    /// 良品
+    Fine,
+    /// 上品
+    Superior,
+    /// 灵品: carries 灵韵, spirit resonance.
+    Spirit,
+}
+
+impl Grade {
+    pub const ALL: [Grade; 5] = [
+        Grade::Crude,
+        Grade::Mundane,
+        Grade::Fine,
+        Grade::Superior,
+        Grade::Spirit,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Grade::Crude => "Crude 粗制",
+            Grade::Mundane => "Mundane 凡品",
+            Grade::Fine => "Fine 良品",
+            Grade::Superior => "Superior 上品",
+            Grade::Spirit => "Spirit 灵品",
+        }
+    }
+
+    /// Multiplies the base's own stats.
+    fn scale(self) -> f32 {
+        match self {
+            Grade::Crude => 0.7,
+            Grade::Mundane => 1.0,
+            Grade::Fine => 1.25,
+            Grade::Superior => 1.5,
+            Grade::Spirit => 1.9,
+        }
+    }
+
+    /// How many random affixes it rolls.
+    fn affixes(self) -> usize {
+        match self {
+            Grade::Crude | Grade::Mundane => 0,
+            Grade::Fine => 1,
+            Grade::Superior => 2,
+            Grade::Spirit => 3,
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Stat {
+    Strength,
+    Dexterity,
+    Vitality,
+    Spirit,
+    Attack,
+    Defense,
+    MaxHp,
+    MaxBlood,
+    /// Percent.
+    Crit,
+    /// Percent.
+    Dodge,
+    /// Percent.
+    Speed,
+    Heal,
+    /// Percent.
+    Haste,
+    /// 灵韵: percent to attack, defense, health, and healing.
+    Resonance,
+}
+
+impl Stat {
+    pub const COUNT: usize = 14;
+
+    const ROLLED: [Stat; 13] = [
+        Stat::Strength,
+        Stat::Dexterity,
+        Stat::Vitality,
+        Stat::Spirit,
+        Stat::Attack,
+        Stat::Defense,
+        Stat::MaxHp,
+        Stat::MaxBlood,
+        Stat::Crit,
+        Stat::Dodge,
+        Stat::Speed,
+        Stat::Heal,
+        Stat::Haste,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Stat::Strength => "Strength",
+            Stat::Dexterity => "Dexterity",
+            Stat::Vitality => "Vitality",
+            Stat::Spirit => "Spirit",
+            Stat::Attack => "Attack",
+            Stat::Defense => "Defense",
+            Stat::MaxHp => "Health",
+            Stat::MaxBlood => "Blood",
+            Stat::Crit => "% Crit",
+            Stat::Dodge => "% Dodge",
+            Stat::Speed => "% Speed",
+            Stat::Heal => "Healing",
+            Stat::Haste => "% Haste",
+            Stat::Resonance => "% Resonance 灵韵",
+        }
+    }
+
+    /// The most one affix of this stat can hold at `level`.
+    pub fn cap(self, level: u8) -> i16 {
+        let l = i16::from(level.max(1));
+        match self {
+            Stat::Strength | Stat::Dexterity | Stat::Vitality | Stat::Spirit => 3 + l,
+            Stat::Attack | Stat::Defense | Stat::Heal => 6 + 2 * l,
+            Stat::MaxHp | Stat::MaxBlood => 12 + 6 * l,
+            Stat::Crit | Stat::Dodge | Stat::Haste => 8,
+            Stat::Speed => 10,
+            Stat::Resonance => 15,
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Affix {
+    pub stat: Stat,
+    pub value: i16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    pub base: Base,
+    pub grade: Grade,
+    /// Item level: scales the base's own stats and caps its affixes.
+    pub level: u8,
+    pub affixes: Vec<Affix>,
+}
+
+impl Item {
+    pub fn plain(base: Base, level: u8) -> Item {
+        Item {
+            base,
+            grade: Grade::Mundane,
+            level: level.max(1),
+            affixes: Vec::new(),
+        }
+    }
+
+    /// Its base stats at its level and grade, then its affixes.
+    pub fn stats(&self) -> Vec<Affix> {
+        let l = 1.0 + 0.15 * f32::from(self.level.saturating_sub(1));
+        let mut out: Vec<Affix> = self
+            .base
+            .implicit()
+            .iter()
+            .map(|&(stat, v)| {
+                let scaled = match stat {
+                    Stat::Speed | Stat::Crit | Stat::Dodge | Stat::Haste => f32::from(v),
+                    _ => f32::from(v) * l * self.grade.scale(),
+                };
+                Affix {
+                    stat,
+                    value: scaled.round() as i16,
+                }
+            })
+            .collect();
+        out.extend(self.affixes.iter().copied());
+        out
+    }
+
+    /// Gold a merchant pays for it.
+    pub fn value(&self) -> u32 {
+        let g = 1 + self.grade as u32;
+        5 * g * g * u32::from(self.level.max(1))
+    }
+
+    pub fn name(&self) -> String {
+        format!("{} {}", self.grade.name(), self.base.name())
+    }
+
+    /// Whether a saved or sent item could have come from this game.
+    pub fn plausible(&self) -> bool {
+        self.level >= 1
+            && self.affixes.len() <= MAX_AFFIXES
+            && self.affixes.iter().all(|a| {
+                let cap = a.stat.cap(self.level);
+                a.value >= -cap && a.value <= cap
+            })
+            && self
+                .affixes
+                .iter()
+                .filter(|a| a.stat == Stat::Resonance)
+                .count()
+                <= usize::from(self.grade == Grade::Spirit)
+    }
+
+    /// A random item of `level` and `grade`.
+    pub(crate) fn roll(rng: &mut Rng, base: Base, level: u8, grade: Grade) -> Item {
+        let mut affixes = Vec::new();
+        for _ in 0..grade.affixes() {
+            let stat = Stat::ROLLED[rng.below(Stat::ROLLED.len())];
+            let cap = stat.cap(level);
+            let value = (f32::from(cap) * rng.range(0.4, 1.0)).round().max(1.0) as i16;
+            affixes.push(Affix { stat, value });
+        }
+        if grade == Grade::Spirit {
+            affixes.push(Affix {
+                stat: Stat::Resonance,
+                value: (rng.range(5.0, 15.0)).round() as i16,
+            });
+        }
+        Item {
+            base,
+            grade,
+            level: level.max(1),
+            affixes,
+        }
+    }
+}
+
+/// What a hero wears, by slot.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Equipment(BTreeMap<Slot, Item>);
+
+impl Equipment {
+    pub fn get(&self, s: Slot) -> Option<&Item> {
+        self.0.get(&s)
+    }
+
+    pub fn put(&mut self, s: Slot, item: Item) -> Option<Item> {
+        self.0.insert(s, item)
+    }
+
+    pub fn take(&mut self, s: Slot) -> Option<Item> {
+        self.0.remove(&s)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&Slot, &Item)> {
+        self.0.iter()
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&Slot, &mut Item)> {
+        self.0.iter_mut()
+    }
+
+    pub fn weapon_kind(&self) -> Option<Base> {
+        self.get(Slot::MainHand).map(|i| i.base)
+    }
+
+    /// The main hand's attack, or a punch.
+    pub fn attack(&self) -> Attack {
+        self.weapon_kind().map_or(Base::Ring.attack(), Base::attack)
+    }
+
+    pub fn shielded(&self) -> bool {
+        self.get(Slot::OffHand).is_some_and(|i| i.base == Base::Shield)
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Potion {
+    Health,
+    Blood,
+    /// Brings a downed hero back, or yourself.
+    Revive,
+}
+
+impl Potion {
+    pub const ALL: [Potion; 3] = [Potion::Health, Potion::Blood, Potion::Revive];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Potion::Health => "Health Potion",
+            Potion::Blood => "Blood Potion",
+            Potion::Revive => "Phoenix Draught",
+        }
+    }
+
+    pub fn price(self) -> u32 {
+        match self {
+            Potion::Health | Potion::Blood => 15,
+            Potion::Revive => 60,
+        }
+    }
+}
+
+/// Forging materials, after 锻刀武者.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Material {
+    /// 生铁: common.
+    PigIron,
+    /// 云纹铁: hard, adds attack.
+    CloudIron,
+    /// 玄铁: heavy, adds much attack.
+    BlackIron,
+    /// 寒铜: tough, adds defense.
+    ColdCopper,
+    /// 赤铜: adds strength.
+    RedCopper,
+    /// 玄晶: adds spirit.
+    DarkCrystal,
+    Hide,
+    Bone,
+    Wood,
+}
+
+impl Material {
+    pub const ALL: [Material; 9] = [
+        Material::PigIron,
+        Material::CloudIron,
+        Material::BlackIron,
+        Material::ColdCopper,
+        Material::RedCopper,
+        Material::DarkCrystal,
+        Material::Hide,
+        Material::Bone,
+        Material::Wood,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Material::PigIron => "Pig Iron 生铁",
+            Material::CloudIron => "Cloud Iron 云纹铁",
+            Material::BlackIron => "Black Iron 玄铁",
+            Material::ColdCopper => "Cold Copper 寒铜",
+            Material::RedCopper => "Red Copper 赤铜",
+            Material::DarkCrystal => "Dark Crystal 玄晶",
+            Material::Hide => "Hide 兽皮",
+            Material::Bone => "Bone 兽骨",
+            Material::Wood => "Wood 木",
+        }
+    }
+
+    /// The affix the material lends a forged item, and how much per level.
+    pub fn lends(self) -> Option<(Stat, i16)> {
+        match self {
+            Material::PigIron | Material::Wood => None,
+            Material::CloudIron => Some((Stat::Attack, 2)),
+            Material::BlackIron => Some((Stat::Attack, 3)),
+            Material::ColdCopper => Some((Stat::Defense, 2)),
+            Material::RedCopper => Some((Stat::Strength, 1)),
+            Material::DarkCrystal => Some((Stat::Spirit, 1)),
+            Material::Hide => Some((Stat::Dodge, 1)),
+            Material::Bone => Some((Stat::MaxHp, 5)),
+        }
+    }
+
+    /// How much a forge using it can lift the grade.
+    pub fn quality(self) -> f32 {
+        match self {
+            Material::PigIron | Material::Wood | Material::Hide | Material::Bone => 0.0,
+            Material::CloudIron | Material::ColdCopper | Material::RedCopper => 0.08,
+            Material::BlackIron | Material::DarkCrystal => 0.15,
+        }
+    }
+}
+
+/// Everything a hero carries besides what it wears.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pack {
+    pub items: Vec<Item>,
+    pub potions: BTreeMap<Potion, u16>,
+    pub materials: BTreeMap<Material, u16>,
+    pub gold: u32,
+}
+
+impl Default for Pack {
+    fn default() -> Pack {
+        Pack {
+            items: Vec::new(),
+            potions: [(Potion::Health, 3), (Potion::Blood, 2), (Potion::Revive, 1)]
+                .into_iter()
+                .collect(),
+            materials: BTreeMap::new(),
+            gold: 60,
+        }
+    }
+}
+
+impl Pack {
+    pub fn potions(&self, p: Potion) -> u16 {
+        self.potions.get(&p).copied().unwrap_or(0)
+    }
+
+    pub fn material(&self, m: Material) -> u16 {
+        self.materials.get(&m).copied().unwrap_or(0)
+    }
+
+    /// Adds `n` of `p`, up to the cap. False if none fit.
+    pub fn add_potion(&mut self, p: Potion, n: u16) -> bool {
+        let have = self.potions(p);
+        if have >= MAX_POTIONS {
+            return false;
+        }
+        self.potions.insert(p, have.saturating_add(n).min(MAX_POTIONS));
+        true
+    }
+
+    pub fn take_potion(&mut self, p: Potion) -> bool {
+        let have = self.potions(p);
+        if have == 0 {
+            return false;
+        }
+        self.potions.insert(p, have - 1);
+        true
+    }
+
+    pub fn add_material(&mut self, m: Material, n: u16) {
+        let have = self.material(m);
+        self.materials
+            .insert(m, have.saturating_add(n).min(MAX_MATERIAL));
+    }
+
+    pub fn take_material(&mut self, m: Material, n: u16) -> bool {
+        let have = self.material(m);
+        if have < n {
+            return false;
+        }
+        self.materials.insert(m, have - n);
+        true
+    }
+
+    pub fn add_gold(&mut self, n: u32) {
+        self.gold = self.gold.saturating_add(n).min(MAX_GOLD);
+    }
+
+    /// False when the backpack is full.
+    pub fn add_item(&mut self, item: Item) -> bool {
+        if self.items.len() >= BACKPACK {
+            return false;
+        }
+        self.items.push(item);
+        true
+    }
+}
+
+/// The starting weapon for a class.
+pub fn starter(class: Class) -> Equipment {
+    let mut gear = Equipment::default();
+    let weapon = match class {
+        Class::Fighter => Base::Sword,
+        Class::Healer => Base::Staff,
+        Class::Archer => Base::Bow,
+        Class::Mechanic => Base::Wrench,
+    };
+    gear.put(Slot::MainHand, Item::plain(weapon, 1));
+    if class == Class::Fighter {
+        gear.put(Slot::OffHand, Item::plain(Base::Shield, 1));
+    }
+    gear.put(Slot::Body, Item::plain(Base::Leather, 1));
+    gear
+}
+
+/// The result of forging `base` from `material` at `level`. `skill` in
+/// [0, 1] is how well the heat, hammer, and quench went with the smith's
+/// dexterity and spirit blended in.
+pub(crate) fn forge(rng: &mut Rng, base: Base, material: Material, level: u8, skill: f32) -> Item {
+    let q = skill.clamp(0.0, 1.0) * 0.75 + material.quality() + rng.range(0.0, 0.2);
+    let grade = match q {
+        q if q >= 0.92 => Grade::Spirit,
+        q if q >= 0.75 => Grade::Superior,
+        q if q >= 0.5 => Grade::Fine,
+        q if q >= 0.25 => Grade::Mundane,
+        _ => Grade::Crude,
+    };
+    let mut item = Item::roll(rng, base, level, grade);
+    if let Some((stat, per)) = material.lends()
+        && item.affixes.len() < MAX_AFFIXES
+    {
+        let value = (per * i16::from(level.max(1)).min(10)).min(stat.cap(level));
+        item.affixes.push(Affix { stat, value });
+    }
+    item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rolled_and_forged_items_are_plausible() {
+        let mut rng = Rng::new(3);
+        for i in 0..500 {
+            let base = Base::ALL[i % Base::ALL.len()];
+            let grade = Grade::ALL[i % Grade::ALL.len()];
+            let level = (i % 40) as u8 + 1;
+            assert!(Item::roll(&mut rng, base, level, grade).plausible());
+            let m = Material::ALL[i % Material::ALL.len()];
+            assert!(forge(&mut rng, base, m, level, (i % 11) as f32 / 10.0).plausible());
+        }
+    }
+
+    #[test]
+    fn a_perfect_forge_with_black_iron_beats_a_botched_one_with_pig_iron() {
+        let mut rng = Rng::new(9);
+        let mut good = 0;
+        let mut bad = 0;
+        for _ in 0..200 {
+            good += forge(&mut rng, Base::Blade, Material::BlackIron, 5, 1.0).grade as u32;
+            bad += forge(&mut rng, Base::Blade, Material::PigIron, 5, 0.0).grade as u32;
+        }
+        assert!(good > bad * 2, "{good} vs {bad}");
+    }
+
+    #[test]
+    fn an_inflated_affix_is_implausible() {
+        let mut item = Item::plain(Base::Ring, 1);
+        item.affixes.push(Affix {
+            stat: Stat::Attack,
+            value: 999,
+        });
+        assert!(!item.plausible());
+    }
+}

@@ -1,0 +1,445 @@
+use super::*;
+use crate::actor::Kind;
+use crate::beast::Species;
+use crate::item::Potion;
+use crate::replica::Replica;
+use crate::wire::NewHero;
+
+fn hello(name: &str, class: Class) -> Vec<u8> {
+    wire::encode(&ClientMsg::Hello {
+        name: name.into(),
+        hero: NewHero {
+            class,
+            female: false,
+        },
+        save: None,
+        world: Some(WorldSave {
+            seed: 77,
+            reached: 0,
+        }),
+        resume: None,
+    })
+}
+
+fn welcomed(step: &Step, conn: ConnId) -> ActorId {
+    let first = step
+        .send
+        .iter()
+        .find(|(to, _)| *to == To::One(conn))
+        .expect("a welcome");
+    match wire::decode_server(first.1.as_bytes()) {
+        Ok(ServerMsg::Welcome { you, .. }) => you,
+        other => panic!("expected a welcome, got {other:?}"),
+    }
+}
+
+fn join(room: &mut Room, conn: u64, name: &str, class: Class) -> ActorId {
+    let step = room.join(ConnId(conn), &hello(name, class)).expect("joins");
+    welcomed(&step, ConnId(conn))
+}
+
+fn ticks(room: &mut Room, n: u32) {
+    for _ in 0..n {
+        room.tick();
+    }
+}
+
+fn act(room: &mut Room, conn: u64, a: Action) {
+    room.frame(ConnId(conn), &wire::encode(&ClientMsg::Act(a)))
+        .expect("a valid action");
+}
+
+fn put_beast(room: &mut Room, species: Species, level: u8, at: Vec2) -> ActorId {
+    let k = ChunkKey::of(at);
+    room.spawn_beast(species, level, at, k, None)
+}
+
+#[test]
+fn the_first_player_hosts_and_gets_the_world_around_them() {
+    let mut room = Room::new(1);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    assert_eq!(room.host, Some(a));
+    assert_eq!(room.map().seed, 77, "the host's saved world seeds the room");
+    let mut chunks = 0;
+    for _ in 0..40 {
+        let step = room.tick();
+        chunks += step
+            .send
+            .iter()
+            .filter(|(_, f)| matches!(wire::decode_server(f.as_bytes()), Ok(ServerMsg::Chunk { .. })))
+            .count();
+    }
+    let side = (2 * SEND_RINGS + 1) as usize;
+    assert_eq!(chunks, side * side, "every chunk in reach, once");
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    assert_eq!(room.host, Some(a));
+    assert_ne!(a, b);
+}
+
+#[test]
+fn walking_far_keeps_the_room_and_its_beasts_bounded() {
+    let mut room = Room::new(2);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let dir = Vec2::new(0.6, 0.8);
+    for i in 0..60 {
+        if let Some(x) = room.actors.get_mut(&a) {
+            x.body.pos = dir * (i as f32 * CHUNK_STEP);
+            x.hp = x.max_hp();
+            x.status = Status::Alive;
+        }
+        ticks(&mut room, 3);
+        let side = (2 * (SEND_RINGS + 3) + 1) as usize;
+        assert!(room.map().len() <= side * side * 2, "{}", room.map().len());
+        assert!(room.awake.len() <= 49, "{}", room.awake.len());
+        assert!(room.actors.len() < 400, "{}", room.actors.len());
+    }
+}
+
+const CHUNK_STEP: f32 = crate::world::CHUNK;
+
+#[test]
+fn a_fighter_kills_a_wolf_for_experience_and_loot() {
+    let mut room = Room::new(3);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let pos = room.actors[&a].body.pos;
+    let wolf = put_beast(&mut room, Species::Wolf, 1, pos + Vec2::new(0.0, 1.5));
+    let yaw = crate::geom::yaw_toward(room.actors[&wolf].body.pos - pos);
+    let mut t = 0;
+    while room.actors.contains_key(&wolf) && t < 200 {
+        let input = Input {
+            tick: Tick(t + 1),
+            yaw,
+            attack: true,
+            ..Input::default()
+        };
+        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input)))
+            .expect("input");
+        room.tick();
+        t += 1;
+    }
+    assert!(!room.actors.contains_key(&wolf), "the wolf fell");
+    let h = room.actors[&a].hero().expect("hero");
+    assert!(h.xp > 0 || h.level > 1);
+}
+
+#[test]
+fn a_downed_hero_goes_back_to_its_saved_town_poorer() {
+    let mut room = Room::new(4);
+    let a = join(&mut room, 1, "Ann", Class::Archer);
+    room.tick();
+    let far = Vec2::new(200.0, 200.0);
+    room.actors.get_mut(&a).expect("hero").body.pos = far;
+    let gold = room.actors[&a].hero().expect("hero").pack.gold;
+    let s = crate::actor::Striker {
+        by: ActorId(999),
+        attack: 100_000,
+        crit: 0.0,
+        hero: false,
+    };
+    room.strike(s, a, 1.0);
+    assert!(!room.actors[&a].alive());
+    ticks(&mut room, DOWNED_TICKS + 2);
+    let x = &room.actors[&a];
+    assert!(x.alive());
+    assert!(x.body.pos.distance(room.map().route.towns[0]) < 8.0);
+    assert_eq!(x.hero().expect("hero").pack.gold, gold - gold / 10);
+}
+
+#[test]
+fn a_revive_potion_brings_back_an_ally() {
+    let mut room = Room::new(5);
+    let a = join(&mut room, 1, "Ann", Class::Healer);
+    let b = join(&mut room, 2, "Bo", Class::Fighter);
+    let pa = room.actors[&a].body.pos;
+    room.actors.get_mut(&b).expect("b").body.pos = pa + Vec2::new(1.0, 0.0);
+    room.actors.get_mut(&b).expect("b").status = Status::Downed { until: room.now + 100 };
+    room.actors.get_mut(&b).expect("b").hp = 0;
+    act(&mut room, 1, Action::Drink(Potion::Revive));
+    assert!(room.actors[&b].alive());
+    assert_eq!(
+        room.actors[&a].hero().expect("hero").pack.potions(Potion::Revive),
+        0
+    );
+}
+
+#[test]
+fn the_guardian_keeps_town_two_shut_until_it_falls() {
+    let mut room = Room::new(6);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let lair = room.map().route.lair(1).expect("lair");
+    let town = room.map().route.towns[1];
+    room.actors.get_mut(&a).expect("a").body.pos = lair + Vec2::new(3.0, 3.0);
+    ticks(&mut room, 2);
+    let guardian = room
+        .actors
+        .values()
+        .find(|x| x.beast().is_some_and(|b| b.guards == Some(1)))
+        .map(|x| x.id)
+        .expect("the guardian woke");
+    // Standing at the town's centre does not save while its gate is shut.
+    room.actors.get_mut(&a).expect("a").body.pos = town;
+    ticks(&mut room, 2);
+    assert_eq!(room.actors[&a].hero().expect("hero").saved_town, 0);
+    let s = room.actors[&a].striker(room.now);
+    room.actors.get_mut(&guardian).expect("g").hp = 1;
+    room.strike(
+        crate::actor::Striker {
+            attack: 10_000,
+            ..s
+        },
+        guardian,
+        1.0,
+    );
+    assert!(room.map().slain.contains(&1));
+    ticks(&mut room, 2);
+    assert_eq!(room.actors[&a].hero().expect("hero").saved_town, 1);
+}
+
+#[test]
+fn joining_the_hosts_party_needs_the_hosts_yes() {
+    let mut room = Room::new(7);
+    let host = join(&mut room, 1, "Ann", Class::Fighter);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    let c = join(&mut room, 3, "Cy", Class::Mechanic);
+    assert_eq!(room.party_of(b), Some(b), "everyone starts alone");
+    act(&mut room, 2, Action::Ask);
+    act(&mut room, 3, Action::Ask);
+    // Only the host decides.
+    act(&mut room, 3, Action::Decide { who: b, accept: true });
+    assert_eq!(room.party_of(b), Some(b));
+    act(&mut room, 1, Action::Decide { who: b, accept: true });
+    assert_eq!(room.party_of(b), Some(host));
+    act(&mut room, 1, Action::Decide { who: c, accept: false });
+    assert_eq!(room.party_of(c), Some(c));
+    // A decision twice does nothing.
+    act(&mut room, 1, Action::Decide { who: c, accept: true });
+    assert_eq!(room.party_of(c), Some(c));
+    act(&mut room, 1, Action::Kick(b));
+    assert_eq!(room.party_of(b), Some(b));
+}
+
+#[test]
+fn the_host_leaving_hands_the_room_on_and_breaks_up_the_party() {
+    let mut room = Room::new(8);
+    let host = join(&mut room, 1, "Ann", Class::Fighter);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    act(&mut room, 2, Action::Ask);
+    act(&mut room, 1, Action::Decide { who: b, accept: true });
+    room.frame(ConnId(1), &wire::encode(&ClientMsg::Leave)).expect("leave");
+    assert!(!room.actors.contains_key(&host));
+    assert_eq!(room.host, Some(b));
+    assert_eq!(room.party_of(b), Some(b));
+}
+
+#[test]
+fn a_dropped_player_keeps_their_hero_through_the_grace_and_resumes() {
+    let mut room = Room::new(9);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.leave(ConnId(1));
+    ticks(&mut room, GRACE_TICKS - 1);
+    assert!(room.actors.contains_key(&a));
+    let again = wire::encode(&ClientMsg::Hello {
+        name: "Ann".into(),
+        hero: NewHero {
+            class: Class::Fighter,
+            female: false,
+        },
+        save: None,
+        world: None,
+        resume: Some(a),
+    });
+    let step = room.join(ConnId(5), &again).expect("resumes");
+    assert_eq!(welcomed(&step, ConnId(5)), a);
+    room.leave(ConnId(5));
+    ticks(&mut room, GRACE_TICKS + 1);
+    assert!(!room.actors.contains_key(&a));
+    assert!(room.is_empty());
+}
+
+#[test]
+fn a_bot_hero_joins_for_its_fee_and_follows() {
+    let mut room = Room::new(10);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    ticks(&mut room, 2);
+    let bot = room
+        .actors
+        .values()
+        .find(|x| x.hero().is_some_and(|h| !h.human && h.owner.is_none()))
+        .map(|x| x.id)
+        .expect("town 1's tavern has bots");
+    let fee = recruit_fee(room.actors[&bot].level(), 1);
+    let bp = room.actors[&bot].body.pos;
+    room.actors.get_mut(&a).expect("a").body.pos = bp + Vec2::new(1.0, 0.0);
+    room.with_hero(a, |h| h.pack.gold = fee + 5);
+    act(&mut room, 1, Action::Recruit(bot));
+    assert_eq!(room.actors[&bot].hero().expect("bot").owner, Some(a));
+    assert_eq!(room.actors[&a].hero().expect("a").pack.gold, 5);
+    assert_eq!(room.party_heroes(a), vec![a, bot]);
+    // Walk away; the companion follows.
+    room.actors.get_mut(&a).expect("a").body.pos = bp + Vec2::new(20.0, 0.0);
+    ticks(&mut room, 100);
+    assert!(room.actors[&bot].body.pos.distance(room.actors[&a].body.pos) < 6.0);
+    // It is in the next save.
+    let save = room.save_of(a).expect("save");
+    assert_eq!(save.companions.len(), 1);
+}
+
+#[test]
+fn a_tampered_save_starts_a_new_hero() {
+    let mut room = Room::new(11);
+    let mut save = CharacterSave::new(Class::Archer, true);
+    save.base.dex = 9000;
+    let bytes = wire::encode(&ClientMsg::Hello {
+        name: "Cheat".into(),
+        hero: NewHero {
+            class: Class::Healer,
+            female: false,
+        },
+        save: Some(save),
+        world: None,
+        resume: None,
+    });
+    let step = room.join(ConnId(1), &bytes).expect("joins");
+    let id = welcomed(&step, ConnId(1));
+    let h = room.actors[&id].hero().expect("hero");
+    assert_eq!(h.class, Class::Healer);
+    assert_eq!(h.level, 1);
+}
+
+#[test]
+fn a_ninth_player_is_turned_away() {
+    let mut room = Room::new(12);
+    for i in 0..MAX_PLAYERS as u64 {
+        join(&mut room, i + 1, "P", Class::Fighter);
+    }
+    let step = room
+        .join(ConnId(99), &hello("Late", Class::Fighter))
+        .expect("answers");
+    assert!(step.close.contains(&ConnId(99)));
+}
+
+#[test]
+fn a_mechanic_gathers_ore_but_a_fighter_cannot() {
+    let mut room = Room::new(13);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    let b = join(&mut room, 2, "Bo", Class::Fighter);
+    let (key, index, pos) = {
+        let map = room.map.as_mut().expect("map");
+        let mut found = None;
+        'outer: for r in 0..60 {
+            for k in ChunkKey::new(0, 0).around(r).into_iter().filter(|k| k.ring(ChunkKey::new(0, 0)) == r as u32) {
+                let c = map.ensure(k);
+                if let Some((i, p)) = c
+                    .props
+                    .iter()
+                    .enumerate()
+                    .find(|(_, p)| matches!(p.kind, PropKind::Ore(_)))
+                {
+                    found = Some((k, i as u16, p.pos));
+                    break 'outer;
+                }
+            }
+        }
+        found.expect("an ore vein somewhere near")
+    };
+    for who in [a, b] {
+        room.actors.get_mut(&who).expect("hero").body.pos = pos + Vec2::new(1.0, 0.0);
+    }
+    act(&mut room, 2, Action::Use { chunk: key, prop: index });
+    let total = |room: &Room, who: ActorId| -> u32 {
+        room.actors[&who]
+            .hero()
+            .expect("hero")
+            .pack
+            .materials
+            .values()
+            .map(|n| u32::from(*n))
+            .sum()
+    };
+    assert_eq!(total(&room, b), 0);
+    act(&mut room, 1, Action::Use { chunk: key, prop: index });
+    assert!(total(&room, a) > 0);
+}
+
+#[test]
+fn a_mechanic_forges_in_town_from_materials() {
+    let mut room = Room::new(14);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    room.with_hero(a, |h| h.pack.add_material(crate::item::Material::CloudIron, 4));
+    act(
+        &mut room,
+        1,
+        Action::Forge {
+            base: Base::Blade,
+            material: crate::item::Material::CloudIron,
+            timing: [90, 95, 100],
+        },
+    );
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.pack.items.len(), 1);
+    assert_eq!(h.pack.material(crate::item::Material::CloudIron), 0);
+    assert!(h.pack.items[0].plausible());
+}
+
+#[test]
+fn the_replica_predicts_the_rooms_walk_exactly() {
+    let mut room = Room::new(15);
+    let step = room.join(ConnId(1), &hello("Ann", Class::Archer)).expect("joins");
+    let mut frames: Vec<Vec<u8>> = step
+        .send
+        .iter()
+        .filter(|(to, _)| *to == To::One(ConnId(1)) || *to == To::All)
+        .map(|(_, f)| f.as_bytes().to_vec())
+        .collect();
+    let mut replica = Replica::new(&frames.remove(0)).expect("welcome");
+    for f in frames {
+        replica.receive(&f, 0.0).expect("frame");
+    }
+    let mut now = 0.0;
+    let deliver = |room: &mut Room, replica: &mut Replica, now: f64| {
+        let step = room.tick();
+        for (to, f) in step.send {
+            if to == To::One(ConnId(1)) || to == To::All {
+                replica.receive(f.as_bytes(), now).expect("frame");
+            }
+        }
+    };
+    for _ in 0..30 {
+        now += 50.0;
+        deliver(&mut room, &mut replica, now);
+    }
+    for i in 0..60 {
+        now += 50.0;
+        let yaw = (i as f32) * 0.05;
+        if let Some(f) = replica.input(Vec2::new(1.0, 0.0), yaw, false, 0) {
+            room.frame(ConnId(1), f.as_bytes()).expect("input");
+        }
+        deliver(&mut room, &mut replica, now);
+        let me = replica.view(now).me.expect("me");
+        let server = room.actors[&replica.you()].body;
+        assert!(
+            me.body.pos.distance(server.pos) < 1e-4,
+            "tick {i}: predicted {:?} vs room {:?}",
+            me.body,
+            server
+        );
+    }
+}
+
+#[test]
+fn bot_and_beast_kinds_are_drawn_from_world_spawns() {
+    let mut room = Room::new(16);
+    join(&mut room, 1, "Ann", Class::Fighter);
+    ticks(&mut room, 5);
+    let bots = room
+        .actors
+        .values()
+        .filter(|a| a.hero().is_some_and(|h| !h.human))
+        .count();
+    assert!(bots >= 3, "town 1's tavern");
+    for a in room.actors.values() {
+        if let Kind::Beast(b) = &a.kind {
+            assert!(b.level >= 1);
+        }
+    }
+}

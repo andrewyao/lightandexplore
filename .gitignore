@@ -1,0 +1,10 @@
+target/
+dist/
+.DS_Store
+node_modules/
+.claude/
+.playwright-mcp/
+.tools/
+.wrangler/
+crates/cloudflare/build/
+crates/engine/assets/elves.bin
