@@ -42,6 +42,7 @@ pub fn grade_color(g: Grade) -> [f32; 3] {
         Grade::Fine => [0.3, 0.9, 0.35],
         Grade::Superior => [0.3, 0.6, 1.0],
         Grade::Spirit => [1.0, 0.55, 1.0],
+        Grade::Divine => [1.0, 0.8, 0.25],
     }
 }
 

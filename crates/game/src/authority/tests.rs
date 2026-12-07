@@ -495,6 +495,52 @@ fn a_rocket_bursts_over_a_cluster_of_beasts() {
     assert_eq!(fire_once(&mut room, &stags), 3);
 }
 
+/// How many of `n` perfectly struck black-iron blades come out divine.
+fn divine_forges(room: &mut Room, who: ActorId, n: usize) -> usize {
+    let mut divine = 0;
+    for _ in 0..n {
+        room.with_hero(who, |h| {
+            h.pack.items.clear();
+            h.pack.add_material(Material::BlackIron, 4);
+        });
+        act(
+            room,
+            1,
+            Action::Forge {
+                base: Base::Blade,
+                material: Material::BlackIron,
+                timing: [100, 100, 100],
+            },
+        );
+        let h = room.actors[&who].hero().expect("hero");
+        divine += usize::from(h.pack.items[0].grade == crate::item::Grade::Divine);
+    }
+    divine
+}
+
+#[test]
+fn only_a_deft_and_spirited_mechanic_forges_divine_work() {
+    let mut room = Room::new(19);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    assert_eq!(divine_forges(&mut room, a, 400), 0, "a green smith's perfect strikes are not enough");
+    room.with_hero(a, |h| {
+        h.base.dex = 60;
+        h.base.spi = 60;
+        h.refresh();
+    });
+    assert!(divine_forges(&mut room, a, 400) > 40);
+}
+
+#[test]
+fn beasts_and_chests_never_drop_divine_work() {
+    let mut room = Room::new(20);
+    for _ in 0..20_000 {
+        if let Goods::Item(i) = room.random_item(40, 1.0) {
+            assert_ne!(i.grade, crate::item::Grade::Divine);
+        }
+    }
+}
+
 #[test]
 fn the_replica_predicts_the_rooms_walk_exactly() {
     let mut room = Room::new(15);

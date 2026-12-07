@@ -8,7 +8,7 @@ use crate::rng::Rng;
 use crate::stats::Class;
 
 pub const BACKPACK: usize = 30;
-pub const MAX_AFFIXES: usize = 5;
+pub const MAX_AFFIXES: usize = 6;
 pub const MAX_POTIONS: u16 = 20;
 pub const MAX_MATERIAL: u16 = 999;
 pub const MAX_GOLD: u32 = 10_000_000;
@@ -396,7 +396,8 @@ impl Cost {
     }
 }
 
-/// How well an item was made. Forging follows 锻刀武者: crude to spirit.
+/// How well an item was made. Forging follows 锻刀武者: crude to spirit,
+/// and past spirit the divine work only a mechanic's anvil turns out.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Grade {
     /// 粗制
@@ -409,15 +410,19 @@ pub enum Grade {
     Superior,
     /// 灵品: carries 灵韵, spirit resonance.
     Spirit,
+    /// 神品: forged, never found. Needs near-perfect strikes, the top
+    /// materials, and a smith of real dexterity and spirit.
+    Divine,
 }
 
 impl Grade {
-    pub const ALL: [Grade; 5] = [
+    pub const ALL: [Grade; 6] = [
         Grade::Crude,
         Grade::Mundane,
         Grade::Fine,
         Grade::Superior,
         Grade::Spirit,
+        Grade::Divine,
     ];
 
     pub fn name(self) -> &'static str {
@@ -427,6 +432,7 @@ impl Grade {
             Grade::Fine => "Fine 良品",
             Grade::Superior => "Superior 上品",
             Grade::Spirit => "Spirit 灵品",
+            Grade::Divine => "Divine 神品",
         }
     }
 
@@ -438,6 +444,7 @@ impl Grade {
             Grade::Fine => 1.25,
             Grade::Superior => 1.5,
             Grade::Spirit => 1.9,
+            Grade::Divine => 2.4,
         }
     }
 
@@ -448,6 +455,16 @@ impl Grade {
             Grade::Fine => 1,
             Grade::Superior => 2,
             Grade::Spirit => 3,
+            Grade::Divine => 4,
+        }
+    }
+
+    /// The range its 灵韵 rolls in, if it carries any.
+    fn resonance(self) -> Option<(f32, f32)> {
+        match self {
+            Grade::Spirit => Some((5.0, 15.0)),
+            Grade::Divine => Some((12.0, 15.0)),
+            _ => None,
         }
     }
 }
@@ -597,7 +614,7 @@ impl Item {
                 .iter()
                 .filter(|a| a.stat == Stat::Resonance)
                 .count()
-                <= usize::from(self.grade == Grade::Spirit)
+                <= usize::from(self.grade.resonance().is_some())
     }
 
     /// A random item of `level` and `grade`.
@@ -609,10 +626,10 @@ impl Item {
             let value = (f32::from(cap) * rng.range(0.4, 1.0)).round().max(1.0) as i16;
             affixes.push(Affix { stat, value });
         }
-        if grade == Grade::Spirit {
+        if let Some((lo, hi)) = grade.resonance() {
             affixes.push(Affix {
                 stat: Stat::Resonance,
-                value: (rng.range(5.0, 15.0)).round() as i16,
+                value: rng.range(lo, hi).round() as i16,
             });
         }
         Item {
@@ -872,9 +889,13 @@ pub fn starter(class: Class) -> Equipment {
 /// The result of forging `base` from `material` at `level`. `skill` in
 /// [0, 1] is how well the heat, hammer, and quench went with the smith's
 /// dexterity and spirit blended in.
+///
+/// Divine needs `q` of 1.05, out of a best 0.75 + 0.15 + 0.2: so only the
+/// top materials reach it, and only with `skill` above 0.93.
 pub(crate) fn forge(rng: &mut Rng, base: Base, material: Material, level: u8, skill: f32) -> Item {
     let q = skill.clamp(0.0, 1.0) * 0.75 + material.quality() + rng.range(0.0, 0.2);
     let grade = match q {
+        q if q >= 1.05 => Grade::Divine,
         q if q >= 0.92 => Grade::Spirit,
         q if q >= 0.75 => Grade::Superior,
         q if q >= 0.5 => Grade::Fine,
@@ -918,6 +939,34 @@ mod tests {
             bad += forge(&mut rng, Base::Blade, Material::PigIron, 5, 0.0).grade as u32;
         }
         assert!(good > bad * 2, "{good} vs {bad}");
+    }
+
+    fn divine_share(material: Material, skill: f32) -> f32 {
+        let mut rng = Rng::new(21);
+        let n = 4000;
+        let divine = (0..n)
+            .map(|_| forge(&mut rng, Base::Railgun, material, 30, skill))
+            .inspect(|i| assert!(i.plausible(), "{i:?}"))
+            .filter(|i| i.grade == Grade::Divine)
+            .count();
+        divine as f32 / n as f32
+    }
+
+    #[test]
+    fn divine_comes_only_from_near_perfect_work_with_the_top_materials() {
+        assert_eq!(divine_share(Material::BlackIron, 0.9), 0.0, "sloppy work");
+        assert_eq!(divine_share(Material::CloudIron, 1.0), 0.0, "lesser material");
+        let perfect = divine_share(Material::DarkCrystal, 1.0);
+        assert!((0.18..0.32).contains(&perfect), "{perfect}");
+    }
+
+    #[test]
+    fn a_divine_item_rolls_four_affixes_and_resonance() {
+        let item = Item::roll(&mut Rng::new(5), Base::Railgun, 30, Grade::Divine);
+        assert_eq!(item.affixes.len(), 5);
+        assert_eq!(item.affixes.iter().filter(|a| a.stat == Stat::Resonance).count(), 1);
+        let spirit = Item::roll(&mut Rng::new(5), Base::Railgun, 30, Grade::Spirit);
+        assert!(item.stats()[0].value > spirit.stats()[0].value);
     }
 
     #[test]
