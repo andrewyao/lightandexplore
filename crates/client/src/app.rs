@@ -233,7 +233,7 @@ fn Home(pending: Option<String>) -> impl IntoView {
     view! {
         <main class="app home">
             <section class="lobby" data-testid="home">
-                <h1>"lightexplore"</h1>
+                <h1>"lightandexplore"</h1>
                 <p class="note">"An endless road of towns. Gather a party, beat the guardians, forge your blade."</p>
                 <label class="row">
                     <span class="label">"Your name"</span>

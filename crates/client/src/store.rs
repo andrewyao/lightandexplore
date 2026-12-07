@@ -4,8 +4,35 @@
 use game::save::{CharacterSave, WorldSave};
 use game::stats::Class;
 
-const NAME: &str = "lightexplore.name";
-const CLASS: &str = "lightexplore.class";
+const NAME: &str = "lightandexplore.name";
+const CLASS: &str = "lightandexplore.class";
+
+/// Moves what the game kept under its old name, `lightexplore`, to the
+/// current keys, in both storages. Run once at start, before anything reads.
+pub fn migrate() {
+    let window = web_sys::window();
+    let storages = window.iter().flat_map(|w| {
+        [w.local_storage(), w.session_storage()]
+            .into_iter()
+            .filter_map(|s| s.ok().flatten())
+    });
+    for s in storages {
+        let len = s.length().unwrap_or(0);
+        let old: Vec<String> = (0..len)
+            .filter_map(|i| s.key(i).ok().flatten())
+            .filter(|k| k.starts_with("lightexplore."))
+            .collect();
+        for key in old {
+            let new = format!("lightandexplore.{}", &key["lightexplore.".len()..]);
+            if let Ok(Some(value)) = s.get_item(&key)
+                && s.get_item(&new).ok().flatten().is_none()
+            {
+                let _ = s.set_item(&new, &value);
+            }
+            let _ = s.remove_item(&key);
+        }
+    }
+}
 
 fn local() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
@@ -47,11 +74,14 @@ pub fn pick() -> (Class, bool) {
 }
 
 pub fn set_pick(class: Class, female: bool) {
-    put(CLASS, &format!("{}:{}", class.name(), if female { "f" } else { "m" }));
+    put(
+        CLASS,
+        &format!("{}:{}", class.name(), if female { "f" } else { "m" }),
+    );
 }
 
 fn hero_key(name: &str) -> String {
-    format!("lightexplore.hero.{}", name.trim().to_lowercase())
+    format!("lightandexplore.hero.{}", name.trim().to_lowercase())
 }
 
 pub fn hero(name: &str) -> Option<CharacterSave> {
@@ -69,7 +99,7 @@ pub fn forget_hero(name: &str) {
 }
 
 fn world_key(room: &str) -> String {
-    format!("lightexplore.world.{room}")
+    format!("lightandexplore.world.{room}")
 }
 
 pub fn world(room: &str) -> Option<WorldSave> {

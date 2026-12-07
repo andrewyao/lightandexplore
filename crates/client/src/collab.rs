@@ -16,7 +16,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{BinaryType, MessageEvent, WebSocket};
 
 /// Where a room's notice for the home page waits across the reload.
-const NOTICE_KEY: &str = "lightexplore.notice";
+const NOTICE_KEY: &str = "lightandexplore.notice";
 
 /// `ws(s)://<this page's host><this page's directory>ws/<room>`, so the app
 /// works under a path prefix.
@@ -120,7 +120,7 @@ fn session_storage() -> Option<web_sys::Storage> {
 }
 
 fn resume_key(room: &str) -> String {
-    format!("lightexplore.resume.{room}")
+    format!("lightandexplore.resume.{room}")
 }
 
 fn load_resume(room: &str) -> Option<ActorId> {

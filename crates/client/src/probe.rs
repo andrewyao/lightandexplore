@@ -1,4 +1,4 @@
-//! What `window.__lightexplore.state()` returns: plain JSON for automated
+//! What `window.__lightandexplore.state()` returns: plain JSON for automated
 //! browser checks.
 
 use serde::Serialize;

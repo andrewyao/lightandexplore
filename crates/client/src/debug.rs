@@ -1,4 +1,4 @@
-//! `window.__lightexplore`, for automated browser checks.
+//! `window.__lightandexplore`, for automated browser checks.
 //!
 //! - `state()` plain JSON, shaped by `client::probe`.
 //! - `input(fwd, strafe, yaw, attack)` steers in place of the keyboard and
@@ -86,5 +86,5 @@ pub fn install(sh: &Shared) {
     set(&hook, "leave", c.as_ref());
     c.forget();
 
-    set(&window, "__lightexplore", &hook);
+    set(&window, "__lightandexplore", &hook);
 }

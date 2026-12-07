@@ -1,4 +1,4 @@
-//! lightexplore `game`: the rules, the open world, and the whole sync
+//! lightandexplore `game`: the rules, the open world, and the whole sync
 //! protocol, with no I/O.
 //!
 //! - `geom`       ground-plane vectors, footprints, the yaw convention.

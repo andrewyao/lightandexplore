@@ -5,7 +5,7 @@
 use std::path::Path;
 
 fn main() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets");
     // The directory changes when `elves.bin` appears or goes.
     println!("cargo::rerun-if-changed=assets");
     let elves = dir.join("elves.bin");
