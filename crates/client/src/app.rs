@@ -923,7 +923,7 @@ fn Shop(sv: Sv, ui: Ui) -> impl IntoView {
                         </div>
                     }).collect_view()}
                     <h3>"Gear"</h3>
-                    {Base::ALL.into_iter().filter(|b| b.usable_by(class) && !b.recipe().1).map(|b| view! {
+                    {Base::ALL.into_iter().filter(|b| b.usable_by(class) && !b.recipe().mechanic_only).map(|b| view! {
                         <div class="row">
                             <span class="label wide">{b.name()}</span>
                             <span class="note">{ui::slot_label(b.slot())}</span>
@@ -971,8 +971,8 @@ fn Forge(sv: Sv, ui: Ui) -> impl IntoView {
                 if s.class != Class::Mechanic {
                     return view! { <p>"Only a mechanic can forge. The smith nods at your gear and goes back to work."</p> }.into_any();
                 }
-                let have = s.pack.material(material.get());
-                let (need, _) = base.get().recipe();
+                let cost = base.get().recipe().cost(material.get());
+                let short = cost.short(&s.pack);
                 view! {
                     <div class="row">
                         <span class="label">"Make"</span>
@@ -982,7 +982,7 @@ fn Forge(sv: Sv, ui: Ui) -> impl IntoView {
                         }>
                             {Base::ALL.into_iter().map(|b| view! {
                                 <option value=b.name() selected=move || base.get() == b>
-                                    {format!("{} ({} mat.)", b.name(), b.recipe().0)}
+                                    {ui::recipe_label(b)}
                                 </option>
                             }).collect_view()}
                         </select>
@@ -1000,11 +1000,12 @@ fn Forge(sv: Sv, ui: Ui) -> impl IntoView {
                             }).collect_view()}
                         </select>
                     </div>
-                    <p class="note">{format!("Needs {need}, you have {have}.")}</p>
+                    <p class="note">{format!("Needs {}.", cost.lines().join(", "))}
+                        {short.map(|(m, n)| format!(" You have {} of {n} {}.", s.pack.material(m), m.name()))}</p>
                     {move || match started.get() {
                         None => view! {
                             <div>
-                                <button class="start" disabled=have < need on:click=move |_| begin()>"Fire the forge"</button>
+                                <button class="start" disabled=short.is_some() on:click=move |_| begin()>"Fire the forge"</button>
                                 {move || {
                                     let s = strikes.get();
                                     (s.len() == 3).then(|| view! {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::actor::Kind;
 use crate::beast::Species;
-use crate::item::Potion;
+use crate::item::{Material, Potion};
 use crate::replica::Replica;
 use crate::wire::NewHero;
 
@@ -379,6 +379,120 @@ fn a_mechanic_forges_in_town_from_materials() {
     assert_eq!(h.pack.items.len(), 1);
     assert_eq!(h.pack.material(crate::item::Material::CloudIron), 0);
     assert!(h.pack.items[0].plausible());
+}
+
+fn total_materials(room: &Room, who: ActorId) -> u32 {
+    room.actors[&who].hero().expect("hero").pack.materials.values().map(|n| u32::from(*n)).sum()
+}
+
+fn give_railgun_materials(room: &mut Room, who: ActorId) {
+    room.with_hero(who, |h| {
+        h.pack.add_material(Material::CloudIron, 12);
+        h.pack.add_material(Material::DarkCrystal, 4);
+        h.pack.add_material(Material::ColdCopper, 6);
+    });
+}
+
+fn forge_railgun(room: &mut Room, conn: u64) {
+    act(
+        room,
+        conn,
+        Action::Forge {
+            base: Base::Railgun,
+            material: Material::CloudIron,
+            timing: [80, 80, 80],
+        },
+    );
+}
+
+#[test]
+fn a_mechanic_forges_a_railgun_from_its_whole_recipe_and_not_without() {
+    let mut room = Room::new(15);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    room.with_hero(a, |h| {
+        h.pack.add_material(Material::CloudIron, 12);
+        h.pack.add_material(Material::ColdCopper, 6);
+    });
+    forge_railgun(&mut room, 1);
+    assert!(room.actors[&a].hero().expect("hero").pack.items.is_empty(), "no dark crystal, no railgun");
+    assert_eq!(total_materials(&room, a), 18, "a refused forge takes nothing");
+
+    room.with_hero(a, |h| h.pack.add_material(Material::DarkCrystal, 4));
+    forge_railgun(&mut room, 1);
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.pack.items.len(), 1);
+    assert_eq!(h.pack.items[0].base, Base::Railgun);
+    assert!(h.pack.items[0].plausible());
+    assert_eq!(total_materials(&room, a), 0, "the whole recipe is spent");
+}
+
+#[test]
+fn a_fighter_cannot_forge_a_railgun_even_with_the_materials() {
+    let mut room = Room::new(16);
+    let b = join(&mut room, 1, "Bo", Class::Fighter);
+    give_railgun_materials(&mut room, b);
+    forge_railgun(&mut room, 1);
+    assert!(room.actors[&b].hero().expect("hero").pack.items.is_empty());
+    assert_eq!(total_materials(&room, b), 22);
+}
+
+/// A mechanic out in the wild holding `weapon`, with stags at `offsets`
+/// from it, all facing along +X. Returns the stags.
+fn range_test(seed: u64, weapon: Base, offsets: &[Vec2]) -> (Room, Vec<ActorId>) {
+    let mut room = Room::new(seed);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    let at = Vec2::new(200.0, 200.0);
+    room.actors.get_mut(&a).expect("hero").body.pos = at;
+    room.with_hero(a, |h| {
+        h.gear.put(Slot::MainHand, Item::plain(weapon, 1));
+        h.refresh();
+    });
+    let stags = offsets
+        .iter()
+        .map(|o| {
+            let s = put_beast(&mut room, Species::Stag, 30, at + *o);
+            room.actors.get_mut(&s).expect("stag").body.pos = at + *o;
+            s
+        })
+        .collect();
+    (room, stags)
+}
+
+/// Fires one shot along +X and lets it land. The stags that were hurt.
+fn fire_once(room: &mut Room, stags: &[ActorId]) -> usize {
+    let full: Vec<u32> = stags.iter().map(|s| room.actors[s].max_hp()).collect();
+    let yaw = crate::geom::yaw_toward(Vec2::new(1.0, 0.0));
+    for t in 0..40 {
+        let input = Input {
+            tick: Tick(t + 1),
+            yaw,
+            attack: t == 0,
+            ..Input::default()
+        };
+        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input))).expect("input");
+        room.tick();
+    }
+    stags
+        .iter()
+        .zip(full)
+        .filter(|(s, hp)| room.actors.get(s).is_none_or(|a| a.hp < *hp))
+        .count()
+}
+
+#[test]
+fn a_railgun_slug_pierces_every_beast_in_its_line_and_a_gun_stops_at_the_first() {
+    let line = [Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0)];
+    let (mut room, stags) = range_test(17, Base::Railgun, &line);
+    assert_eq!(fire_once(&mut room, &stags), 2);
+    let (mut room, stags) = range_test(17, Base::Gun, &line);
+    assert_eq!(fire_once(&mut room, &stags), 1);
+}
+
+#[test]
+fn a_rocket_bursts_over_a_cluster_of_beasts() {
+    let cluster = [Vec2::new(8.0, 0.0), Vec2::new(9.0, 1.5), Vec2::new(9.0, -1.5)];
+    let (mut room, stags) = range_test(18, Base::RocketLauncher, &cluster);
+    assert_eq!(fire_once(&mut room, &stags), 3);
 }
 
 #[test]

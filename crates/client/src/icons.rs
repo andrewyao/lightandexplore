@@ -61,6 +61,8 @@ pub fn base(b: Base) -> &'static str {
         Base::Wrench => "M14 4a4 4 0 0 0-4 5L4 15l3 3 6-6a4 4 0 0 0 5-4l-2 2-2-1-1-2z",
         Base::FlameThrower => "M3 12h10v3H3zM13 13h3M18 9c2 1 3 3 2 5-1 1-3 1-3-1 0-1 1-2 1-4z",
         Base::ArcGun => "M3 12h10v3H3zM15 8l2 3-2 1 3 4M20 7l-2 4",
+        Base::Railgun => "M2 12h8v3H2zM10 11h12M10 16h12M12 13.5h9",
+        Base::RocketLauncher => "M3 10h14v5H3zM17 9l4 3.5-4 3.5M7 15l-1 4h3l1-4",
         Base::Cap => "M4 15a8 8 0 0 1 16 0zM2 15h20",
         Base::Helm => "M5 14a7 7 0 0 1 14 0v5H5zM12 7V3M9 14v5M15 14v5",
         Base::Robe => "M9 3h6l4 18H5zM12 3v18M7 8h10",

@@ -105,11 +105,9 @@ pub(crate) struct Flight {
     pub speed: f32,
     pub left: f32,
     pub power: f32,
-    pub pierce: bool,
     pub hit: Vec<ActorId>,
     pub look: crate::item::ShotLook,
-    /// Bursts over this radius where it ends.
-    pub burst: Option<f32>,
+    pub impact: crate::item::Impact,
 }
 
 #[derive(Clone, Debug)]
@@ -799,7 +797,7 @@ impl Room {
         let (price, what) = match ware {
             Ware::Potion(p) => (p.price(), p.name().to_string()),
             Ware::Item(b) => {
-                if b.recipe().1 {
+                if b.recipe().mechanic_only {
                     return self.note(id, "Only a mechanic can forge that.");
                 }
                 (Item::plain(b, level).value() * 3, b.name().to_string())
@@ -982,9 +980,9 @@ impl Room {
         if self.in_town(me.body.pos).is_none() {
             return self.note(id, "Forge at the anvil in town.");
         }
-        let (need, _) = base.recipe();
-        if h.pack.material(material) < need {
-            return self.note(id, format!("Needs {need} {}.", material.name()));
+        let cost = base.recipe().cost(material);
+        if let Some((m, n)) = cost.short(&h.pack) {
+            return self.note(id, format!("Needs {n} {}.", m.name()));
         }
         if h.pack.items.len() >= crate::item::BACKPACK {
             return self.note(id, "Your backpack is full.");
@@ -996,7 +994,7 @@ impl Room {
         let item = crate::item::forge(&mut self.rng, base, material, level, skill);
         let name = item.name();
         self.with_hero(id, |h| {
-            h.pack.take_material(material, need);
+            h.pack.pay(&cost);
             h.pack.add_item(item);
         });
         self.note(id, format!("You forged a {name}."));
@@ -1073,7 +1071,7 @@ impl Room {
         if !self.rng.chance(p) {
             return Goods::Gold(u32::from(level) * (2 + self.rng.below(5) as u32));
         }
-        let bases: Vec<Base> = crate::item::Base::ALL.iter().copied().filter(|b| !b.recipe().1).collect();
+        let bases: Vec<Base> = crate::item::Base::ALL.iter().copied().filter(|b| !b.recipe().mechanic_only).collect();
         let base = bases[self.rng.below(bases.len())];
         let r = self.rng.unit();
         let grade = match r {

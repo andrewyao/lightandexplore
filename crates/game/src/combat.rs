@@ -4,7 +4,7 @@ use crate::actor::{Actor, Kind, Status, Striker, Turret};
 use crate::authority::{DOWNED_TICKS, Flight, Goods, Room};
 use crate::beast::Species;
 use crate::geom::{Vec2, facing, yaw_toward};
-use crate::item::{Material, Potion, Reach, ShotLook};
+use crate::item::{Impact, Material, Potion, Reach, ShotLook};
 use crate::model::{ActorId, Body, Event, Input, TICK_HZ, flag};
 use crate::stats::Skill;
 
@@ -223,9 +223,10 @@ impl Room {
                 speed,
                 spread,
                 look,
+                impact,
             } => {
                 let yaw = self.aim(body, range) + self.rng.range(-spread, spread);
-                self.shoot(striker, body.pos, yaw, speed, range, attack.power, false, look, None);
+                self.shoot(striker, body.pos, yaw, speed, range, attack.power, look, impact);
             }
         }
     }
@@ -280,9 +281,8 @@ impl Room {
         speed: f32,
         range: f32,
         power: f32,
-        pierce: bool,
         look: ShotLook,
-        burst: Option<f32>,
+        impact: Impact,
     ) {
         let id = self.next_flight();
         self.flights.push(Flight {
@@ -293,10 +293,9 @@ impl Room {
             speed: speed / TICK_HZ as f32,
             left: range,
             power,
-            pierce,
             hit: Vec::new(),
             look,
-            burst,
+            impact,
         });
     }
 
@@ -415,7 +414,7 @@ impl Room {
             }
             Skill::AimedShot => {
                 let yaw = self.aim(body, 30.0);
-                self.shoot(striker, body.pos, yaw, 50.0, 30.0, 2.6, true, ShotLook::Arrow, None);
+                self.shoot(striker, body.pos, yaw, 50.0, 30.0, 2.6, ShotLook::Arrow, Impact::Pierce);
                 true
             }
             Skill::Volley => {
@@ -426,7 +425,7 @@ impl Room {
                 };
                 for i in -2..=2 {
                     let y = yaw + i as f32 * 0.14;
-                    self.shoot(striker, body.pos, y, 34.0, 24.0, 0.9, false, look, None);
+                    self.shoot(striker, body.pos, y, 34.0, 24.0, 0.9, look, Impact::Single);
                 }
                 true
             }
@@ -472,7 +471,7 @@ impl Room {
             }
             Skill::Bomb => {
                 let yaw = self.aim(body, 9.0);
-                self.shoot(striker, body.pos, yaw, 16.0, 9.0, 0.0, false, ShotLook::Bomb, Some(3.5));
+                self.shoot(striker, body.pos, yaw, 16.0, 9.0, 2.0, ShotLook::Bomb, Impact::Burst(3.5));
                 true
             }
             Skill::Repair => {
@@ -526,7 +525,7 @@ impl Room {
             t.body.yaw = yaw;
             t.pulse |= flag::SWING;
             let s = t.striker(now);
-            self.shoot(s, pos, yaw, 40.0, 18.0, 1.0, false, ShotLook::Bolt, None);
+            self.shoot(s, pos, yaw, 40.0, 18.0, 1.0, ShotLook::Bolt, Impact::Single);
         }
     }
 
@@ -556,21 +555,23 @@ impl Room {
                     .find(|t| t.body.pos.distance(f.pos) <= t.radius() + 0.35)
                     .map(|t| t.id);
                 if let Some(t) = hit {
-                    if f.burst.is_none() {
-                        self.strike(f.striker, t, f.power);
+                    match f.impact {
+                        Impact::Single => {
+                            self.strike(f.striker, t, f.power);
+                            done = true;
+                        }
+                        Impact::Pierce => self.strike(f.striker, t, f.power),
+                        Impact::Burst(_) => done = true,
                     }
                     f.hit.push(t);
-                    if !f.pierce {
-                        done = true;
-                    }
                 }
                 if f.left <= 0.0 {
                     done = true;
                 }
             }
             if done {
-                if let Some(r) = f.burst {
-                    self.burst(f.striker, f.pos, r);
+                if let Impact::Burst(r) = f.impact {
+                    self.burst(f.striker, f.pos, r, f.power);
                 }
             } else {
                 kept.push(f);
@@ -579,10 +580,10 @@ impl Room {
         self.flights = kept;
     }
 
-    fn burst(&mut self, s: Striker, at: Vec2, radius: f32) {
+    fn burst(&mut self, s: Striker, at: Vec2, radius: f32, power: f32) {
         self.events.push((at, Event::Burst { at, radius }));
         for (t, _) in self.beasts_near(at, radius) {
-            self.strike(s, t, 2.0);
+            self.strike(s, t, power);
         }
     }
 

@@ -81,6 +81,10 @@ pub enum Base {
     Greaves,
     Ring,
     Amulet,
+    /// Forged by mechanics only: a slow slug through every beast in line.
+    Railgun,
+    /// Forged by mechanics only: a slow rocket that bursts where it lands.
+    RocketLauncher,
 }
 
 /// How a weapon attacks.
@@ -104,7 +108,19 @@ pub enum Reach {
         /// Radians of random spread.
         spread: f32,
         look: ShotLook,
+        impact: Impact,
     },
+}
+
+/// What a shot does when it meets a beast.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Impact {
+    /// Strikes the first beast and stops.
+    Single,
+    /// Strikes every beast along its line.
+    Pierce,
+    /// Bursts over this radius where it ends, striking everything in it.
+    Burst(f32),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -115,10 +131,13 @@ pub enum ShotLook {
     Flame,
     Spark,
     Bomb,
+    /// A railgun's slug.
+    Slug,
+    Rocket,
 }
 
 impl Base {
-    pub const WEAPONS: [Base; 11] = [
+    pub const WEAPONS: [Base; 13] = [
         Base::Sword,
         Base::Axe,
         Base::Blade,
@@ -130,9 +149,11 @@ impl Base {
         Base::Wrench,
         Base::FlameThrower,
         Base::ArcGun,
+        Base::Railgun,
+        Base::RocketLauncher,
     ];
 
-    pub const ALL: [Base; 22] = [
+    pub const ALL: [Base; 24] = [
         Base::Sword,
         Base::Axe,
         Base::Blade,
@@ -155,6 +176,8 @@ impl Base {
         Base::Greaves,
         Base::Ring,
         Base::Amulet,
+        Base::Railgun,
+        Base::RocketLauncher,
     ];
 
     pub fn name(self) -> &'static str {
@@ -181,6 +204,8 @@ impl Base {
             Base::Greaves => "Greaves",
             Base::Ring => "Ring",
             Base::Amulet => "Amulet",
+            Base::Railgun => "Railgun",
+            Base::RocketLauncher => "Rocket Launcher",
         }
     }
 
@@ -216,7 +241,11 @@ impl Base {
             Base::Staff => class == Class::Healer,
             Base::Bow | Base::MachineGun => class == Class::Archer,
             Base::Gun => matches!(class, Class::Archer | Class::Mechanic),
-            Base::Wrench | Base::FlameThrower | Base::ArcGun => class == Class::Mechanic,
+            Base::Wrench
+            | Base::FlameThrower
+            | Base::ArcGun
+            | Base::Railgun
+            | Base::RocketLauncher => class == Class::Mechanic,
             _ => true,
         }
     }
@@ -228,7 +257,7 @@ impl Base {
             power,
             kind: Reach::Melee { range, arc },
         };
-        let shot = |every, power, range, speed, spread, look| Attack {
+        let shot = |every, power, range, speed, spread, look, impact| Attack {
             every,
             power,
             kind: Reach::Shot {
@@ -236,19 +265,23 @@ impl Base {
                 speed,
                 spread,
                 look,
+                impact,
             },
         };
+        use Impact::{Burst, Pierce, Single};
         match self {
             Base::Sword => melee(0.6, 1.0, 2.2, 1.0),
             Base::Axe => melee(0.9, 1.5, 2.3, 1.2),
             Base::Blade => melee(0.5, 0.9, 2.1, 0.9),
             Base::Wrench => melee(0.7, 1.0, 2.0, 0.9),
-            Base::Staff => shot(0.8, 0.8, 16.0, 22.0, 0.02, ShotLook::Bolt),
-            Base::Bow => shot(0.8, 1.1, 26.0, 34.0, 0.01, ShotLook::Arrow),
-            Base::Gun => shot(0.6, 1.0, 22.0, 60.0, 0.03, ShotLook::Bullet),
-            Base::MachineGun => shot(0.15, 0.35, 20.0, 60.0, 0.09, ShotLook::Bullet),
-            Base::FlameThrower => shot(0.12, 0.3, 7.0, 14.0, 0.25, ShotLook::Flame),
-            Base::ArcGun => shot(0.5, 1.3, 18.0, 45.0, 0.0, ShotLook::Spark),
+            Base::Staff => shot(0.8, 0.8, 16.0, 22.0, 0.02, ShotLook::Bolt, Single),
+            Base::Bow => shot(0.8, 1.1, 26.0, 34.0, 0.01, ShotLook::Arrow, Single),
+            Base::Gun => shot(0.6, 1.0, 22.0, 60.0, 0.03, ShotLook::Bullet, Single),
+            Base::MachineGun => shot(0.15, 0.35, 20.0, 60.0, 0.09, ShotLook::Bullet, Single),
+            Base::FlameThrower => shot(0.12, 0.3, 7.0, 14.0, 0.25, ShotLook::Flame, Single),
+            Base::ArcGun => shot(0.5, 1.3, 18.0, 45.0, 0.0, ShotLook::Spark, Single),
+            Base::Railgun => shot(1.6, 3.2, 40.0, 120.0, 0.0, ShotLook::Slug, Pierce),
+            Base::RocketLauncher => shot(1.8, 2.4, 28.0, 22.0, 0.02, ShotLook::Rocket, Burst(3.5)),
             _ => melee(0.7, 0.6, 1.8, 0.8),
         }
     }
@@ -267,6 +300,8 @@ impl Base {
             Base::Wrench => &[(Stat::Attack, 4), (Stat::Defense, 2)],
             Base::FlameThrower => &[(Stat::Attack, 8)],
             Base::ArcGun => &[(Stat::Attack, 10)],
+            Base::Railgun => &[(Stat::Attack, 14)],
+            Base::RocketLauncher => &[(Stat::Attack, 12)],
             Base::Cap => &[(Stat::Defense, 2), (Stat::MaxBlood, 6)],
             Base::Helm => &[(Stat::Defense, 4)],
             Base::Robe => &[(Stat::Defense, 3), (Stat::MaxBlood, 12)],
@@ -280,15 +315,84 @@ impl Base {
         }
     }
 
-    /// What the forge needs: material and how much, and whether only a
-    /// mechanic's forge can make it.
-    pub fn recipe(self) -> (u16, bool) {
+    /// What the forge needs to make it.
+    pub fn recipe(self) -> Recipe {
+        let r = |bulk, extra, mechanic_only| Recipe {
+            bulk,
+            extra,
+            mechanic_only,
+        };
         match self {
-            Base::FlameThrower | Base::ArcGun => (8, true),
-            Base::Plate | Base::MachineGun => (6, false),
-            Base::Ring | Base::Amulet => (3, false),
-            _ => (4, false),
+            Base::Railgun => r(12, &[(Material::DarkCrystal, 4), (Material::ColdCopper, 6)], true),
+            Base::RocketLauncher => r(12, &[(Material::BlackIron, 4), (Material::RedCopper, 6)], true),
+            Base::FlameThrower | Base::ArcGun => r(8, &[], true),
+            Base::Plate | Base::MachineGun => r(6, &[], false),
+            Base::Ring | Base::Amulet => r(3, &[], false),
+            _ => r(4, &[], false),
         }
+    }
+}
+
+/// What forging a base takes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Recipe {
+    /// How much of the smith's chosen material goes in.
+    pub bulk: u16,
+    /// Further materials it always needs, whatever the chosen one.
+    pub extra: &'static [(Material, u16)],
+    /// Only a mechanic can make it, so no merchant sells it.
+    pub mechanic_only: bool,
+}
+
+impl Recipe {
+    /// Everything forging it from `chosen` takes.
+    pub fn cost(&self, chosen: Material) -> Cost {
+        Cost::new(
+            std::iter::once((chosen, self.bulk)).chain(self.extra.iter().copied()),
+            0,
+        )
+    }
+}
+
+/// Materials and gold that some work at the anvil takes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cost {
+    pub materials: BTreeMap<Material, u16>,
+    pub gold: u32,
+}
+
+impl Cost {
+    /// Sums any material named twice.
+    pub fn new(materials: impl IntoIterator<Item = (Material, u16)>, gold: u32) -> Cost {
+        let mut out = BTreeMap::new();
+        for (m, n) in materials {
+            *out.entry(m).or_insert(0u16) += n;
+        }
+        Cost {
+            materials: out,
+            gold,
+        }
+    }
+
+    /// The first material `pack` lacks enough of, else none.
+    pub fn short(&self, pack: &Pack) -> Option<(Material, u16)> {
+        self.materials
+            .iter()
+            .find(|(m, n)| pack.material(**m) < **n)
+            .map(|(m, n)| (*m, *n))
+    }
+
+    /// Each material as "4 Dark Crystal 玄晶", then the gold.
+    pub fn lines(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .materials
+            .iter()
+            .map(|(m, n)| format!("{n} {}", m.name()))
+            .collect();
+        if self.gold > 0 {
+            out.push(format!("{} gold", self.gold));
+        }
+        out
     }
 }
 
@@ -724,6 +828,18 @@ impl Pack {
 
     pub fn add_gold(&mut self, n: u32) {
         self.gold = self.gold.saturating_add(n).min(MAX_GOLD);
+    }
+
+    /// Takes `cost` whole, or nothing when it falls short.
+    pub fn pay(&mut self, cost: &Cost) -> bool {
+        if self.gold < cost.gold || cost.short(self).is_some() {
+            return false;
+        }
+        self.gold -= cost.gold;
+        for (m, n) in &cost.materials {
+            self.take_material(*m, *n);
+        }
+        true
     }
 
     /// False when the backpack is full.

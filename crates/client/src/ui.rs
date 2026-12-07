@@ -1,7 +1,7 @@
 //! What the HUD says, worked out from a `ViewState` with no DOM, so tests
 //! cover it.
 
-use game::item::{Item, Slot};
+use game::item::{Base, Item, Slot};
 use game::stats::{Class, Derived};
 use game::world::{ChunkKey, PropKind, TOWN_SAFE};
 use game::{ActorId, ActorState, Look, ViewState, Vec2, flag};
@@ -125,6 +125,17 @@ pub fn item_lines(item: &Item) -> Vec<String> {
             format!("{sign}{} {}", a.value, a.stat.name())
         })
         .collect()
+}
+
+/// A base as the anvil lists it: "Railgun (12 mat. + 4 Dark Crystal 玄晶)".
+pub fn recipe_label(b: Base) -> String {
+    let r = b.recipe();
+    let extra: Vec<String> = r.extra.iter().map(|(m, n)| format!("{n} {}", m.name())).collect();
+    if extra.is_empty() {
+        format!("{} ({} mat.)", b.name(), r.bulk)
+    } else {
+        format!("{} ({} mat. + {})", b.name(), r.bulk, extra.join(", "))
+    }
 }
 
 pub fn item_title(item: &Item) -> String {

@@ -571,6 +571,18 @@ pub fn weapon_parts(base: Base) -> Vec<Instance> {
             shape(Shape::Torus, Vec3::X * 0.3, Vec3::new(0.15, 0.15, 0.15), 0.0, [0.5, 0.85, 1.0], Material::Glow),
             shape(Shape::Torus, Vec3::X * 0.45, Vec3::new(0.12, 0.12, 0.12), 0.0, [0.5, 0.85, 1.0], Material::Glow),
         ],
+        // Interim shapes until the weapon models land.
+        Base::Railgun => vec![
+            bx(Vec3::new(0.1, 0.0, 0.0), Vec3::new(0.4, 0.12, 0.09), DARK, Material::Metal),
+            bx(Vec3::new(0.62, 0.04, 0.0), Vec3::new(0.7, 0.025, 0.05), STEEL, Material::Metal),
+            bx(Vec3::new(0.62, -0.04, 0.0), Vec3::new(0.7, 0.025, 0.05), STEEL, Material::Metal),
+            x(0.3, 0.95, 0.018, [0.45, 0.9, 1.0], Material::Glow),
+        ],
+        Base::RocketLauncher => vec![
+            along(Vec3::new(-0.2, 0.08, 0.0), Vec3::new(0.65, 0.08, 0.0), 0.16, [0.32, 0.36, 0.26], Material::Metal),
+            along(Vec3::new(0.6, 0.08, 0.0), Vec3::new(0.7, 0.08, 0.0), 0.2, DARK, Material::Metal),
+            bx(Vec3::new(0.0, -0.06, 0.0), Vec3::new(0.06, 0.14, 0.05), DARK, Material::Metal),
+        ],
         _ => Vec::new(),
     }
 }
@@ -671,6 +683,15 @@ fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
         ShotLook::Bomb => {
             out.push(shape(Shape::Sphere, at, Vec3::splat(0.35), 0.0, [0.15, 0.15, 0.15], Material::Metal));
             out.push(shape(Shape::Sphere, at + Vec3::Y * 0.22, Vec3::splat(0.1), 0.0, [1.0, 0.6, 0.1], Material::Glow));
+        }
+        ShotLook::Slug => {
+            out.push(rod(at - dir * 2.4, at, [0.05, 0.05], [0.45, 0.9, 1.0], Material::Glow));
+            out.push(rod(at - dir * 0.5, at, [0.1, 0.1], [0.95, 1.0, 1.0], Material::Glow));
+        }
+        ShotLook::Rocket => {
+            out.push(along(at - dir * 0.45, at, 0.14, [0.32, 0.36, 0.26], Material::Metal));
+            let s = 0.22 + (now_s * 30.0 + f.id as f32).sin().abs() * 0.12;
+            out.push(shape(Shape::Blob, at - dir * 0.6, Vec3::splat(s), f.yaw, [1.0, 0.55, 0.12], Material::Glow));
         }
     }
 }
