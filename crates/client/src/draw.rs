@@ -588,8 +588,24 @@ pub fn weapon_parts(base: Base) -> Vec<Instance> {
     }
 }
 
+/// An aura near a weapon's tip, in the weapon's frame, brighter as `glow`
+/// nears `MAX_GLOW`. Divine work burns gold, spirit work violet.
+fn weapon_aura(parts: &[Instance], glow: u8) -> Vec<Instance> {
+    if glow == 0 {
+        return Vec::new();
+    }
+    let tip = parts.iter().map(|p| p.model.w_axis.x).fold(0.3, f32::max);
+    let t = f32::from(glow) / f32::from(game::item::MAX_GLOW);
+    let color = if glow >= 5 { [1.0, 0.8, 0.3] } else { [0.85, 0.5, 1.0] };
+    let mut out = vec![shape(Shape::Sphere, Vec3::X * tip, Vec3::splat(0.08 + 0.14 * t), 0.0, color, Material::Glow)];
+    if glow >= 5 {
+        out.push(shape(Shape::Torus, Vec3::X * (tip * 0.6), Vec3::splat(0.1 + 0.12 * t), 0.0, color, Material::Glow));
+    }
+    out
+}
+
 /// What a hero figure holds, swinging if `swing` is some.
-fn held(f: &Figure, weapon: Option<Base>, shielded: bool, swing: Option<f32>, out: &mut Vec<Instance>) {
+fn held(f: &Figure, weapon: Option<Base>, glow: u8, shielded: bool, swing: Option<f32>, out: &mut Vec<Instance>) {
     if f.pose.fallen > 0.5 {
         return;
     }
@@ -607,7 +623,9 @@ fn held(f: &Figure, weapon: Option<Base>, shielded: bool, swing: Option<f32>, ou
             _ if ranged => ahead,
             _ => ahead * 0.4 + Vec3::Y * 0.9,
         };
-        out.extend(placed(aimed(hand, dir), weapon_parts(w)));
+        let mut parts = weapon_parts(w);
+        parts.extend(weapon_aura(&parts, glow));
+        out.extend(placed(aimed(hand, dir), parts));
     }
     if shielded {
         let hand = at(Joint::LeftHand);
@@ -807,8 +825,8 @@ impl Painter {
                         color,
                         pose: gaits.pose(a.id),
                     };
-                    if let Look::Hero { weapon, shield, .. } = a.look {
-                        held(&f, weapon, shield, gaits.swing(a.id), &mut self.instances);
+                    if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {
+                        held(&f, weapon, weapon_glow, shield, gaits.swing(a.id), &mut self.instances);
                     }
                     self.figures.push(f);
                 }

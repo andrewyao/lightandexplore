@@ -12,6 +12,12 @@ pub const MAX_AFFIXES: usize = 6;
 pub const MAX_POTIONS: u16 = 20;
 pub const MAX_MATERIAL: u16 = 999;
 pub const MAX_GOLD: u32 = 10_000_000;
+/// The most a weapon can be enhanced.
+pub const MAX_PLUS: u8 = 10;
+/// How much each plus adds to a weapon's own stats, and never less than 1.
+const PER_PLUS: f32 = 0.12;
+/// How brightly the mightiest weapon glows in a hero's hand.
+pub const MAX_GLOW: u8 = 10;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Slot {
@@ -557,6 +563,35 @@ pub struct Item {
     /// Item level: scales the base's own stats and caps its affixes.
     pub level: u8,
     pub affixes: Vec<Affix>,
+    /// Enhancement at a mechanic's anvil, 0 to `MAX_PLUS`. Weapons only.
+    #[serde(default)]
+    pub plus: u8,
+}
+
+/// Where a hero keeps an item: a backpack index, or a worn slot.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemAt {
+    Pack(u8),
+    Worn(Slot),
+}
+
+/// What raising a weapon to `+next` takes. Past +5 it needs the rare ores.
+fn enhance_cost(next: u8) -> Option<Cost> {
+    use Material::{BlackIron, CloudIron, ColdCopper, DarkCrystal, PigIron};
+    let (materials, gold): (&[(Material, u16)], u32) = match next {
+        1 => (&[(PigIron, 3)], 50),
+        2 => (&[(PigIron, 4)], 100),
+        3 => (&[(CloudIron, 4)], 200),
+        4 => (&[(CloudIron, 5)], 350),
+        5 => (&[(CloudIron, 6), (ColdCopper, 2)], 550),
+        6 => (&[(BlackIron, 4)], 800),
+        7 => (&[(BlackIron, 5)], 1200),
+        8 => (&[(BlackIron, 6), (DarkCrystal, 2)], 1800),
+        9 => (&[(BlackIron, 7), (DarkCrystal, 4)], 2700),
+        10 => (&[(BlackIron, 8), (DarkCrystal, 6)], 4000),
+        _ => return None,
+    };
+    Some(Cost::new(materials.iter().copied(), gold))
 }
 
 impl Item {
@@ -566,7 +601,28 @@ impl Item {
             grade: Grade::Mundane,
             level: level.max(1),
             affixes: Vec::new(),
+            plus: 0,
         }
+    }
+
+    /// What its next enhancement takes, or none when it is not a weapon or
+    /// is already at `MAX_PLUS`.
+    pub fn enhancement(&self) -> Option<Cost> {
+        if !self.base.is_weapon() {
+            return None;
+        }
+        enhance_cost(self.plus + 1)
+    }
+
+    /// How mighty it looks in hand: 0 for most, up to `MAX_GLOW` for a
+    /// divine weapon at +10.
+    pub fn glow(&self) -> u8 {
+        let grade = match self.grade {
+            Grade::Divine => 5,
+            Grade::Spirit => 2,
+            _ => 0,
+        };
+        (grade + self.plus / 2).min(MAX_GLOW)
     }
 
     /// Its base stats at its level and grade, then its affixes.
@@ -579,7 +635,11 @@ impl Item {
             .map(|&(stat, v)| {
                 let scaled = match stat {
                     Stat::Speed | Stat::Crit | Stat::Dodge | Stat::Haste => f32::from(v),
-                    _ => f32::from(v) * l * self.grade.scale(),
+                    _ => {
+                        let made = f32::from(v) * l * self.grade.scale();
+                        let plus = f32::from(self.plus);
+                        made + (made * PER_PLUS * plus).max(plus)
+                    }
                 };
                 Affix {
                     stat,
@@ -598,12 +658,15 @@ impl Item {
     }
 
     pub fn name(&self) -> String {
-        format!("{} {}", self.grade.name(), self.base.name())
+        let plus = if self.plus > 0 { format!("+{} ", self.plus) } else { String::new() };
+        format!("{plus}{} {}", self.grade.name(), self.base.name())
     }
 
     /// Whether a saved or sent item could have come from this game.
     pub fn plausible(&self) -> bool {
         self.level >= 1
+            && self.plus <= MAX_PLUS
+            && (self.plus == 0 || self.base.is_weapon())
             && self.affixes.len() <= MAX_AFFIXES
             && self.affixes.iter().all(|a| {
                 let cap = a.stat.cap(self.level);
@@ -637,6 +700,7 @@ impl Item {
             grade,
             level: level.max(1),
             affixes,
+            plus: 0,
         }
     }
 }
@@ -648,6 +712,10 @@ pub struct Equipment(BTreeMap<Slot, Item>);
 impl Equipment {
     pub fn get(&self, s: Slot) -> Option<&Item> {
         self.0.get(&s)
+    }
+
+    pub fn get_mut(&mut self, s: Slot) -> Option<&mut Item> {
+        self.0.get_mut(&s)
     }
 
     pub fn put(&mut self, s: Slot, item: Item) -> Option<Item> {
@@ -847,9 +915,13 @@ impl Pack {
         self.gold = self.gold.saturating_add(n).min(MAX_GOLD);
     }
 
+    pub fn affords(&self, cost: &Cost) -> bool {
+        self.gold >= cost.gold && cost.short(self).is_none()
+    }
+
     /// Takes `cost` whole, or nothing when it falls short.
     pub fn pay(&mut self, cost: &Cost) -> bool {
-        if self.gold < cost.gold || cost.short(self).is_some() {
+        if !self.affords(cost) {
             return false;
         }
         self.gold -= cost.gold;
@@ -967,6 +1039,34 @@ mod tests {
         assert_eq!(item.affixes.iter().filter(|a| a.stat == Stat::Resonance).count(), 1);
         let spirit = Item::roll(&mut Rng::new(5), Base::Railgun, 30, Grade::Spirit);
         assert!(item.stats()[0].value > spirit.stats()[0].value);
+    }
+
+    #[test]
+    fn enhanced_weapons_stay_plausible_up_to_the_cap_and_no_further() {
+        let mut rng = Rng::new(4);
+        for (i, base) in Base::WEAPONS.into_iter().filter(|b| b.is_weapon()).enumerate() {
+            let m = Material::ALL[i % Material::ALL.len()];
+            let mut item = forge(&mut rng, base, m, 40, 1.0);
+            while item.enhancement().is_some() {
+                item.plus += 1;
+                assert!(item.plausible(), "{item:?}");
+            }
+            assert_eq!(item.plus, MAX_PLUS, "{base:?}");
+            item.plus += 1;
+            assert!(!item.plausible());
+        }
+        let mut ring = Item::plain(Base::Ring, 1);
+        assert_eq!(ring.enhancement(), None);
+        ring.plus = 1;
+        assert!(!ring.plausible(), "only weapons take enhancement");
+    }
+
+    #[test]
+    fn an_enhanced_name_leads_with_its_plus() {
+        let mut item = Item::plain(Base::Railgun, 30);
+        item.grade = Grade::Spirit;
+        item.plus = 7;
+        assert_eq!(item.name(), "+7 Spirit 灵品 Railgun");
     }
 
     #[test]

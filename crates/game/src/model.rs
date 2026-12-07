@@ -65,6 +65,8 @@ pub enum Look {
         /// What it holds in the main hand.
         weapon: Option<crate::item::Base>,
         shield: bool,
+        /// How mighty that weapon is, 0 to `item::MAX_GLOW`, for its aura.
+        weapon_glow: u8,
     },
     Beast(Species),
     Turret,

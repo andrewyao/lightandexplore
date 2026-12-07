@@ -677,6 +677,7 @@ impl Room {
                 material,
                 timing,
             } => self.forge(id, base, material, timing),
+            Action::Enhance(at) => self.enhance(id, at),
         }
     }
 
@@ -998,6 +999,41 @@ impl Room {
             h.pack.add_item(item);
         });
         self.note(id, format!("You forged a {name}."));
+    }
+
+    fn enhance(&mut self, id: ActorId, at: crate::item::ItemAt) {
+        let Some(me) = self.actors.get(&id) else { return };
+        let Some(h) = me.hero() else { return };
+        if h.class != Class::Mechanic {
+            return self.note(id, "Only a mechanic can enhance.");
+        }
+        if self.in_town(me.body.pos).is_none() {
+            return self.note(id, "Enhance at the anvil in town.");
+        }
+        let Some(item) = h.item(at) else { return };
+        let Some(cost) = item.enhancement() else {
+            return if item.base.is_weapon() {
+                self.note(id, format!("{} is as strong as it gets.", item.name()))
+            } else {
+                self.note(id, "Only weapons take enhancement.")
+            };
+        };
+        if let Some((m, n)) = cost.short(&h.pack) {
+            return self.note(id, format!("Needs {n} {}.", m.name()));
+        }
+        if h.pack.gold < cost.gold {
+            return self.note(id, format!("Needs {} gold.", cost.gold));
+        }
+        let mut name = String::new();
+        self.with_hero(id, |h| {
+            h.pack.pay(&cost);
+            if let Some(item) = h.item_mut(at) {
+                item.plus += 1;
+                name = item.name();
+            }
+            h.refresh();
+        });
+        self.note(id, format!("The anvil rings. Your weapon is now {name}."));
     }
 
     // ---- life and death -------------------------------------------------------

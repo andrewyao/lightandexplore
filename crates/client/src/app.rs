@@ -938,6 +938,7 @@ fn Shop(sv: Sv, ui: Ui) -> impl IntoView {
 
 #[component]
 fn Forge(sv: Sv, ui: Ui) -> impl IntoView {
+    let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
     let base = RwSignal::new(Base::Sword);
     let material = RwSignal::new(Material::PigIron);
     let strikes = RwSignal::new(Vec::<u8>::new());
@@ -1034,9 +1035,39 @@ fn Forge(sv: Sv, ui: Ui) -> impl IntoView {
                         }
                     }}
                     <p class="note">{format!(
-                        "Grades: {}. Better timing, Dexterity and Spirit make finer work.",
+                        "Grades: {}. Better timing, Dexterity and Spirit make finer work. Divine work takes black iron or dark crystal and a flawless hand.",
                         Grade::ALL.map(|g| g.name()).join(" · ")
                     )}</p>
+                    <h3>"Enhance 强化"</h3>
+                    {
+                        let weapons = ui::weapons(&s);
+                        if weapons.is_empty() {
+                            view! { <p class="note">"Bring a weapon to the anvil to enhance it."</p> }.into_any()
+                        } else {
+                            weapons.into_iter().map(|(at, item)| {
+                                let cost = item.enhancement();
+                                let detail = match &cost {
+                                    Some(c) => format!("{} · {}", ui::enhance_delta(&item), c.lines().join(", ")),
+                                    None => format!("At its peak, +{}.", game::item::MAX_PLUS),
+                                };
+                                let button = cost.map(|c| {
+                                    let short = !s.pack.affords(&c);
+                                    view! {
+                                        <button class="small" data-testid="enhance" disabled=short
+                                            on:click=move |_| act(Action::Enhance(at))>{format!("+{}", item.plus + 1)}</button>
+                                    }
+                                });
+                                view! {
+                                    <div class="row">
+                                        <span class="label wide">{item.name()}</span>
+                                        <span class="note">{detail}</span>
+                                        {button}
+                                    </div>
+                                }
+                            }).collect_view().into_any()
+                        }
+                    }
+                    <p class="note">{format!("Each plus adds 12% to a weapon's own stats, up to +{}. Past +5 it takes black iron and dark crystal. Nothing breaks.", game::item::MAX_PLUS)}</p>
                 }.into_any()
             })}
         </Pane>
@@ -1055,7 +1086,7 @@ fn Help(ui: Ui) -> impl IntoView {
                 <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"Esc"</b>" close."</li>
                 <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there."</li>
                 <li>"Fall and an ally can revive you within 20 s. Otherwise you wake in your last town, a little poorer."</li>
-                <li>"Mechanics mine ore and chop wood, then forge at a town anvil: heat, hammer, quench. Time each strike."</li>
+                <li>"Mechanics mine ore and chop wood, then forge at a town anvil: heat, hammer, quench. Time each strike. Rare ore makes railguns and rocket launchers, and the anvil enhances any weapon up to +10."</li>
             </ul>
         </Pane>
     }

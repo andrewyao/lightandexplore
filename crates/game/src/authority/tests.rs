@@ -541,6 +541,92 @@ fn beasts_and_chests_never_drop_divine_work() {
     }
 }
 
+fn enhance_worn(room: &mut Room, conn: u64) {
+    act(room, conn, Action::Enhance(crate::item::ItemAt::Worn(Slot::MainHand)));
+}
+
+fn attack_of(room: &Room, who: ActorId) -> u32 {
+    room.actors[&who].hero().expect("hero").derived.attack
+}
+
+#[test]
+fn enhancing_raises_attack_and_spends_its_cost() {
+    let mut room = Room::new(21);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    room.with_hero(a, |h| {
+        h.pack.add_material(Material::PigIron, 10);
+        h.pack.gold = 500;
+    });
+    let before = attack_of(&room, a);
+    enhance_worn(&mut room, 1);
+    let h = room.actors[&a].hero().expect("hero");
+    let wrench = h.gear.get(Slot::MainHand).expect("wrench");
+    assert_eq!(wrench.plus, 1);
+    assert!(wrench.name().starts_with("+1 "));
+    assert_eq!(h.pack.material(Material::PigIron), 7);
+    assert_eq!(h.pack.gold, 450);
+    assert!(attack_of(&room, a) > before);
+
+    room.with_hero(a, |h| {
+        h.pack.items.push(Item::plain(Base::Railgun, 1));
+    });
+    act(&mut room, 1, Action::Enhance(crate::item::ItemAt::Pack(0)));
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.pack.items[0].plus, 1, "a weapon in the backpack enhances too");
+}
+
+#[test]
+fn a_non_mechanic_cannot_enhance() {
+    let mut room = Room::new(22);
+    let b = join(&mut room, 1, "Bo", Class::Fighter);
+    room.with_hero(b, |h| {
+        h.pack.add_material(Material::PigIron, 10);
+        h.pack.gold = 500;
+    });
+    enhance_worn(&mut room, 1);
+    let h = room.actors[&b].hero().expect("hero");
+    assert_eq!(h.gear.get(Slot::MainHand).expect("sword").plus, 0);
+    assert_eq!(h.pack.gold, 500);
+}
+
+#[test]
+fn past_plus_five_takes_rare_ore_and_plus_ten_is_the_cap() {
+    let mut room = Room::new(23);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    let common = [Material::PigIron, Material::CloudIron, Material::ColdCopper, Material::RedCopper];
+    room.with_hero(a, |h| {
+        h.gear.get_mut(Slot::MainHand).expect("wrench").plus = 5;
+        for m in common {
+            h.pack.add_material(m, 999);
+        }
+        h.pack.gold = 1_000_000;
+    });
+    enhance_worn(&mut room, 1);
+    let plus = |room: &Room| room.actors[&a].hero().expect("hero").gear.get(Slot::MainHand).expect("wrench").plus;
+    assert_eq!(plus(&room), 5, "common ore cannot lift it to +6");
+
+    room.with_hero(a, |h| {
+        h.pack.add_material(Material::BlackIron, 999);
+        h.pack.add_material(Material::DarkCrystal, 999);
+    });
+    for _ in 0..5 {
+        enhance_worn(&mut room, 1);
+    }
+    assert_eq!(plus(&room), 10);
+    let gold = room.actors[&a].hero().expect("hero").pack.gold;
+    let attack = attack_of(&room, a);
+    enhance_worn(&mut room, 1);
+    assert_eq!(plus(&room), 10, "+10 is the cap");
+    assert_eq!(room.actors[&a].hero().expect("hero").pack.gold, gold, "a refused enhancement is free");
+    assert_eq!(attack_of(&room, a), attack);
+    let worn = room.actors[&a].hero().expect("hero").gear.get(Slot::MainHand).expect("wrench").clone();
+    assert!(worn.plausible());
+    match room.actors[&a].look() {
+        crate::model::Look::Hero { weapon_glow, .. } => assert_eq!(weapon_glow, 5),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn the_replica_predicts_the_rooms_walk_exactly() {
     let mut room = Room::new(15);
