@@ -57,6 +57,7 @@ pub fn clear_line(a: Vec2, b: Vec2, map: &Map) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::facing;
     use crate::model::Tick;
     use crate::world::{ChunkKey, PropKind};
 
@@ -106,5 +107,53 @@ mod tests {
                 assert!(s.distance(b.pos) >= BODY_RADIUS - 1e-3, "{s:?} {b:?}");
             }
         }
+    }
+
+    /// Walking along town 1's palisade, leaning into it, at `angle` round
+    /// the town: how far the hero gets in two seconds.
+    fn along_the_wall(map: &Map, angle: f32, lean: f32) -> f32 {
+        let c = map.route.towns[0];
+        let radius = crate::world::TOWN_RADIUS;
+        let mut b = Body {
+            pos: c + facing(angle) * (radius - 0.6),
+            yaw: 0.0,
+        };
+        // Push straight into the wall first, as a player walking at it does.
+        for _ in 0..10 {
+            let out = crate::geom::yaw_toward(b.pos - c);
+            b = step(b, &walk(out), 5.0, map);
+        }
+        let start = b.pos;
+        for _ in 0..40 {
+            let out = crate::geom::yaw_toward(b.pos - c);
+            // A quarter turn round the town, tipped `lean` outward.
+            let yaw = out + std::f32::consts::FRAC_PI_2 - lean;
+            b = step(b, &walk(yaw), 5.0, map);
+        }
+        b.pos.distance(start)
+    }
+
+    #[test]
+    fn a_hero_leaning_on_the_palisade_slides_along_it() {
+        let mut map = Map::new(9);
+        for k in ChunkKey::of(map.route.towns[0]).around(2) {
+            map.ensure(k);
+        }
+        let (into, out) = map.route.openings(0);
+        let gaps: Vec<Vec2> = into.into_iter().chain(out).collect();
+        let mut tried = 0;
+        for i in 0..24 {
+            let angle = i as f32 / 24.0 * std::f32::consts::TAU;
+            // Start well clear of the openings, on solid wall.
+            if gaps.iter().any(|g| g.normalize_or_zero().dot(facing(angle)) > 0.82) {
+                continue;
+            }
+            tried += 1;
+            for lean in [0.0, 0.3, 0.7, 1.1] {
+                let got = along_the_wall(&map, angle, lean);
+                assert!(got > 4.0, "stuck at angle {angle} leaning {lean}: moved {got}");
+            }
+        }
+        assert!(tried > 10);
     }
 }

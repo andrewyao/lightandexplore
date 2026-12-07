@@ -1,0 +1,656 @@
+//! The running app: the session, the controls, the camera, the GPU, and the
+//! signals the Leptos chrome reads.
+//!
+//! Frames are applied in the socket handler, which also pumps the 50 ms
+//! input clock, so a background tab whose rAF is throttled still tracks the
+//! room. rAF only draws.
+
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use client::draw::{self, Painter};
+use client::gait::Gaits;
+use client::input::{Controls, Ticker};
+use client::ui::{self, Floater, Interact, Minimap};
+use game::item::Potion;
+use game::stats::Class;
+use game::{Action, ActorId, Event, Look, Replica, Sheet, ViewState, flag};
+use leptos::prelude::*;
+use web_sys::HtmlCanvasElement;
+
+use crate::collab::{Got, Session, Socket};
+
+pub type Shared = Rc<RefCell<Play>>;
+
+const TOAST_MS: f64 = 4000.0;
+const FLOAT_MS: f64 = 1100.0;
+const MAX_DPR: f64 = 2.0;
+/// The HUD and minimap refresh at most this often.
+const HUD_EVERY_MS: f64 = 100.0;
+const BANNER_MS: f64 = 3200.0;
+
+pub fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(0.0, |p| p.now())
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Connecting,
+    Game,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Panel {
+    None,
+    Inventory,
+    Party,
+    Shop,
+    Forge,
+    Help,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toast {
+    pub text: String,
+    pub until_ms: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkillView {
+    pub key: u8,
+    pub name: &'static str,
+    pub cost: u16,
+    /// Tenths of a second until ready.
+    pub cooldown: u16,
+    /// Tenths of a second the full cooldown takes, for the sweep.
+    pub total: u16,
+    pub affordable: bool,
+    pub skill: game::stats::Skill,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemberView {
+    pub id: ActorId,
+    pub name: String,
+    pub class: Class,
+    pub level: u8,
+    pub hp: u8,
+    pub downed: bool,
+    pub companion: bool,
+    /// A companion you lead, so you may send it home.
+    pub mine: bool,
+    pub you: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hud {
+    pub hp: u32,
+    pub max_hp: u32,
+    pub blood: u32,
+    pub max_blood: u32,
+    pub level: u8,
+    pub xp: u32,
+    pub xp_next: u32,
+    pub points: u16,
+    pub class: Class,
+    pub skills: Vec<SkillView>,
+    pub potions: [u16; 3],
+    pub gold: u32,
+    pub downed: Option<u8>,
+    pub blessed: u16,
+    pub place: String,
+    pub next: Option<String>,
+    pub is_host: bool,
+    pub host_name: String,
+    pub in_host_party: bool,
+    pub party: Vec<MemberView>,
+    pub requests: Vec<(ActorId, String)>,
+    pub players: Vec<String>,
+    pub in_town: bool,
+    /// A guardian near: its health in percent and its level.
+    pub guardian: Option<(u8, u8)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloatView {
+    pub x: f64,
+    pub y: f64,
+    pub text: String,
+    pub class: &'static str,
+    pub fade: f64,
+}
+
+/// Plain copies of app state for the chrome.
+#[derive(Copy, Clone, Debug)]
+pub struct Ui {
+    pub screen: RwSignal<Screen>,
+    pub gpu: RwSignal<String>,
+    pub hud: RwSignal<Option<Hud>>,
+    pub sheet: RwSignal<Option<Sheet>>,
+    pub toasts: RwSignal<Vec<Toast>>,
+    pub floaters: RwSignal<Vec<FloatView>>,
+    pub minimap: RwSignal<Option<Minimap>>,
+    pub prompt: RwSignal<Option<String>>,
+    pub panel: RwSignal<Panel>,
+    /// A clock the forge's strike bar runs on, while it is open.
+    pub clock: RwSignal<f64>,
+    /// The banner showing, and a count that changes with each new one so
+    /// its entrance plays again.
+    pub banner: RwSignal<Option<(u32, ui::Banner)>>,
+    /// Counts hits taken, so the edge flash replays on each.
+    pub hurt: RwSignal<u32>,
+}
+
+impl Ui {
+    pub fn new() -> Ui {
+        Ui {
+            screen: RwSignal::new(Screen::Connecting),
+            gpu: RwSignal::new("starting GPU".into()),
+            hud: RwSignal::new(None),
+            sheet: RwSignal::new(None),
+            toasts: RwSignal::new(Vec::new()),
+            floaters: RwSignal::new(Vec::new()),
+            minimap: RwSignal::new(None),
+            prompt: RwSignal::new(None),
+            panel: RwSignal::new(Panel::None),
+            clock: RwSignal::new(0.0),
+            banner: RwSignal::new(None),
+            hurt: RwSignal::new(0),
+        }
+    }
+}
+
+fn set<T: PartialEq + Send + Sync + 'static>(s: RwSignal<T>, v: T) {
+    if s.with_untracked(|old| *old != v) {
+        s.set(v);
+    }
+}
+
+#[derive(Debug)]
+pub struct Play {
+    pub ui: Ui,
+    pub session: Session,
+    pub controls: Controls,
+    ticker: Ticker,
+    gaits: Gaits,
+    painter: Painter,
+    /// Turn the controls to face your hero once it appears.
+    align: bool,
+    pub gpu: Option<engine::Gpu>,
+    pub gpu_status: String,
+    pub canvas: Option<HtmlCanvasElement>,
+    size: [u32; 2],
+    toasts: Vec<Toast>,
+    floaters: Vec<Floater>,
+    camera: Option<engine::View>,
+    hud_at: f64,
+    banners: u32,
+    banner_until: f64,
+}
+
+impl Play {
+    pub fn new(ui: Ui, session: Session) -> Play {
+        Play {
+            ui,
+            session,
+            controls: Controls::default(),
+            ticker: Ticker::default(),
+            gaits: Gaits::default(),
+            painter: Painter::default(),
+            align: true,
+            gpu: None,
+            gpu_status: "starting".into(),
+            canvas: None,
+            size: [0, 0],
+            toasts: Vec::new(),
+            floaters: Vec::new(),
+            camera: None,
+            hud_at: f64::NEG_INFINITY,
+            banners: 0,
+            banner_until: 0.0,
+        }
+    }
+
+    fn toast(&mut self, text: String, now: f64) {
+        self.toasts.push(Toast {
+            text,
+            until_ms: now + TOAST_MS,
+        });
+        if self.toasts.len() > 6 {
+            self.toasts.remove(0);
+        }
+    }
+
+    /// Applies one frame. False means the socket broke the protocol.
+    fn on_frame(&mut self, bytes: &[u8]) -> bool {
+        let now = now_ms();
+        match self.session.receive(bytes, now) {
+            Err(_) => return false,
+            Ok(Got::Welcome) => self.align = true,
+            Ok(Got::Full) => {
+                crate::collab::leave_notice(&format!(
+                    "The server is running its limit of {} rooms, so #{} could not start.",
+                    game::rooms::MAX_ROOMS,
+                    self.session.room
+                ));
+                crate::collab::go_home();
+                return true;
+            }
+            Ok(Got::Frame) => {}
+        }
+        let (events, notices) = match self.session.replica_mut() {
+            Some(r) => (r.take_events(), r.take_notices()),
+            None => (Vec::new(), Vec::new()),
+        };
+        for n in notices {
+            self.toast(n, now);
+        }
+        if !events.is_empty()
+            && let Some(r) = self.session.replica()
+        {
+            let view = r.view(now);
+            self.painter.events(&view, &events, now);
+            self.floaters.extend(ui::floaters(&view, &events, now));
+            let lines: Vec<String> = events
+                .iter()
+                .filter_map(|e| story(&view, e))
+                .collect();
+            let banner = ui::banner(&view, &events);
+            let hurt = ui::hurt(&view, &events);
+            drop(view);
+            if let Some(b) = banner {
+                self.banners += 1;
+                self.banner_until = now + BANNER_MS;
+                self.ui.banner.set(Some((self.banners, b)));
+            }
+            if hurt {
+                self.ui.hurt.update(|n| *n = n.wrapping_add(1));
+            }
+            for l in lines {
+                self.toast(l, now);
+            }
+        }
+        if self.floaters.len() > 40 {
+            let extra = self.floaters.len() - 40;
+            self.floaters.drain(..extra);
+        }
+        self.pump(now);
+        true
+    }
+
+    /// Sends every input tick that is due.
+    fn pump(&mut self, now: f64) {
+        for _ in 0..self.ticker.due(now) {
+            let Some(r) = self.session.replica_mut() else {
+                continue;
+            };
+            if self.align
+                && let Some(me) = r.view(now).me
+            {
+                self.controls.set_yaw(me.body.yaw);
+                self.align = false;
+            }
+            let (mv, yaw) = self.controls.intent();
+            let attack = self.controls.take_attack();
+            let skill = self.controls.take_skill();
+            if let Some(f) = r.input(mv, yaw, attack, skill) {
+                self.session.send(&f);
+            }
+        }
+    }
+
+    /// Draws one animation frame.
+    fn frame(&mut self, now: f64) {
+        self.controls.spin(now);
+        self.pump(now);
+        self.fit_canvas();
+        let Some(gpu) = &mut self.gpu else { return };
+        let aspect = gpu.aspect();
+        let Some(view) = self.session.replica().map(|r| r.view(now)) else {
+            return;
+        };
+        self.gaits
+            .update(view.me.iter().chain(view.others.iter()), now);
+        let yaw = self.controls.intent().1;
+        let cam = match view.me {
+            Some(me) => draw::follow(me.body, yaw, self.controls.look()),
+            None => draw::follow(game::Body::default(), yaw, 0.0),
+        };
+        let camera = cam.view(aspect);
+        self.painter.paint(&view, &self.gaits, yaw, now);
+        gpu.draw(&camera, &self.painter.draw((now / 1000.0) as f32));
+        self.camera = Some(camera);
+    }
+
+    fn fit_canvas(&mut self) {
+        let Some(c) = &self.canvas else { return };
+        let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio().min(MAX_DPR));
+        let w = (f64::from(c.client_width()) * dpr).round().max(1.0) as u32;
+        let h = (f64::from(c.client_height()) * dpr).round().max(1.0) as u32;
+        if [w, h] != self.size {
+            c.set_width(w);
+            c.set_height(h);
+            self.size = [w, h];
+            if let Some(g) = &mut self.gpu {
+                g.resize(w, h);
+            }
+        }
+    }
+
+    pub fn act(&self, a: Action) {
+        self.session.send(&Replica::act(a));
+    }
+
+    /// F: whatever is nearest to use.
+    pub fn interact(&mut self) {
+        let now = now_ms();
+        let Some(i) = self.session.replica().and_then(|r| ui::interaction(&r.view(now))) else {
+            return;
+        };
+        match i {
+            Interact::Recruit { id, .. } => self.act(Action::Recruit(id)),
+            Interact::Use { chunk, prop, .. } => self.act(Action::Use { chunk, prop }),
+            Interact::Shop => self.ui.panel.set(Panel::Shop),
+            Interact::Forge => self.ui.panel.set(Panel::Forge),
+        }
+    }
+}
+
+/// A line for the event feed, for events worth one.
+fn story(view: &ViewState<'_>, e: &Event) -> Option<String> {
+    let name = |id: ActorId| view.actor(id).map(|a| view.name_of(a));
+    let mine = |id: ActorId| view.me.is_some_and(|m| m.id == id);
+    match *e {
+        Event::Downed { who } if mine(who) => None,
+        Event::Downed { who } => {
+            let a = view.actor(who)?;
+            if !a.is_hero() {
+                return None;
+            }
+            Some(format!("{} is down!", name(who)?))
+        }
+        Event::Revived { who } if mine(who) => Some("You are back on your feet.".into()),
+        _ => None,
+    }
+}
+
+fn party_view(view: &ViewState<'_>) -> Vec<MemberView> {
+    let Some(p) = view.party else {
+        return Vec::new();
+    };
+    p.members
+        .iter()
+        .filter_map(|id| {
+            let m = view.roster.iter().find(|m| m.id == *id)?;
+            let a = view.actor(*id);
+            Some(MemberView {
+                id: *id,
+                name: m.name.clone(),
+                class: m.class,
+                level: m.level,
+                hp: a.map_or(100, |a| a.hp),
+                downed: a.is_some_and(|a| a.downed()),
+                companion: m.owner.is_some(),
+                mine: m.owner == Some(view.you),
+                you: *id == view.you,
+            })
+        })
+        .collect()
+}
+
+fn hud(view: &ViewState<'_>) -> Option<Hud> {
+    let me = view.me?;
+    let sheet = view.sheet?;
+    let vit = view.vitals.unwrap_or_default();
+    let skills = sheet
+        .class
+        .skills()
+        .iter()
+        .enumerate()
+        .map(|(i, s)| SkillView {
+            key: i as u8 + 1,
+            name: s.name(),
+            cost: s.cost(),
+            cooldown: vit.cooldowns[i],
+            total: (s.cooldown_secs() * 10.0) as u16,
+            affordable: vit.blood >= u32::from(s.cost()),
+            skill: *s,
+        })
+        .collect();
+    let town = ui::in_town(view);
+    let place = match town {
+        Some(n) => format!("Town {}", n + 1),
+        None => view
+            .map
+            .get(game::world::ChunkKey::of(me.body.pos))
+            .map_or("The wild".into(), |c| c.biome.name().to_string()),
+    };
+    let next = ui::next_town(view).map(|(n, d, bearing)| {
+        let rel = (bearing - me.body.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        let arrow = match rel {
+            r if r.abs() < 0.4 => "↑",
+            r if r.abs() > 2.7 => "↓",
+            r if r > 0.0 => "←",
+            _ => "→",
+        };
+        let guarded = if view.map.gate_open(n) { "" } else { ", guarded" };
+        format!("Town {} {arrow} {:.0} m{guarded}", n + 1, d)
+    });
+    let host = view.host;
+    let host_name = host
+        .and_then(|h| view.roster.iter().find(|m| m.id == h))
+        .map_or_else(String::new, |m| m.name.clone());
+    let in_host_party = host.is_some_and(|h| view.party.is_some_and(|p| p.leader == h));
+    Some(Hud {
+        hp: vit.hp,
+        max_hp: vit.max_hp,
+        blood: vit.blood,
+        max_blood: vit.max_blood,
+        level: sheet.level,
+        xp: sheet.xp,
+        xp_next: sheet.xp_next,
+        points: sheet.points,
+        class: sheet.class,
+        skills,
+        potions: Potion::ALL.map(|p| sheet.pack.potions(p)),
+        gold: sheet.pack.gold,
+        downed: vit.downed.filter(|_| me.flags & flag::DOWNED != 0),
+        blessed: vit.blessed,
+        place,
+        next,
+        is_host: view.is_host(),
+        host_name,
+        in_host_party,
+        party: party_view(view),
+        requests: view
+            .party
+            .map(|p| {
+                p.requests
+                    .iter()
+                    .filter_map(|id| {
+                        view.roster
+                            .iter()
+                            .find(|m| m.id == *id)
+                            .map(|m| (*id, format!("{} (lv {} {})", m.name, m.level, m.class.name())))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        players: view
+            .roster
+            .iter()
+            .filter(|m| m.owner.is_none())
+            .map(|m| {
+                let host = if Some(m.id) == view.host { " ★ host" } else { "" };
+                let off = if m.online { "" } else { " (away)" };
+                format!("{} · lv {} {}{host}{off}", m.name, m.level, m.class.name())
+            })
+            .collect(),
+        in_town: town.is_some(),
+        guardian: ui::guardian(view),
+    })
+}
+
+/// Copies app state into the chrome's signals. Call with no borrow held.
+pub fn sync(sh: &Shared) {
+    let now = now_ms();
+    let mut guard = sh.borrow_mut();
+    let p = &mut *guard;
+    p.toasts.retain(|t| t.until_ms > now);
+    let ui = p.ui;
+    if p.banner_until < now && ui.banner.with_untracked(Option::is_some) {
+        ui.banner.set(None);
+    }
+    let toasts = p.toasts.clone();
+    let gpu = p.gpu_status.clone();
+    let Some(view) = p.session.replica().map(|r| r.view(now)) else {
+        drop(guard);
+        set(ui.screen, Screen::Connecting);
+        set(ui.toasts, toasts);
+        set(ui.gpu, gpu);
+        return;
+    };
+    let (floats, alive) =
+        Play::floater_pass(&p.floaters, &view, p.camera, &p.canvas, p.size, now);
+    let due = now - p.hud_at >= HUD_EVERY_MS;
+    let refresh = due.then(|| {
+        (
+            hud(&view),
+            view.sheet.cloned(),
+            ui::minimap(&view),
+            ui::interaction(&view).map(|i| i.prompt()),
+        )
+    });
+    drop(view);
+    p.floaters = alive;
+    if due {
+        p.hud_at = now;
+    }
+    drop(guard);
+    set(ui.screen, Screen::Game);
+    set(ui.toasts, toasts);
+    set(ui.gpu, gpu);
+    set(ui.floaters, floats);
+    if let Some((h, sheet, map, prompt)) = refresh {
+        set(ui.hud, h);
+        set(ui.sheet, sheet);
+        set(ui.minimap, map);
+        set(ui.prompt, prompt);
+    }
+    if ui.panel.get_untracked() == Panel::Forge {
+        ui.clock.set(now);
+    }
+}
+
+impl Play {
+    /// Screen positions for `floaters` this frame, and those still alive.
+    fn floater_pass(
+        floaters: &[Floater],
+        view: &ViewState<'_>,
+        camera: Option<engine::View>,
+        canvas: &Option<HtmlCanvasElement>,
+        size: [u32; 2],
+        now: f64,
+    ) -> (Vec<FloatView>, Vec<Floater>) {
+        let alive: Vec<Floater> = floaters
+            .iter()
+            .filter(|f| now - f.born_ms < FLOAT_MS)
+            .cloned()
+            .collect();
+        let (Some(cam), Some(_)) = (camera, canvas) else {
+            return (Vec::new(), alive);
+        };
+        let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio().min(MAX_DPR));
+        let mut out = Vec::new();
+        for f in &alive {
+            let Some(a) = ui::floater_anchor(view, f) else { continue };
+            let t = (now - f.born_ms) / FLOAT_MS;
+            let tall = if matches!(a.look, Look::Beast(_)) { 1.6 } else { 2.2 };
+            let head = draw::ground(a.body.pos) + glam::Vec3::Y * (tall + t as f32 * 1.2);
+            if let Some([x, y]) = cam.project(head, size) {
+                out.push(FloatView {
+                    x: f64::from(x) / dpr + f64::from(f.dx),
+                    y: f64::from(y) / dpr,
+                    text: f.text.clone(),
+                    class: f.class,
+                    fade: 1.0 - t,
+                });
+            }
+        }
+        (out, alive)
+    }
+}
+
+/// Leaves the room for the home page.
+pub fn leave_room(sh: &Shared) {
+    let welcomed = {
+        let mut p = sh.borrow_mut();
+        let welcomed = p.session.replica().is_some();
+        p.session.leave();
+        welcomed
+    };
+    if welcomed {
+        set_timeout(crate::collab::go_home, Duration::from_millis(500));
+    } else {
+        crate::collab::go_home();
+    }
+}
+
+/// Opens a socket to the room and keeps reopening it with backoff.
+pub fn connect(sh: &Shared) {
+    let url = crate::collab::url(&sh.borrow().session.room);
+    let w: Weak<RefCell<Play>> = Rc::downgrade(sh);
+    let (w1, w2, w3) = (w.clone(), w.clone(), w);
+    let socket = Socket::open(
+        &url,
+        Rc::new(move || {
+            if let Some(sh) = w1.upgrade() {
+                sh.borrow().session.opened();
+            }
+        }),
+        Rc::new(move |bytes: Vec<u8>| {
+            if let Some(sh) = w2.upgrade() {
+                let ok = sh.borrow_mut().on_frame(&bytes);
+                if !ok {
+                    lost(&sh);
+                }
+            }
+        }),
+        Rc::new(move || {
+            if let Some(sh) = w3.upgrade() {
+                lost(&sh);
+            }
+        }),
+    );
+    match socket {
+        Some(s) => sh.borrow_mut().session.attach(s),
+        None => lost(sh),
+    }
+}
+
+fn lost(sh: &Shared) {
+    if sh.borrow().session.leaving {
+        crate::collab::go_home();
+        return;
+    }
+    let wait = sh.borrow_mut().session.closed();
+    sync(sh);
+    let sh = sh.clone();
+    set_timeout(move || connect(&sh), Duration::from_millis(u64::from(wait)));
+}
+
+/// Draws every animation frame for the life of the page.
+pub fn animate(sh: Shared) {
+    fn tick(sh: Shared) {
+        request_animation_frame(move || {
+            sh.borrow_mut().frame(now_ms());
+            sync(&sh);
+            tick(sh);
+        });
+    }
+    tick(sh);
+}

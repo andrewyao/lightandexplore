@@ -1,0 +1,1061 @@
+//! The Leptos chrome around the engine's canvas: the home page, where you
+//! pick a hero and a room, and the room's HUD and panels.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use client::draw::{class_color, grade_color};
+use client::input::Key;
+use client::rooms;
+use client::icons;
+use client::ui::{self, BlipKind, FORGE_STEPS};
+use game::item::{Base, Grade, Material, Potion, Slot};
+use game::rooms::Listing;
+use game::stats::{Attr, Class};
+use game::{Action, NewHero, Ware};
+use leptos::ev;
+use leptos::html;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{Element, KeyboardEvent, MouseEvent};
+
+use crate::collab::{self, Session};
+use crate::debug;
+use crate::play::{self, Panel, Play, Screen, Shared, Ui, now_ms};
+use crate::store;
+
+type Sv = StoredValue<Shared, LocalStorage>;
+
+fn css(c: [f32; 3]) -> String {
+    format!(
+        "rgb({}, {}, {})",
+        (c[0] * 255.0) as u8,
+        (c[1] * 255.0) as u8,
+        (c[2] * 255.0) as u8
+    )
+}
+
+fn typing_into(e: &KeyboardEvent) -> bool {
+    e.target()
+        .and_then(|t| t.dyn_into::<Element>().ok())
+        .is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT"))
+}
+
+fn pointer_locked() -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.pointer_lock_element())
+        .is_some()
+}
+
+fn unlock() {
+    if let Some(d) = web_sys::window().and_then(|w| w.document()) {
+        d.exit_pointer_lock();
+    }
+}
+
+fn toggle(ui: Ui, panel: Panel) {
+    let next = if ui.panel.get_untracked() == panel {
+        Panel::None
+    } else {
+        panel
+    };
+    if next != Panel::None {
+        unlock();
+    }
+    ui.panel.set(next);
+}
+
+fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
+    if typing_into(e) {
+        return;
+    }
+    let code = e.code();
+    if let Some(k) = Key::of_code(&code) {
+        e.prevent_default();
+        sv.with_value(|sh| sh.borrow_mut().controls.key(k, down));
+        return;
+    }
+    if code == "Space" {
+        e.prevent_default();
+        sv.with_value(|sh| sh.borrow_mut().controls.attack(down));
+        return;
+    }
+    if !down || e.repeat() {
+        return;
+    }
+    let act = |a: Action| sv.with_value(|sh| sh.borrow().act(a));
+    match code.as_str() {
+        "Digit1" | "Digit2" | "Digit3" => {
+            let n = code.as_bytes()[5] - b'0';
+            sv.with_value(|sh| sh.borrow_mut().controls.skill(n));
+        }
+        "KeyZ" => act(Action::Drink(Potion::Health)),
+        "KeyX" => act(Action::Drink(Potion::Blood)),
+        "KeyC" => act(Action::Drink(Potion::Revive)),
+        "KeyR" => act(Action::Respawn),
+        "KeyF" => sv.with_value(|sh| sh.borrow_mut().interact()),
+        "KeyI" | "KeyB" => toggle(ui, Panel::Inventory),
+        "KeyP" => toggle(ui, Panel::Party),
+        "KeyH" | "Slash" => toggle(ui, Panel::Help),
+        "Escape" => ui.panel.set(Panel::None),
+        _ => {}
+    }
+}
+
+/// A left click attacks once the mouse is locked to look; the click that
+/// locks it does not.
+fn on_click(sv: Sv, e: &MouseEvent, down: bool) {
+    if e.button() == 0 && (!down || pointer_locked()) {
+        sv.with_value(|sh| sh.borrow_mut().controls.attack(down));
+    }
+}
+
+fn on_mouse(sv: Sv, e: &MouseEvent) {
+    if !pointer_locked() && e.buttons() & 2 == 0 {
+        return;
+    }
+    let (dx, dy) = (f64::from(e.movement_x()), f64::from(e.movement_y()));
+    sv.with_value(|sh| {
+        let mut p = sh.borrow_mut();
+        if !p.controls.scripted() {
+            p.controls.turn(dx, dy);
+        }
+    });
+}
+
+#[component]
+pub fn App() -> impl IntoView {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    let hash_change = window_event_listener(ev::hashchange, move |_| {
+        if let Some(w) = web_sys::window() {
+            let _ = w.location().reload();
+        }
+    });
+    on_cleanup(move || hash_change.remove());
+    match rooms::room_from_hash(&hash) {
+        Some(room) if !store::name().is_empty() => view! { <RoomView room/> }.into_any(),
+        Some(room) => view! { <Home pending=Some(room)/> }.into_any(),
+        None => view! { <Home pending=None/> }.into_any(),
+    }
+}
+
+const LIST_EVERY: Duration = Duration::from_secs(3);
+
+async fn fetch_listing() -> Option<Listing> {
+    let window = web_sys::window()?;
+    let resp = JsFuture::from(window.fetch_with_str(&collab::rooms_url()))
+        .await
+        .ok()?
+        .dyn_into::<web_sys::Response>()
+        .ok()?;
+    if !resp.ok() {
+        return None;
+    }
+    let text = JsFuture::from(resp.text().ok()?).await.ok()?.as_string()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn go_to(room: &str) {
+    if let Some(w) = web_sys::window() {
+        let _ = w.location().set_hash(room);
+        let _ = w.location().reload();
+    }
+}
+
+fn class_blurb(c: Class) -> &'static str {
+    match c {
+        Class::Fighter => "Sword, axe 斧 and shield 盾. Holds the line.",
+        Class::Healer => "Restores health and blood. Revives the fallen.",
+        Class::Archer => "Bow, gun or machine gun. Strikes from afar.",
+        Class::Mechanic => "Fights with a wrench, gathers ore and forges weapons.",
+    }
+}
+
+/// Pick a name and a hero, then a room.
+#[component]
+fn Home(pending: Option<String>) -> impl IntoView {
+    let name = RwSignal::new(store::name());
+    let (c0, f0) = store::pick();
+    let class = RwSignal::new(c0);
+    let female = RwSignal::new(f0);
+    let listing = RwSignal::new(None::<Listing>);
+    let unreachable = RwSignal::new(false);
+    let draft = RwSignal::new(String::new());
+    let refused = RwSignal::new(collab::take_notice());
+    let saved = move || {
+        let n = name.get();
+        (!n.trim().is_empty()).then(|| store::hero(&n)).flatten()
+    };
+    let refresh = move || {
+        spawn_local(async move {
+            let got = fetch_listing().await;
+            unreachable.set(got.is_none());
+            if got.is_some() {
+                listing.set(got);
+            }
+        });
+    };
+    refresh();
+    if let Ok(poll) = set_interval_with_handle(refresh, LIST_EVERY) {
+        on_cleanup(move || poll.clear());
+    }
+    let ready = move || !name.get().trim().is_empty();
+    let enter = move |room: String| {
+        let n = name.get_untracked().trim().to_owned();
+        if n.is_empty() {
+            refused.set(Some("Pick a name first.".into()));
+            return;
+        }
+        store::set_name(&n);
+        store::set_pick(class.get_untracked(), female.get_untracked());
+        go_to(&room);
+    };
+    let create = move || {
+        let typed = rooms::clean_room(&draft.get_untracked());
+        let room = if typed.is_empty() {
+            rooms::random_room((js_sys::Math::random() * 10_000.0) as u32)
+        } else {
+            typed
+        };
+        match listing.get_untracked().and_then(|l| rooms::create_blocked(&l, &room)) {
+            Some(why) => refused.set(Some(why)),
+            None => enter(room),
+        }
+    };
+    let pending_room = pending.clone();
+
+    view! {
+        <main class="app home">
+            <section class="lobby" data-testid="home">
+                <h1>"lightexplore"</h1>
+                <p class="note">"An endless road of towns. Gather a party, beat the guardians, forge your blade."</p>
+                <label class="row">
+                    <span class="label">"Your name"</span>
+                    <input
+                        data-testid="name"
+                        maxlength="24"
+                        prop:value=move || name.get()
+                        on:input=move |e| name.set(event_target_value(&e))
+                    />
+                </label>
+                {move || match saved() {
+                    Some(s) => view! {
+                        <p class="saved" data-testid="saved-hero">
+                            {format!(
+                                "Welcome back: level {} {}, {} gold, last at town {}.",
+                                s.level, s.class.name(), s.pack.gold, s.town + 1,
+                            )}
+                            <button class="small" on:click=move |_| {
+                                store::forget_hero(&name.get_untracked());
+                                name.set(name.get_untracked());
+                            }>"Start over"</button>
+                        </p>
+                    }.into_any(),
+                    None => view! {
+                        <div>
+                            <h2>"Class"</h2>
+                            <div class="classes">
+                                {Class::ALL.into_iter().map(|c| view! {
+                                    <button
+                                        class="class-card"
+                                        class:on=move || class.get() == c
+                                        data-testid=format!("class-{}", c.name().to_lowercase())
+                                        on:click=move |_| class.set(c)
+                                    >
+                                        <span class="crest" style=crest_style(c)>{icon(icons::class(c))}</span>
+                                        <b>{c.name()}</b>
+                                        <span class="blurb">{class_blurb(c)}</span>
+                                    </button>
+                                }).collect_view()}
+                            </div>
+                            <div class="row">
+                                <span class="label">"Body"</span>
+                                <button class:on=move || !female.get() on:click=move |_| female.set(false)>"Man"</button>
+                                <button class:on=move || female.get() on:click=move |_| female.set(true)>"Woman"</button>
+                            </div>
+                        </div>
+                    }.into_any(),
+                }}
+                {pending_room.map(|room| {
+                    let r = room.clone();
+                    view! {
+                        <button class="start" data-testid="enter" disabled=move || !ready()
+                            on:click=move |_| enter(r.clone())>
+                            {format!("Enter #{room}")}
+                        </button>
+                    }
+                })}
+                <h2>"New room"</h2>
+                <form class="row" on:submit=move |e: ev::SubmitEvent| { e.prevent_default(); create(); }>
+                    <input
+                        data-testid="new-room"
+                        maxlength="64"
+                        placeholder="room name (optional)"
+                        prop:value=move || draft.get()
+                        on:input=move |e| draft.set(event_target_value(&e))
+                    />
+                    <button type="submit" data-testid="create" disabled=move || !ready()>"Create"</button>
+                </form>
+                <p class="refused" data-testid="home-refused">{move || refused.get()}</p>
+                <h2 data-testid="room-count">
+                    {move || listing.get().map_or_else(|| "Rooms".into(), |l| rooms::count_line(&l))}
+                </h2>
+                <ul class="rooms" data-testid="rooms">
+                    {move || {
+                        let rooms = listing.get().map(|l| l.rooms).unwrap_or_default();
+                        if rooms.is_empty() {
+                            let text = if unreachable.get() { "Can't reach the server." } else { "No rooms yet. Create one." };
+                            return view! { <li class="note">{text}</li> }.into_any();
+                        }
+                        rooms.into_iter().map(|r| {
+                            let line = rooms::room_line(&r);
+                            let n = r.name.clone();
+                            view! {
+                                <li>
+                                    <span class="room-name">{format!("#{}", r.name)}</span>
+                                    <span class="note">{line}</span>
+                                    <button class="join" data-testid="join" disabled=move || !ready()
+                                        on:click=move |_| enter(n.clone())>"Join"</button>
+                                </li>
+                            }
+                        }).collect_view().into_any()
+                    }}
+                </ul>
+            </section>
+        </main>
+    }
+}
+
+/// One room: the canvas, the socket, and the HUD.
+#[component]
+fn RoomView(room: String) -> impl IntoView {
+    let name = store::name();
+    let (class, female) = store::pick();
+    let ui = Ui::new();
+    let sh: Shared = Rc::new(RefCell::new(Play::new(
+        ui,
+        Session::new(room.clone(), name, NewHero { class, female }),
+    )));
+    let sv: Sv = StoredValue::new_local(sh);
+    let canvas = NodeRef::<html::Canvas>::new();
+    let started = StoredValue::new(false);
+
+    Effect::new(move |_| {
+        let Some(el) = canvas.get() else { return };
+        if started.get_value() {
+            return;
+        }
+        started.set_value(true);
+        let sh = sv.get_value();
+        sh.borrow_mut().canvas = Some(el.clone());
+        let gpu_sh = sh.clone();
+        spawn_local(async move {
+            let status = match engine::Gpu::from_canvas(el).await {
+                Ok(gpu) => {
+                    gpu_sh.borrow_mut().gpu = Some(gpu);
+                    "ready".to_string()
+                }
+                Err(e) => format!("unavailable: {e}"),
+            };
+            gpu_sh.borrow_mut().gpu_status = status;
+            play::sync(&gpu_sh);
+        });
+        play::connect(&sh);
+        debug::install(&sh);
+        play::animate(sh);
+    });
+
+    let keys = window_event_listener(ev::keydown, move |e| on_key(sv, ui, &e, true));
+    let keys_up = window_event_listener(ev::keyup, move |e| on_key(sv, ui, &e, false));
+    let blur = window_event_listener(ev::blur, move |_| {
+        sv.with_value(|sh| sh.borrow_mut().controls.release_keys());
+    });
+    on_cleanup(move || {
+        keys.remove();
+        keys_up.remove();
+        blur.remove();
+    });
+
+    let lock = move |_: MouseEvent| {
+        if ui.screen.get_untracked() == Screen::Game
+            && ui.panel.get_untracked() == Panel::None
+            && let Some(c) = canvas.get_untracked()
+        {
+            c.request_pointer_lock();
+        }
+    };
+
+    let room_label = room.clone();
+    view! {
+        <main class="app">
+            <canvas
+                node_ref=canvas
+                class="stage"
+                data-testid="stage"
+                on:click=lock
+                on:mousemove=move |e: MouseEvent| on_mouse(sv, &e)
+                on:mousedown=move |e: MouseEvent| on_click(sv, &e, true)
+                on:mouseup=move |e: MouseEvent| on_click(sv, &e, false)
+                on:contextmenu=move |e: MouseEvent| e.prevent_default()
+            ></canvas>
+            <Floaters ui/>
+            <HurtFlash ui/>
+            <BannerView ui/>
+            {move || match ui.screen.get() {
+                Screen::Connecting => view! {
+                    <section class="center" data-testid="connecting">
+                        {format!("Connecting to #{room_label}…")}
+                    </section>
+                }.into_any(),
+                Screen::Game => view! { <Hud sv ui/> }.into_any(),
+            }}
+            <ul class="toasts" data-testid="toasts">
+                {move || ui.toasts.get().into_iter().map(|t| view! { <li>{t.text}</li> }).collect_view()}
+            </ul>
+            <footer class="status" data-testid="gpu-status">
+                {move || format!("#{room} · GPU {}", ui.gpu.get())}
+            </footer>
+        </main>
+    }
+}
+
+#[component]
+fn Floaters(ui: Ui) -> impl IntoView {
+    view! {
+        <div class="floaters">
+            {move || ui.floaters.get().into_iter().map(|f| view! {
+                <span
+                    class=format!("float {}", f.class)
+                    style=format!("left:{:.0}px;top:{:.0}px;opacity:{:.2}", f.x, f.y, f.fade.clamp(0.0, 1.0))
+                >{f.text}</span>
+            }).collect_view()}
+        </div>
+    }
+}
+
+fn pct(a: u32, b: u32) -> f64 {
+    (f64::from(a) * 100.0 / f64::from(b.max(1))).clamp(0.0, 100.0)
+}
+
+fn icon(d: &'static str) -> impl IntoView + use<> {
+    view! { <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d=d/></svg> }
+}
+
+fn crest_style(c: Class) -> String {
+    format!("--tint:{}", css(class_color(c)))
+}
+
+/// A gauge in glass: health or blood, rising and falling as liquid.
+#[component]
+fn Orb(ui: Ui, kind: &'static str, label: &'static str, read: fn(&play::Hud) -> (u32, u32)) -> impl IntoView {
+    let value = move || ui.hud.with(|h| h.as_ref().map_or((0, 1), read));
+    view! {
+        <div class=format!("orb {kind}") title=label>
+            <div class="liquid" style=move || format!("height:{:.1}%", { let (a, b) = value(); pct(a, b) })>
+                <span class="crest-wave"></span>
+            </div>
+            <div class="glass"></div>
+            <div class="orb-text">
+                <b>{move || value().0}</b>
+                <span>{label}</span>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
+    let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
+    let name = sv.with_value(|sh| sh.borrow().session.name.clone());
+    let hud = move |f: fn(&play::Hud) -> String| ui.hud.with(|h| h.as_ref().map(f).unwrap_or_default());
+    view! {
+        <section class="medallion" data-testid="meters">
+            {move || ui.hud.with(|h| h.as_ref().map(|h| {
+                let c = h.class;
+                view! {
+                    <div class="crest" style=crest_style(c) title=c.name()>
+                        {icon(icons::class(c))}
+                        <span class="lv">{h.level}</span>
+                    </div>
+                }
+            }))}
+            <div class="who">
+                <b class="name">{name}</b>
+                <span class="cls">{move || hud(|h| h.class.name().to_string())}</span>
+                <div class="xp" title=move || hud(|h| format!("{} of {} experience to the next level", h.xp, h.xp_next))>
+                    <span style=move || format!("width:{:.1}%", ui.hud.with(|h| h.as_ref().map_or(0.0, |h| pct(h.xp, h.xp_next))))></span>
+                </div>
+                <span class="purse">
+                    {icon(icons::GOLD)}
+                    {move || hud(|h| h.gold.to_string())}
+                    {move || ui.hud.with(|h| h.as_ref().filter(|h| h.points > 0).map(|h| view! {
+                        <button class="points" on:click=move |_| toggle(ui, Panel::Inventory)>
+                            {format!("{} points to spend", h.points)}
+                        </button>
+                    }))}
+                    {move || ui.hud.with(|h| h.as_ref().filter(|h| h.blessed > 0).map(|_| view! {
+                        <span class="blessed">"Blessed"</span>
+                    }))}
+                </span>
+            </div>
+        </section>
+
+        <section class="cartouche" data-testid="place">
+            <b>{move || hud(|h| h.place.clone())}</b>
+            <span>{move || hud(|h| h.next.clone().unwrap_or_default())}</span>
+        </section>
+
+        {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.guardian)).map(|(hp, level)| view! {
+            <section class="boss" data-testid="boss">
+                <span class="boss-name">{format!("Road guardian, level {level}")}</span>
+                <div class="boss-bar"><span style=format!("width:{hp}%")></span></div>
+            </section>
+        })}
+
+        <section class="dock" data-testid="skills">
+            <Orb ui kind="hp" label="Health" read=|h| (h.hp, h.max_hp)/>
+            <div class="slots">
+                {(0..3usize).map(|i| view! {
+                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.skills.get(i).cloned())).map(|s| {
+                        let k = s.key;
+                        let cooling = s.cooldown > 0;
+                        let sweep = if cooling { f32::from(s.cooldown) / f32::from(s.total.max(1)) } else { 0.0 };
+                        view! {
+                            <button
+                                class="slot skill"
+                                class:ready=!cooling && s.affordable
+                                class:dry=!s.affordable
+                                style=format!("--sweep:{:.3}", sweep.min(1.0))
+                                title=format!("{}: costs {} blood", s.name, s.cost)
+                                on:click=move |_| sv.with_value(|sh| sh.borrow_mut().controls.skill(k))
+                            >
+                                {icon(icons::skill(s.skill))}
+                                <span class="key">{k}</span>
+                                <span class="cost">{s.cost}</span>
+                                {cooling.then(|| view! { <span class="cd">{format!("{:.0}", (f32::from(s.cooldown) / 10.0).ceil())}</span> })}
+                                <span class="tip">{s.name}</span>
+                            </button>
+                        }
+                    })}
+                }).collect_view()}
+                <span class="sep"></span>
+                {Potion::ALL.into_iter().zip(["Z", "X", "C"]).enumerate().map(|(i, (p, key))| {
+                    let n = move || ui.hud.with(|h| h.as_ref().map_or(0, |h| h.potions[i]));
+                    view! {
+                        <button class=format!("slot potion p{i}") class:empty=move || n() == 0
+                            title=p.name() on:click=move |_| act(Action::Drink(p))>
+                            {icon(icons::potion(p))}
+                            <span class="key">{key}</span>
+                            <span class="count">{n}</span>
+                            <span class="tip">{p.name()}</span>
+                        </button>
+                    }
+                }).collect_view()}
+            </div>
+            <Orb ui kind="blood" label="Blood" read=|h| (h.blood, h.max_blood)/>
+        </section>
+
+        <p class="prompt" data-testid="prompt">{move || ui.prompt.get()}</p>
+
+        {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.downed)).map(|secs| view! {
+            <section class="downed" data-testid="downed">
+                <h2>"You have fallen"</h2>
+                <p>{format!("An ally can revive you for {secs} more seconds.")}</p>
+                <button on:click=move |_| act(Action::Respawn)>"Return to town (R)"</button>
+            </section>
+        })}
+
+        {move || ui.hud.with(|h| h.as_ref().filter(|h| h.party.len() > 1).map(|h| view! {
+            <section class="party-mini">
+                {h.party.iter().filter(|m| !m.you).map(|m| view! {
+                    <div class="pm" class:down=m.downed>
+                        <span class="crest small" style=crest_style(m.class)>{icon(icons::class(m.class))}</span>
+                        <span class="pm-name">{m.name.clone()}</span>
+                        <span class="pm-bar"><span style=format!("width:{}%", m.hp)></span></span>
+                    </div>
+                }).collect_view()}
+            </section>
+        }))}
+
+        {move || ui.hud.with(|h| h.as_ref().filter(|h| h.is_host && !h.requests.is_empty()).map(|h| view! {
+            <section class="requests" data-testid="requests">
+                {h.requests.iter().map(|(id, label)| {
+                    let id = *id;
+                    view! {
+                        <div class="request">
+                            <span>{format!("{label} asks to join your party")}</span>
+                            <button class="yes" data-testid="accept" on:click=move |_| act(Action::Decide { who: id, accept: true })>"Accept"</button>
+                            <button on:click=move |_| act(Action::Decide { who: id, accept: false })>"Decline"</button>
+                        </div>
+                    }
+                }).collect_view()}
+            </section>
+        }))}
+
+        <Minimap ui/>
+        <nav class="menu">
+            <button title="Hero and gear (I)" on:click=move |_| toggle(ui, Panel::Inventory)>{icon(icons::BAG)}<span class="key">"I"</span></button>
+            <button title="Party (P)" on:click=move |_| toggle(ui, Panel::Party)>{icon(icons::PARTY)}<span class="key">"P"</span></button>
+            <button title="How to play (H)" on:click=move |_| toggle(ui, Panel::Help)>{icon(icons::HELP)}<span class="key">"H"</span></button>
+        </nav>
+        {move || match ui.panel.get() {
+            Panel::None => ().into_any(),
+            Panel::Inventory => view! { <Inventory sv ui/> }.into_any(),
+            Panel::Party => view! { <PartyPanel sv ui/> }.into_any(),
+            Panel::Shop => view! { <Shop sv ui/> }.into_any(),
+            Panel::Forge => view! { <Forge sv ui/> }.into_any(),
+            Panel::Help => view! { <Help ui/> }.into_any(),
+        }}
+    }
+}
+
+/// The stamp that marks a level, a town, or a fallen guardian.
+#[component]
+fn BannerView(ui: Ui) -> impl IntoView {
+    move || ui.banner.get().map(|(n, b)| view! {
+        <section class=format!("banner {}", b.tone) data-n=n data-testid="banner">
+            <h1>{b.title}</h1>
+            {(!b.sub.is_empty()).then(|| view! { <p>{b.sub}</p> })}
+        </section>
+    })
+}
+
+/// A red edge that flashes as you are hit.
+#[component]
+fn HurtFlash(ui: Ui) -> impl IntoView {
+    move || {
+        let n = ui.hurt.get();
+        (n > 0).then(|| view! { <div class="hurt" data-n=n></div> })
+    }
+}
+
+#[component]
+fn Minimap(ui: Ui) -> impl IntoView {
+    let r = 80.0_f32;
+    view! {
+        <svg class="minimap" viewBox="-90 -90 180 180" data-testid="minimap">
+            <circle r="86" class="mm-rim"/>
+            <circle r="80" class="mm-bg"/>
+            {move || ui.minimap.get().map(|m| {
+                let heading = -m.heading.to_degrees() + 180.0;
+                view! {
+                    <g clip-path="circle(80px)">
+                        {m.roads.iter().map(|s| view! {
+                            <line x1=s[0] * r y1=s[1] * r x2=s[2] * r y2=s[3] * r class="mm-road"/>
+                        }).collect_view()}
+                        {m.blips.iter().map(|b| {
+                            let (cls, size) = match b.kind {
+                                BlipKind::Me => ("mm-me", 0.0),
+                                BlipKind::Ally => ("mm-ally", 3.5),
+                                BlipKind::Bot => ("mm-bot", 3.0),
+                                BlipKind::Beast => ("mm-beast", 2.2),
+                                BlipKind::Guardian => ("mm-guardian", 5.0),
+                                BlipKind::Town => ("mm-town", 7.0),
+                                BlipKind::Site => ("mm-site", 2.6),
+                                BlipKind::Loot => ("mm-loot", 1.8),
+                            };
+                            let (x, y) = (b.x * r, b.y * r);
+                            if b.kind == BlipKind::Me {
+                                view! {
+                                    <polygon points="0,-7 5,6 0,3 -5,6" class=cls
+                                        transform=format!("rotate({heading:.0})")/>
+                                }.into_any()
+                            } else {
+                                view! { <circle cx=x cy=y r=size class=cls/> }.into_any()
+                            }
+                        }).collect_view()}
+                    </g>
+                }
+            })}
+            <text x="0" y="-70" class="mm-n">"N"</text>
+        </svg>
+    }
+}
+
+#[component]
+fn Pane(ui: Ui, title: String, children: Children) -> impl IntoView {
+    view! {
+        <section class="pane" data-testid="panel">
+            <header>
+                <h2>{title}</h2>
+                <button class="close" title="Close (Esc)" on:click=move |_| ui.panel.set(Panel::None)>"×"</button>
+            </header>
+            {children()}
+        </section>
+    }
+}
+
+fn grade_style(g: Grade) -> String {
+    format!("--grade:{}", css(grade_color(g)))
+}
+
+/// A square holding an item, tinted by its grade.
+fn tile(item: &game::item::Item, picked: bool) -> impl IntoView + use<> {
+    view! {
+        <span class="tile" class:picked=picked style=grade_style(item.grade) title=ui::item_title(item)>
+            {icon(icons::base(item.base))}
+            <span class="tile-lv">{item.level}</span>
+        </span>
+    }
+}
+
+/// What the Hero panel has picked out.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Pick {
+    Pack(u8),
+    Worn(Slot),
+}
+
+fn slot_area(s: Slot) -> &'static str {
+    match s {
+        Slot::Head => "head",
+        Slot::Amulet => "amulet",
+        Slot::MainHand => "main",
+        Slot::Body => "body",
+        Slot::OffHand => "off",
+        Slot::Gloves => "gloves",
+        Slot::Ring1 => "ring1",
+        Slot::Ring2 => "ring2",
+        Slot::Boots => "boots",
+    }
+}
+
+#[component]
+fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
+    let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
+    let pick = RwSignal::new(None::<Pick>);
+    view! {
+        <Pane ui title="Hero".into()>
+            {move || ui.sheet.get().map(|s| {
+                let in_town = ui.hud.get_untracked().is_some_and(|h| h.in_town);
+                let (level, class) = (s.level, s.class);
+                let picked = pick.get();
+                let chosen = match picked {
+                    Some(Pick::Pack(i)) => s.pack.items.get(usize::from(i)).cloned(),
+                    Some(Pick::Worn(slot)) => s.gear.get(slot).cloned(),
+                    None => None,
+                };
+                view! {
+                    <div class="sheet">
+                        <div class="doll">
+                            <svg class="figure" viewBox="0 0 100 200" aria-hidden="true">
+                                <path d="M50 14a14 14 0 1 1 0 28 14 14 0 0 1 0-28zM30 50h40l10 60-10 4-6-40v50l6 70H58l-8-56-8 56H30l6-70V74l-6 40-10-4z"/>
+                            </svg>
+                            {Slot::ALL.into_iter().map(|slot| {
+                                let item = s.gear.get(slot).cloned();
+                                let on = picked == Some(Pick::Worn(slot));
+                                view! {
+                                    <button class="worn" style=format!("grid-area:{}", slot_area(slot))
+                                        title=ui::slot_label(slot)
+                                        on:click=move |_| pick.set(Some(Pick::Worn(slot)))>
+                                        {match item {
+                                            Some(i) => tile(&i, on).into_any(),
+                                            None => view! { <span class="tile ghost">{icon(icons::slot(slot))}</span> }.into_any(),
+                                        }}
+                                    </button>
+                                }
+                            }).collect_view()}
+                        </div>
+
+                        <div class="bag">
+                            <h3>{format!("Backpack, {} of {}", s.pack.items.len(), game::item::BACKPACK)}</h3>
+                            <div class="grid">
+                                {(0..game::item::BACKPACK).map(|i| {
+                                    let i8 = i as u8;
+                                    match s.pack.items.get(i) {
+                                        Some(item) => {
+                                            let on = picked == Some(Pick::Pack(i8));
+                                            view! {
+                                                <button class="cell" data-testid="pack-item"
+                                                    on:click=move |_| pick.set(Some(Pick::Pack(i8)))>
+                                                    {tile(item, on)}
+                                                </button>
+                                            }.into_any()
+                                        }
+                                        None => view! { <span class="cell empty"></span> }.into_any(),
+                                    }
+                                }).collect_view()}
+                            </div>
+                            <h3>"Materials"</h3>
+                            <div class="chips">
+                                {
+                                    let have: Vec<_> = s.pack.materials.iter().filter(|(_, n)| **n > 0).map(|(m, n)| (*m, *n)).collect();
+                                    if have.is_empty() {
+                                        view! { <span class="note">"Mechanics mine ore and chop wood for these."</span> }.into_any()
+                                    } else {
+                                        have.into_iter().map(|(m, n)| view! {
+                                            <span class="chip"><i style=format!("background:{}", css(client::draw::ore_color(m)))></i>{format!("{} {n}", m.name())}</span>
+                                        }).collect_view().into_any()
+                                    }
+                                }
+                            </div>
+                        </div>
+
+                        <div class="side">
+                            {match (chosen, picked) {
+                                (Some(item), Some(p)) => {
+                                    let why = ui::wearable(&item, class, level).err();
+                                    let value = item.value();
+                                    view! {
+                                        <article class="card" style=grade_style(item.grade)>
+                                            <header>
+                                                {tile(&item, false)}
+                                                <div>
+                                                    <b>{item.name()}</b>
+                                                    <span>{format!("{}, level {}", ui::slot_label(item.base.slot()), item.level)}</span>
+                                                </div>
+                                            </header>
+                                            <ul>{ui::item_lines(&item).into_iter().map(|l| view! { <li>{l}</li> }).collect_view()}</ul>
+                                            {why.clone().map(|w| view! { <p class="warn">{w}</p> })}
+                                            <div class="actions">
+                                                {match p {
+                                                    Pick::Pack(i) => view! {
+                                                        <button class="yes" disabled=why.is_some()
+                                                            on:click=move |_| { act(Action::Equip(i)); pick.set(None); }>"Wear"</button>
+                                                        {in_town.then(|| view! {
+                                                            <button on:click=move |_| { act(Action::Sell(i)); pick.set(None); }>{format!("Sell for {value}")}</button>
+                                                        })}
+                                                        <button on:click=move |_| { act(Action::Discard(i)); pick.set(None); }>"Drop"</button>
+                                                    }.into_any(),
+                                                    Pick::Worn(slot) => view! {
+                                                        <button on:click=move |_| { act(Action::Unequip(slot)); pick.set(None); }>"Take off"</button>
+                                                    }.into_any(),
+                                                }}
+                                            </div>
+                                        </article>
+                                    }.into_any()
+                                }
+                                _ => view! { <p class="note hint">"Pick an item to see what it does."</p> }.into_any(),
+                            }}
+                            <h3>{if s.points > 0 { format!("Attributes, {} points to spend", s.points) } else { "Attributes".into() }}</h3>
+                            <table class="attrs">
+                                {Attr::ALL.into_iter().map(|a| view! {
+                                    <tr>
+                                        <th>{a.name()}</th>
+                                        <td><b>{s.derived.attrs.get(a)}</b></td>
+                                        <td>{(s.points > 0).then(|| view! {
+                                            <button class="plus" title=format!("Raise {}", a.name()) on:click=move |_| act(Action::Spend(a))>"+"</button>
+                                        })}</td>
+                                    </tr>
+                                }).collect_view()}
+                            </table>
+                            <table class="stats">
+                                {ui::stat_lines(&s.derived).into_iter().map(|(k, v)| view! {
+                                    <tr><th>{k}</th><td>{v}</td></tr>
+                                }).collect_view()}
+                            </table>
+                        </div>
+                    </div>
+                }
+            })}
+        </Pane>
+    }
+}
+
+#[component]
+fn PartyPanel(sv: Sv, ui: Ui) -> impl IntoView {
+    let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
+    view! {
+        <Pane ui title="Party".into()>
+            {move || ui.hud.get().map(|h| {
+                let lead_is_me = h.party.first().is_some_and(|m| m.you);
+                view! {
+                    <h3>"Players in this room"</h3>
+                    <ul class="plain">{h.players.iter().map(|p| view! { <li>{p.clone()}</li> }).collect_view()}</ul>
+                    <h3>"Your party"</h3>
+                    <ul class="plain">
+                        {h.party.iter().map(|m| {
+                            let id = m.id;
+                            let kick = h.is_host && !m.you && !m.companion;
+                            let dismiss = m.mine;
+                            view! {
+                                <li class="row">
+                                    <span class="swatch" style=format!("background:{}", css(class_color(m.class)))></span>
+                                    <span>{format!("{} · lv {} {}{}", m.name, m.level, m.class.name(),
+                                        if m.you { " (you)" } else if m.companion { " · companion" } else { "" })}</span>
+                                    {kick.then(|| view! { <button class="small" on:click=move |_| act(Action::Kick(id))>"Kick"</button> })}
+                                    {dismiss.then(|| view! { <button class="small" on:click=move |_| act(Action::Dismiss(id))>"Send home"</button> })}
+                                </li>
+                            }
+                        }).collect_view()}
+                    </ul>
+                    {if h.is_host {
+                        view! { <p class="note">"You are the host. Players who ask to join appear here and at the top of the screen."</p> }.into_any()
+                    } else if h.in_host_party {
+                        view! { <button on:click=move |_| act(Action::LeaveParty)>"Leave the party"</button> }.into_any()
+                    } else {
+                        view! {
+                            <button data-testid="ask" on:click=move |_| act(Action::Ask)>
+                                {format!("Ask {} to join their party", h.host_name)}
+                            </button>
+                        }.into_any()
+                    }}
+                    <p class="note">{if lead_is_me {
+                        "Find heroes in towns and the wild and press F to ask them to join you."
+                    } else { "" }}</p>
+                }
+            })}
+        </Pane>
+    }
+}
+
+#[component]
+fn Shop(sv: Sv, ui: Ui) -> impl IntoView {
+    let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
+    view! {
+        <Pane ui title="Merchant".into()>
+            {move || ui.sheet.get().map(|s| {
+                let class = s.class;
+                view! {
+                    <p class="note">{format!("You have {} gold. Sell items from your Hero panel (I).", s.pack.gold)}</p>
+                    <h3>"Potions"</h3>
+                    {Potion::ALL.into_iter().map(|p| view! {
+                        <div class="row">
+                            <span class="label wide">{p.name()}</span>
+                            <span class="note">{format!("{} gold · have {}", p.price(), s.pack.potions(p))}</span>
+                            <button class="small" on:click=move |_| act(Action::Buy(Ware::Potion(p)))>"Buy"</button>
+                        </div>
+                    }).collect_view()}
+                    <h3>"Gear"</h3>
+                    {Base::ALL.into_iter().filter(|b| b.usable_by(class) && !b.recipe().1).map(|b| view! {
+                        <div class="row">
+                            <span class="label wide">{b.name()}</span>
+                            <span class="note">{ui::slot_label(b.slot())}</span>
+                            <button class="small" on:click=move |_| act(Action::Buy(Ware::Item(b)))>"Buy"</button>
+                        </div>
+                    }).collect_view()}
+                }
+            })}
+        </Pane>
+    }
+}
+
+#[component]
+fn Forge(sv: Sv, ui: Ui) -> impl IntoView {
+    let base = RwSignal::new(Base::Sword);
+    let material = RwSignal::new(Material::PigIron);
+    let strikes = RwSignal::new(Vec::<u8>::new());
+    let started = RwSignal::new(None::<f64>);
+    let begin = move || {
+        strikes.set(Vec::new());
+        started.set(Some(now_ms()));
+    };
+    let strike = move || {
+        let Some(t0) = started.get_untracked() else { return };
+        let step = strikes.with_untracked(Vec::len);
+        let score = ui::strike_score(ui::strike_pos(step, now_ms() - t0));
+        strikes.update(|s| s.push(score));
+        if step + 1 == 3 {
+            let t = strikes.get_untracked();
+            started.set(None);
+            sv.with_value(|sh| {
+                sh.borrow().act(Action::Forge {
+                    base: base.get_untracked(),
+                    material: material.get_untracked(),
+                    timing: [t[0], t[1], t[2]],
+                })
+            });
+        } else {
+            started.set(Some(now_ms()));
+        }
+    };
+    view! {
+        <Pane ui title="Anvil 锻造".into()>
+            {move || ui.sheet.get().map(|s| {
+                if s.class != Class::Mechanic {
+                    return view! { <p>"Only a mechanic can forge. The smith nods at your gear and goes back to work."</p> }.into_any();
+                }
+                let have = s.pack.material(material.get());
+                let (need, _) = base.get().recipe();
+                view! {
+                    <div class="row">
+                        <span class="label">"Make"</span>
+                        <select on:change=move |e| {
+                            let v = event_target_value(&e);
+                            if let Some(b) = Base::ALL.into_iter().find(|b| b.name() == v) { base.set(b); }
+                        }>
+                            {Base::ALL.into_iter().map(|b| view! {
+                                <option value=b.name() selected=move || base.get() == b>
+                                    {format!("{} ({} mat.)", b.name(), b.recipe().0)}
+                                </option>
+                            }).collect_view()}
+                        </select>
+                    </div>
+                    <div class="row">
+                        <span class="label">"From"</span>
+                        <select on:change=move |e| {
+                            let v = event_target_value(&e);
+                            if let Some(m) = Material::ALL.into_iter().find(|m| m.name() == v) { material.set(m); }
+                        }>
+                            {Material::ALL.into_iter().map(|m| view! {
+                                <option value=m.name() selected=move || material.get() == m>
+                                    {format!("{} ×{}", m.name(), s.pack.material(m))}
+                                </option>
+                            }).collect_view()}
+                        </select>
+                    </div>
+                    <p class="note">{format!("Needs {need}, you have {have}.")}</p>
+                    {move || match started.get() {
+                        None => view! {
+                            <div>
+                                <button class="start" disabled=have < need on:click=move |_| begin()>"Fire the forge"</button>
+                                {move || {
+                                    let s = strikes.get();
+                                    (s.len() == 3).then(|| view! {
+                                        <p class="note">{format!("Strikes: {} / {} / {}", s[0], s[1], s[2])}</p>
+                                    })
+                                }}
+                            </div>
+                        }.into_any(),
+                        Some(t0) => {
+                            let step = strikes.with(Vec::len).min(2);
+                            let (title, hint) = FORGE_STEPS[step];
+                            view! {
+                                <div class="forge">
+                                    <h3>{format!("{}/3 {title}", step + 1)}</h3>
+                                    <p class="note">{hint}</p>
+                                    <div class="strike-track">
+                                        <span class="sweet"></span>
+                                        <span class="marker" style=move || {
+                                            let pos = ui::strike_pos(step, ui.clock.get() - t0);
+                                            format!("left:{:.1}%", pos * 100.0)
+                                        }></span>
+                                    </div>
+                                    <button class="start" data-testid="strike" on:click=move |_| strike()>"Strike!"</button>
+                                </div>
+                            }.into_any()
+                        }
+                    }}
+                    <p class="note">{format!(
+                        "Grades: {}. Better timing, Dexterity and Spirit make finer work.",
+                        Grade::ALL.map(|g| g.name()).join(" · ")
+                    )}</p>
+                }.into_any()
+            })}
+        </Pane>
+    }
+}
+
+#[component]
+fn Help(ui: Ui) -> impl IntoView {
+    view! {
+        <Pane ui title="How to play".into()>
+            <ul class="plain help">
+                <li><b>"W/S"</b>" walk, "<b>"A/D"</b>" or "<b>"←/→"</b>" turn, "<b>"Q/E"</b>" step sideways. Click the world to steer with the mouse (Esc frees it)."</li>
+                <li><b>"Click / Space"</b>" attack. "<b>"1 2 3"</b>" skills, paid in blood, which refills over time."</li>
+                <li><b>"Z X C"</b>" drink health, blood, revive. A revive draught saves the nearest fallen ally."</li>
+                <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, and wandering heroes who may join you."</li>
+                <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"Esc"</b>" close."</li>
+                <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there."</li>
+                <li>"Fall and an ally can revive you within 20 s. Otherwise you wake in your last town, a little poorer."</li>
+                <li>"Mechanics mine ore and chop wood, then forge at a town anvil: heat, hammer, quench. Time each strike."</li>
+            </ul>
+        </Pane>
+    }
+}

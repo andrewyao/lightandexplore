@@ -1,0 +1,405 @@
+//! What the HUD says, worked out from a `ViewState` with no DOM, so tests
+//! cover it.
+
+use game::item::{Item, Slot};
+use game::stats::{Class, Derived};
+use game::world::{ChunkKey, PropKind, TOWN_SAFE};
+use game::{ActorId, ActorState, Look, ViewState, Vec2, flag};
+
+/// How close a hero must stand to use or talk to something.
+pub const REACH: f32 = 3.2;
+
+/// What F would do right now.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Interact {
+    Recruit {
+        id: ActorId,
+        label: String,
+        fee: u32,
+    },
+    Use {
+        chunk: ChunkKey,
+        prop: u16,
+        label: String,
+    },
+    Shop,
+    Forge,
+}
+
+impl Interact {
+    pub fn prompt(&self) -> String {
+        match self {
+            Interact::Recruit { label, fee, .. } => format!("F: ask {label} to join ({fee} gold)"),
+            Interact::Use { label, .. } => format!("F: {label}"),
+            Interact::Shop => "F: trade with the merchant".into(),
+            Interact::Forge => "F: forge at the anvil".into(),
+        }
+    }
+}
+
+/// The nearest thing you can use or talk to, if any.
+pub fn interaction(view: &ViewState<'_>) -> Option<Interact> {
+    let me = view.me?;
+    if me.downed() {
+        return None;
+    }
+    let pos = me.body.pos;
+    let mut best: Option<(f32, Interact)> = None;
+    let mut offer = |d: f32, i: Interact| {
+        if d <= REACH && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
+            best = Some((d, i));
+        }
+    };
+    for a in &view.others {
+        let bot = a.flags & flag::BOT != 0 && a.flags & flag::COMPANION == 0;
+        if let (true, Look::Hero { class, .. }) = (bot && !a.downed(), a.look) {
+            let label = format!(
+                "{} the {} (lv {})",
+                game::world::hero_name(a.name),
+                class.name(),
+                a.level
+            );
+            let fee = game::recruit_fee(a.level, me.level);
+            offer(a.body.pos.distance(pos), Interact::Recruit { id: a.id, label, fee });
+        }
+    }
+    let here = ChunkKey::of(pos);
+    for k in here.around(1) {
+        let Some(c) = view.map.get(k) else { continue };
+        for (i, p) in c.props.iter().enumerate() {
+            let d = p.pos.distance(pos);
+            if d > REACH + 1.5 {
+                continue;
+            }
+            let used = view.opened.contains(&(k, i as u16));
+            let (label, kind) = match p.kind {
+                PropKind::Chest if !used => ("open the chest".to_string(), None),
+                PropKind::Ore(m) if !used => (format!("mine {}", m.name()), None),
+                PropKind::Log if !used => ("chop wood".to_string(), None),
+                PropKind::Shrine if !used => ("pray at the shrine".to_string(), None),
+                PropKind::Stall => (String::new(), Some(Interact::Shop)),
+                PropKind::Anvil => (String::new(), Some(Interact::Forge)),
+                _ => continue,
+            };
+            let action = kind.unwrap_or(Interact::Use {
+                chunk: k,
+                prop: i as u16,
+                label,
+            });
+            // Big props are used from their edge.
+            offer((d - 1.0).max(0.0), action);
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
+/// The town you stand in, if its gate is open.
+pub fn in_town(view: &ViewState<'_>) -> Option<u16> {
+    let me = view.me?;
+    let (n, d) = view
+        .towns
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (i, t.distance(me.body.pos)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let n = n as u16;
+    (d <= TOWN_SAFE && view.map.gate_open(n)).then_some(n)
+}
+
+/// The next town along the road, its distance, and its bearing in radians.
+pub fn next_town(view: &ViewState<'_>) -> Option<(u16, f32, f32)> {
+    let me = view.me?;
+    let reached = view.sheet.map_or(0, |s| s.saved_town);
+    let n = usize::from(reached) + 1;
+    let t = *view.towns.get(n)?;
+    let d = t - me.body.pos;
+    Some((n as u16, d.length(), game::geom::yaw_toward(d)))
+}
+
+/// One line per stat an item gives.
+pub fn item_lines(item: &Item) -> Vec<String> {
+    item.stats()
+        .iter()
+        .map(|a| {
+            let sign = if a.value >= 0 { "+" } else { "" };
+            format!("{sign}{} {}", a.value, a.stat.name())
+        })
+        .collect()
+}
+
+pub fn item_title(item: &Item) -> String {
+    format!("{} (lv {})", item.name(), item.level)
+}
+
+/// Whether `class` can wear `item`, and if not, why.
+pub fn wearable(item: &Item, class: Class, level: u8) -> Result<(), String> {
+    if !item.base.usable_by(class) {
+        return Err(format!("{}s can't use this", class.name()));
+    }
+    if item.level > level.saturating_add(5) {
+        return Err(format!("needs level {}", item.level - 5));
+    }
+    Ok(())
+}
+
+pub fn slot_label(s: Slot) -> &'static str {
+    s.name()
+}
+
+/// The derived stats as the character panel lists them.
+pub fn stat_lines(d: &Derived) -> Vec<(String, String)> {
+    vec![
+        ("Health".into(), d.max_hp.to_string()),
+        ("Blood".into(), d.max_blood.to_string()),
+        ("Attack".into(), d.attack.to_string()),
+        ("Defense".into(), d.defense.to_string()),
+        ("Crit".into(), format!("{:.1}%", d.crit)),
+        ("Dodge".into(), format!("{:.1}%", d.dodge)),
+        ("Healing".into(), d.heal.to_string()),
+        ("Speed".into(), format!("{:.0}%", d.speed * 100.0)),
+        ("Haste".into(), format!("{:.0}%", d.haste * 100.0)),
+    ]
+}
+
+/// A dot on the minimap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Blip {
+    /// From the map's centre, in its units (the map is ±1 across).
+    pub x: f32,
+    pub y: f32,
+    pub kind: BlipKind,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BlipKind {
+    Me,
+    Ally,
+    Bot,
+    Beast,
+    Guardian,
+    Town,
+    Site,
+    Loot,
+}
+
+/// Everything on the minimap: north up, `range` metres to each edge.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Minimap {
+    pub blips: Vec<Blip>,
+    /// Road pieces, as (x1, y1, x2, y2) in map units.
+    pub roads: Vec<[f32; 4]>,
+    /// Which way you face, radians clockwise from north.
+    pub heading: f32,
+}
+
+pub const MAP_RANGE: f32 = 110.0;
+
+pub fn minimap(view: &ViewState<'_>) -> Option<Minimap> {
+    let me = view.me?;
+    let c = me.body.pos;
+    let to = |p: Vec2| ((p.x - c.x) / MAP_RANGE, -(p.y - c.y) / MAP_RANGE);
+    let inside = |(x, y): (f32, f32)| x.abs() <= 1.0 && y.abs() <= 1.0;
+    let mut m = Minimap {
+        heading: me.body.yaw,
+        ..Minimap::default()
+    };
+    let mut seen_roads = std::collections::BTreeSet::new();
+    for k in ChunkKey::of(c).around(4) {
+        let Some(ch) = view.map.get(k) else { continue };
+        for r in &ch.roads {
+            let key = (r.a.x.to_bits(), r.a.y.to_bits(), r.b.x.to_bits(), r.b.y.to_bits());
+            if seen_roads.insert(key) {
+                let (a, b) = (to(r.a), to(r.b));
+                m.roads.push([a.0, a.1, b.0, b.1]);
+            }
+        }
+        for s in &ch.sites {
+            let p = to(s.pos);
+            if inside(p) {
+                m.blips.push(Blip { x: p.0, y: p.1, kind: BlipKind::Site });
+            }
+        }
+    }
+    for t in view.towns {
+        let p = to(*t);
+        if inside(p) {
+            m.blips.push(Blip { x: p.0, y: p.1, kind: BlipKind::Town });
+        }
+    }
+    for l in view.loot {
+        let p = to(l.pos);
+        if inside(p) {
+            m.blips.push(Blip { x: p.0, y: p.1, kind: BlipKind::Loot });
+        }
+    }
+    let party = view.party.map(|p| p.members.as_slice()).unwrap_or(&[]);
+    for a in &view.others {
+        let p = to(a.body.pos);
+        let p = (p.0.clamp(-1.0, 1.0), p.1.clamp(-1.0, 1.0));
+        let kind = match a.look {
+            Look::Beast(game::beast::Species::Guardian) => BlipKind::Guardian,
+            Look::Beast(_) => BlipKind::Beast,
+            Look::Hero { .. } if party.contains(&a.id) || view.roster.iter().any(|m| m.id == a.id) => BlipKind::Ally,
+            Look::Hero { .. } => BlipKind::Bot,
+            Look::Turret => continue,
+        };
+        if kind == BlipKind::Beast && !inside(to(a.body.pos)) {
+            continue;
+        }
+        m.blips.push(Blip { x: p.0, y: p.1, kind });
+    }
+    m.blips.push(Blip { x: 0.0, y: 0.0, kind: BlipKind::Me });
+    Some(m)
+}
+
+/// A floating number over an actor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Floater {
+    pub actor: ActorId,
+    pub text: String,
+    pub class: &'static str,
+    pub born_ms: f64,
+    /// A little sideways scatter, so numbers do not stack.
+    pub dx: f32,
+}
+
+/// Floating numbers for this tick's events.
+pub fn floaters(view: &ViewState<'_>, events: &[game::Event], now_ms: f64) -> Vec<Floater> {
+    let mut out = Vec::new();
+    for (i, e) in events.iter().enumerate() {
+        let dx = ((i * 37) % 9) as f32 * 6.0 - 24.0;
+        let mine = |id: ActorId| view.me.is_some_and(|m| m.id == id);
+        let (actor, text, class) = match *e {
+            game::Event::Hit { target, amount, crit } => (
+                target,
+                if crit { format!("{amount}!") } else { amount.to_string() },
+                if mine(target) {
+                    "hurt"
+                } else if crit {
+                    "crit"
+                } else {
+                    "hit"
+                },
+            ),
+            game::Event::Dodged { target } => (target, "dodge".into(), "miss"),
+            game::Event::Healed { target, amount } => (target, format!("+{amount}"), "heal"),
+            game::Event::LevelUp { who, level } => (who, format!("Level {level}!"), "level"),
+            game::Event::Skill { who, skill } if !mine(who) => (who, skill.name().into(), "skill"),
+            _ => continue,
+        };
+        out.push(Floater { actor, text, class, born_ms: now_ms, dx });
+    }
+    out
+}
+
+/// The actor a floater rides on, wherever it is now.
+pub fn floater_anchor(view: &ViewState<'_>, f: &Floater) -> Option<ActorState> {
+    view.actor(f.actor).copied()
+}
+
+/// A moment worth stopping the eye for: a level, a town, a guardian.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Banner {
+    pub title: String,
+    pub sub: String,
+    /// The banner's colour: "gold" or "jade".
+    pub tone: &'static str,
+}
+
+/// The banner this tick's events call for, if any. Later events win.
+pub fn banner(view: &ViewState<'_>, events: &[game::Event]) -> Option<Banner> {
+    let mine = |id: ActorId| view.me.is_some_and(|m| m.id == id);
+    let mut out = None;
+    for e in events {
+        let b = match *e {
+            game::Event::LevelUp { who, level } if mine(who) => Banner {
+                title: format!("Level {level}"),
+                sub: "Five points to spend. Press I.".into(),
+                tone: "gold",
+            },
+            game::Event::Saved { who, town } if mine(who) => Banner {
+                title: format!("Town {}", town + 1),
+                sub: "You will return here if you fall.".into(),
+                tone: "jade",
+            },
+            game::Event::Slain { town } => Banner {
+                title: "Guardian slain".into(),
+                sub: format!("The gates of town {} stand open.", town + 1),
+                tone: "gold",
+            },
+            _ => continue,
+        };
+        out = Some(b);
+    }
+    out
+}
+
+/// Whether this tick's events hurt you.
+pub fn hurt(view: &ViewState<'_>, events: &[game::Event]) -> bool {
+    events.iter().any(|e| {
+        matches!(*e, game::Event::Hit { target, .. } if view.me.is_some_and(|m| m.id == target))
+    })
+}
+
+/// The nearest guardian in view: its health in percent and its level.
+pub fn guardian(view: &ViewState<'_>) -> Option<(u8, u8)> {
+    let me = view.me?;
+    view.others
+        .iter()
+        .filter(|a| matches!(a.look, Look::Beast(game::beast::Species::Guardian)) && !a.downed())
+        .min_by(|a, b| {
+            let da = a.body.pos.distance(me.body.pos);
+            da.total_cmp(&b.body.pos.distance(me.body.pos))
+        })
+        .filter(|a| a.body.pos.distance(me.body.pos) < 45.0)
+        .map(|a| (a.hp, a.level))
+}
+
+/// The forge's three steps, after 锻刀武者: heat, hammer, quench.
+pub const FORGE_STEPS: [(&str, &str); 3] = [
+    ("三温 Heat", "Strike when the fire is at its truest heat."),
+    ("锤法 Hammer", "Land the hammer on the heart of the blade."),
+    ("三淬 Quench", "Plunge it as the colour turns."),
+];
+
+/// How long the marker takes to cross and come back, per step: each step
+/// runs faster than the last.
+const STRIKE_PERIOD_MS: [f64; 3] = [1500.0, 1150.0, 850.0];
+
+/// Where the forge marker sits, 0 to 1, `ms` into step `step`.
+pub fn strike_pos(step: usize, ms: f64) -> f64 {
+    let period = STRIKE_PERIOD_MS[step.min(2)];
+    let t = (ms / period).rem_euclid(1.0);
+    if t < 0.5 { t * 2.0 } else { 2.0 - t * 2.0 }
+}
+
+/// How well a strike at `pos` landed, 0 to 100: the middle is perfect.
+pub fn strike_score(pos: f64) -> u8 {
+    ((1.0 - (pos - 0.5).abs() * 2.0) * 100.0).round().clamp(0.0, 100.0) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game::item::{Base, Item};
+
+    #[test]
+    fn item_lines_show_base_stats_and_affixes() {
+        let item = Item::plain(Base::Axe, 1);
+        assert_eq!(item_lines(&item), vec!["+9 Attack".to_string()]);
+        assert!(wearable(&item, Class::Fighter, 1).is_ok());
+        assert!(wearable(&item, Class::Healer, 1).is_err());
+        assert!(wearable(&Item::plain(Base::Ring, 20), Class::Healer, 1).is_err());
+    }
+
+    #[test]
+    fn the_forge_marker_sweeps_and_the_middle_scores_best() {
+        assert_eq!(strike_pos(0, 0.0), 0.0);
+        assert!((strike_pos(0, 750.0) - 1.0).abs() < 1e-9);
+        assert!((strike_pos(2, 425.0) - 1.0).abs() < 1e-9);
+        assert_eq!(strike_score(0.5), 100);
+        assert_eq!(strike_score(0.0), 0);
+        assert_eq!(strike_score(1.0), 0);
+        assert_eq!(strike_score(0.25), 50);
+    }
+}

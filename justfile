@@ -6,6 +6,7 @@ test:
 
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy -p client --target wasm32-unknown-unknown -- -D warnings
 
 wasm:
     cargo check -p game -p engine -p client --target wasm32-unknown-unknown

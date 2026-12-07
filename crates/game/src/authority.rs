@@ -244,7 +244,10 @@ impl Room {
             h.known.clear();
             h.sheet = None;
             h.party = None;
+            // A new socket means a new replica, which counts its inputs
+            // from one again.
             h.inputs.clear();
+            h.ack = Tick(0);
             self.conns.insert(conn, id);
             self.welcome(conn, id, &mut step);
             return Ok(step);
@@ -1224,7 +1227,7 @@ impl Room {
                 }
                 Status::Alive => {}
             }
-            if now % TICK_HZ != 0 {
+            if !now.is_multiple_of(TICK_HZ) {
                 continue;
             }
             let calm = now.saturating_sub(a.hurt_at) > 5 * TICK_HZ;

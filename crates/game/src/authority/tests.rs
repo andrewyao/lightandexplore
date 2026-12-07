@@ -443,3 +443,40 @@ fn bot_and_beast_kinds_are_drawn_from_world_spawns() {
         }
     }
 }
+
+fn walk(room: &mut Room, conn: u64, tick: u32) {
+    let input = Input {
+        tick: Tick(tick),
+        mv: Vec2::new(1.0, 0.0),
+        yaw: 0.0,
+        attack: false,
+        skill: 0,
+    };
+    room.frame(ConnId(conn), &wire::encode(&ClientMsg::Input(input)))
+        .expect("a valid input");
+}
+
+#[test]
+fn a_reloaded_client_moves_at_once_though_it_counts_inputs_from_one_again() {
+    let mut room = Room::new(11);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    for t in 1..=40 {
+        walk(&mut room, 1, t);
+        room.tick();
+    }
+    let mut again = hello("Ann", Class::Fighter);
+    if let Ok(ClientMsg::Hello { name, hero, save, world, .. }) = wire::decode_client(&again) {
+        again = wire::encode(&ClientMsg::Hello { name, hero, save, world, resume: Some(a) });
+    }
+    let step = room.join(ConnId(2), &again).expect("resumes");
+    assert_eq!(welcomed(&step, ConnId(2)), a);
+    let before = room.actors[&a].body.pos;
+    for t in 1..=5 {
+        walk(&mut room, 2, t);
+        room.tick();
+    }
+    assert!(
+        room.actors[&a].body.pos.distance(before) > 0.5,
+        "the resumed hero should walk on its new inputs"
+    );
+}

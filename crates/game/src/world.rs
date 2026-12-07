@@ -31,6 +31,8 @@ pub const TOWN_RADIUS: f32 = 22.0;
 pub const TOWN_SAFE: f32 = 20.0;
 pub const ROAD_WIDTH: f32 = 4.0;
 /// The guardian's lair lies this far out from its town's centre, on the road in.
+/// Metres between a gate's planks: narrower than a body.
+const GATE_STEP: f32 = 0.6;
 pub const LAIR_OUT: f32 = 40.0;
 /// Upper bound on props in one chunk, enforced on decode.
 pub const MAX_PROPS: usize = 1024;
@@ -182,6 +184,16 @@ impl Prop {
     }
 
     /// What it blocks. A gate blocks while `open` is false.
+    /// A capsule `size.z` long along `along`, `size.x` thick.
+    fn wall(&self, along: Vec2) -> Option<Footprint> {
+        let half = along * (self.size.z / 2.0);
+        Some(Footprint::Segment {
+            a: self.pos - half,
+            b: self.pos + half,
+            radius: self.size.x / 2.0,
+        })
+    }
+
     pub fn solid(&self, open: bool) -> Option<Footprint> {
         let circle = |radius: f32| {
             Some(Footprint::Circle {
@@ -196,11 +208,13 @@ impl Prop {
                 self.pos,
                 Vec2::new(self.size.x / 2.0, self.size.z / 2.0),
             ))),
-            PropKind::Post => circle(self.size.x / 2.0),
-            PropKind::Gate { .. } if !open => Some(Footprint::Aabb(Aabb2::centered(
-                self.pos,
-                Vec2::new(self.size.x / 2.0, self.size.z / 2.0),
-            ))),
+            // A post faces out of town, so its wall runs across its yaw.
+            PropKind::Post => {
+                let along = facing(self.yaw + std::f32::consts::FRAC_PI_2);
+                self.wall(along)
+            }
+            // A plank's yaw runs along the gate.
+            PropKind::Gate { .. } if !open => self.wall(facing(self.yaw)),
             PropKind::Pillar | PropKind::Shrine | PropKind::Waystone => circle(0.6),
             PropKind::Chest | PropKind::Anvil | PropKind::Ore(_) => circle(0.5),
             PropKind::Stall => circle(1.2),
@@ -304,7 +318,7 @@ pub struct Route {
 
 impl Route {
     pub fn new(seed: u64) -> Route {
-        let mut rng = Rng::new(mix(seed, 0x5eed_0f_0ad, 0));
+        let mut rng = Rng::new(mix(seed, 0x0005_eed0_f0ad, 0));
         let base = rng.range(0.0, std::f32::consts::TAU);
         let mut drift = 0.0f32;
         let mut towns = vec![Vec2::ZERO];
@@ -566,30 +580,33 @@ pub fn town_props(seed: u64, route: &Route, n: usize) -> Vec<Prop> {
             continue;
         }
         let h = 2.6 + rng.range(-0.3, 0.3);
+        // `size.z` is the stretch of wall this post holds: as far as the
+        // next post, so neighbours' solids overlap into one smooth wall.
+        let spacing = std::f32::consts::TAU * TOWN_RADIUS / posts as f32;
         props.push(Prop::new(
             PropKind::Post,
             c + dir * TOWN_RADIUS,
             a,
-            Vec3::new(0.5, h, 0.5),
+            Vec3::new(0.5, h, spacing + 0.1),
         ));
     }
     if n > 0 {
         for o in &openings {
-            // The solid is the box around the gap's chord; the gate is drawn
-            // as a plank wall along that chord.
+            // A row of planks across the gap's chord, close enough that no
+            // body slips between them, each its own small solid.
             let tangent = Vec2::new(-o.y, o.x);
             let half = TOWN_RADIUS * gap + 0.5;
-            let size = Vec3::new(
-                2.0 * (tangent.x.abs() * half + 0.3),
-                3.0,
-                2.0 * (tangent.y.abs() * half + 0.3),
-            );
-            props.push(Prop::new(
-                PropKind::Gate { town: n as u16 },
-                c + *o * TOWN_RADIUS,
-                yaw_of(tangent),
-                size,
-            ));
+            let mid = c + *o * TOWN_RADIUS;
+            let n_planks = (2.0 * half / GATE_STEP).ceil() as i32;
+            for i in 0..=n_planks {
+                let along = -half + i as f32 * (2.0 * half / n_planks as f32);
+                props.push(Prop::new(
+                    PropKind::Gate { town: n as u16 },
+                    mid + tangent * along,
+                    yaw_of(tangent),
+                    Vec3::new(0.7, 3.0, GATE_STEP + 0.1),
+                ));
+            }
         }
     }
     props.push(Prop::new(

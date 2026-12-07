@@ -203,6 +203,25 @@ pub enum Footprint {
         #[serde(deserialize_with = "finite")]
         radius: f32,
     },
+    /// A capsule: every point within `radius` of the segment `a`..`b`.
+    /// Walls are rows of these, overlapping, so bodies slide along them
+    /// instead of catching between posts.
+    Segment {
+        a: Vec2,
+        b: Vec2,
+        #[serde(deserialize_with = "finite")]
+        radius: f32,
+    },
+}
+
+/// The point of segment `a`..`b` nearest `p`.
+fn nearest_on(a: Vec2, b: Vec2, p: Vec2) -> Vec2 {
+    let ab = b - a;
+    let len2 = ab.dot(ab);
+    if len2 <= 0.0 {
+        return a;
+    }
+    a + ab * ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
 }
 
 impl Footprint {
@@ -218,6 +237,13 @@ impl Footprint {
                     center + d.normalize_or_zero() * radius
                 }
             }
+            Footprint::Segment { a, b, radius } => {
+                Footprint::Circle {
+                    center: nearest_on(a, b, p),
+                    radius,
+                }
+                .closest(p)
+            }
         }
     }
 
@@ -229,6 +255,22 @@ impl Footprint {
     /// The point nearest `p` that is at least `by` from the footprint:
     /// `p` itself when already that far.
     pub(crate) fn clear(&self, p: Vec2, by: f32) -> Vec2 {
+        if let Footprint::Segment { a, b, radius } = *self {
+            let q = nearest_on(a, b, p);
+            let d = p - q;
+            let dist = d.length();
+            let reach = radius + by;
+            if dist >= reach {
+                return p;
+            }
+            let side = if dist > 0.0 {
+                d * (1.0 / dist)
+            } else {
+                let t = (b - a).normalize_or_zero();
+                Vec2::new(-t.y, t.x)
+            };
+            return q + side * reach;
+        }
         let q = self.closest(p);
         let d = p - q;
         let dist = d.length();
@@ -257,6 +299,8 @@ impl Footprint {
                 };
                 center + dir * (radius + by)
             }
+            // Handled above, before `closest`.
+            Footprint::Segment { .. } => p,
         }
     }
 
@@ -266,6 +310,10 @@ impl Footprint {
             Footprint::Circle { center, radius } => {
                 Aabb2::centered(center, Vec2::new(radius, radius))
             }
+            Footprint::Segment { a, b, radius } => Aabb2 {
+                min: Vec2::new(a.x.min(b.x) - radius, a.y.min(b.y) - radius),
+                max: Vec2::new(a.x.max(b.x) + radius, a.y.max(b.y) + radius),
+            },
         }
     }
 
@@ -291,6 +339,11 @@ impl Footprint {
                 let root = disc.sqrt();
                 Some(((-b - root) / (2.0 * a), (-b + root) / (2.0 * a)))
             }
+            // Near enough for sight lines: three circles along the capsule.
+            Footprint::Segment { a, b, radius } => [a, a.lerp(b, 0.5), b]
+                .into_iter()
+                .filter_map(|center| Footprint::Circle { center, radius }.line_span(p, d))
+                .reduce(|x, y| (x.0.min(y.0), x.1.max(y.1))),
         }
     }
 }
