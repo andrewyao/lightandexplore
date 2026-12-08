@@ -207,7 +207,7 @@ impl Grade {
         shadows: [0.8, 0.92, 1.05],
         vignette: 0.6,
         grain: 0.03,
-        rim: [0.7, 0.85, 1.0, 0.6],
+        rim: [0.7, 0.85, 1.0, 1.4],
     };
 
     /// `a` at 0, `b` at 1, so a look can fade in.

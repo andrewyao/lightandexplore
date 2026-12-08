@@ -532,8 +532,9 @@ fn sky_along(dir: vec3<f32>, disc: f32) -> vec3<f32> {
 
 // Light a surface of `id` with shading normal `n`; `geo` is the true
 // surface normal, which decides what the shadow map and the highlight see.
-// `ao` darkens the light that comes from everywhere.
-fn light(id: u32, albedo: vec3<f32>, n: vec3<f32>, geo: vec3<f32>, world: vec3<f32>, ao: f32) -> vec3<f32> {
+// `ao` darkens the light that comes from everywhere; `rim`, 0 or 1, takes
+// the grade's rim light.
+fn light(id: u32, albedo: vec3<f32>, n: vec3<f32>, geo: vec3<f32>, world: vec3<f32>, ao: f32, rim: f32) -> vec3<f32> {
     let shine = gloss(id);
     let lit = sunlight(world, geo) * select(0.0, 1.0, dot(geo, g.sun.xyz) > -0.2);
     let ndl = dot(n, g.sun.xyz);
@@ -548,7 +549,11 @@ fn light(id: u32, albedo: vec3<f32>, n: vec3<f32>, geo: vec3<f32>, world: vec3<f
     let highlight = shine.x * (0.5 + fresnel) * pow(max(dot(n, half_dir), 0.0), shine.y) * lit * SUN_COLOR * SUN_POWER;
     // Glancing surfaces pick up a little sky.
     let sheen = shine.x * fresnel * sky_along(reflect(-v, n), 0.0) * 0.5 * ao;
-    return albedo * (hemi + sun) + highlight + sheen;
+    // Strongest on the side away from the sun, so a figure stands out
+    // against the ground where its own light would not.
+    let edge = smoothstep(0.55, 0.95, 1.0 - max(dot(n, v), 0.0)) * (0.4 + 0.3 * (1.0 - ndl));
+    let back = rim * edge * g.grade[2].a * g.grade[2].rgb;
+    return albedo * (hemi + sun) + highlight + sheen + back;
 }
 
 // Water: deep and dark looking down into it, the sky mirrored at a slant,
@@ -579,8 +584,8 @@ fn contact(y: f32) -> f32 {
 }
 
 // Lights a patterned surface: the shared tail of every fragment stage.
-// `ao` darkens its ambient light.
-fn shade(in: Lit, base: vec3<f32>, ao: f32) -> vec4<f32> {
+// `ao` darkens its ambient light; `rim` is as `light` takes it.
+fn shade(in: Lit, base: vec3<f32>, ao: f32, rim: f32) -> vec4<f32> {
     // How much surface one pixel covers. Taken before any branch, where
     // derivatives are defined.
     let footprint = length(fwidth(in.local));
@@ -606,7 +611,7 @@ fn shade(in: Lit, base: vec3<f32>, ao: f32) -> vec4<f32> {
     }
     // Underneath and inside a crown of leaves, less sky gets in.
     let under = select(1.0, 0.55 + 0.45 * (n.y * 0.5 + 0.5), in.material == FOLIAGE);
-    let c = light(in.material, albedo, n, geo, in.world, ao * under);
+    let c = light(in.material, albedo, n, geo, in.world, ao * under, rim);
     return vec4<f32>(finish(c, in.world), 1.0);
 }
 
@@ -640,7 +645,7 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_lit(in: Lit) -> @location(0) vec4<f32> {
-    return shade(in, in.color, contact(in.world.y));
+    return shade(in, in.color, contact(in.world.y), 0.0);
 }
 
 // The typical linear luminance of a dyed texel: texels this bright take the
@@ -655,7 +660,7 @@ fn fs_figure(in: Lit) -> @location(0) vec4<f32> {
     let texel = textureSample(albedo, albedo_sampler, in.uv);
     let luma = dot(texel.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let dyed = in.color * clamp(luma / DYE_LUMA, 0.0, 1.5);
-    return shade(in, mix(texel.rgb, dyed, texel.a), contact(in.world.y + 0.3));
+    return shade(in, mix(texel.rgb, dyed, texel.a), contact(in.world.y + 0.3), 1.0);
 }
 
 // A model's texture, cut out by its alpha. Leaves are single cards seen
@@ -667,7 +672,7 @@ fn fs_model(in: Lit) -> @location(0) vec4<f32> {
     if texel.a < CUTOUT {
         discard;
     }
-    return shade(in, texel.rgb * in.color, contact(in.world.y));
+    return shade(in, texel.rgb * in.color, contact(in.world.y), 0.0);
 }
 
 // Plain ground gets faint 2 u checks, so motion over it reads.
@@ -676,7 +681,7 @@ fn fs_ground(in: Lit) -> @location(0) vec4<f32> {
     let cell = floor(in.world.xz / 2.0);
     let odd = abs(cell.x + cell.y) % 2.0;
     let checks = select(1.0, 1.0 - 0.06 * odd, in.material == PLAIN);
-    return shade(in, in.color * checks, 1.0);
+    return shade(in, in.color * checks, 1.0, 0.0);
 }
 
 struct Sky {
