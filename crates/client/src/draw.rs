@@ -37,6 +37,16 @@ pub fn class_color(class: Class) -> [f32; 3] {
     }
 }
 
+/// What a hero of `class` wears. Archers wear the hooded Ranger outfit;
+/// the rest wear the Peasant's until the figures asset dresses them in
+/// their own.
+pub fn class_outfit(class: Class) -> Outfit {
+    match class {
+        Class::Archer => Outfit::Ranger,
+        Class::Fighter | Class::Healer | Class::Mechanic => Outfit::Peasant,
+    }
+}
+
 pub fn grade_color(g: Grade) -> [f32; 3] {
     match g {
         Grade::Crude => [0.55, 0.5, 0.45],
@@ -1089,7 +1099,7 @@ impl Painter {
             match character(a.look) {
                 Some(ch) => {
                     let (color, outfit) = match a.look {
-                        Look::Hero { class, .. } => (class_color(class), Outfit::Peasant),
+                        Look::Hero { class, .. } => (class_color(class), class_outfit(class)),
                         _ => ([0.5, 0.5, 0.5], Outfit::Bare),
                     };
                     let f = Figure {
