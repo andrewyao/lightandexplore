@@ -576,7 +576,7 @@ pub fn weapon_parts(base: Base) -> Vec<Instance> {
 }
 
 /// What a hero figure holds, swinging if `swing` is some.
-fn held(f: &Figure, weapon: Option<Base>, shielded: bool, swing: Option<f32>, out: &mut Vec<Instance>) {
+pub fn held(f: &Figure, weapon: Option<Base>, shielded: bool, swing: Option<f32>, out: &mut Vec<Instance>) {
     if f.pose.fallen > 0.5 {
         return;
     }
