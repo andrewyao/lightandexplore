@@ -683,11 +683,11 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
             continue;
         }
         for p in town_props(seed, route, n) {
-            if bounds.contains(p.pos) {
+            if ChunkKey::of(p.pos) == key {
                 props.push(p);
             }
         }
-        if bounds.contains(t) {
+        if ChunkKey::of(t) == key {
             let mut trng = Rng::new(mix(seed, 0x7a_7e, n as i64));
             for i in 0..3u16 {
                 let class = Class::ALL[trng.below(4)];
@@ -702,7 +702,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
             }
         }
         if let Some(lair) = route.lair(n)
-            && bounds.contains(lair)
+            && ChunkKey::of(lair) == key
         {
             spawns.push(Spawn::Guardian {
                 town: n as u16,

@@ -726,3 +726,22 @@ fn a_reloaded_client_moves_at_once_though_it_counts_inputs_from_one_again() {
         "the resumed hero should walk on its new inputs"
     );
 }
+
+#[test]
+fn a_town_on_a_chunk_corner_spawns_each_of_its_heroes_once() {
+    let mut room = Room::new(10);
+    join(&mut room, 1, "Ann", Class::Fighter);
+    ticks(&mut room, 2);
+    let bots: Vec<Vec2> = room
+        .actors
+        .values()
+        .filter(|a| a.hero().is_some_and(|h| !h.human))
+        .map(|a| a.body.pos)
+        .collect();
+    assert!(!bots.is_empty(), "town 1 has heroes");
+    for (i, a) in bots.iter().enumerate() {
+        for b in &bots[i + 1..] {
+            assert!(a.distance(*b) > 0.5, "two heroes stand at {a:?}");
+        }
+    }
+}
