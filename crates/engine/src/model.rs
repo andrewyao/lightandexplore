@@ -1,18 +1,23 @@
-//! Scenery models: trees, pines, bushes, and rocks modelled by hand, each a
-//! textured mesh whose leaves are cut out of their texture's alpha.
+//! Static textured models: the scenery (trees, pines, bushes, and rocks)
+//! and the weapons heroes hold, each a mesh over a layer of one shared
+//! texture array, leaves cut out of their texture's alpha.
 //!
-//! The asset is the committed `assets/props.bin`, baked by
-//! `examples/bake_props.rs` from Quaternius's Stylized Nature MegaKit
-//! (CC0; see `assets/README.md`). Every number is little-endian:
+//! The assets are the committed `assets/props.bin`, baked by
+//! `examples/bake_props.rs` from Quaternius's Stylized Nature MegaKit, and
+//! `assets/weapons.bin`, baked by `examples/bake_weapons.rs` from CC0
+//! weapon models (see `assets/README.md`). Both share one layout, every
+//! number little-endian:
 //!
 //! ```text
 //! "LSPR" u32 version (1)
 //! u16 layer side, u8 layers, each: u32 length and a PNG of that side,
 //!     square, its alpha the cutout
-//! u8 models, in `Model::ALL` order, each: u8 name length, name;
-//!     u32 vertices, each: f32 x 3 position in metres with the base at the
+//! u8 models, in `Model::SCENERY` or `Weapon::ALL` order, each: u8 name
+//!     length, name;
+//!     u32 vertices, each: f32 x 3 position in metres from the model's
 //!     origin, i8 x 4 normal (w unused), f32 x 2 texture coordinate (it
-//!     may repeat), u8 layer, u8 shade (255: unshaded), u8 x 2 unused;
+//!     may repeat), u8 layer, u8 shade (255: unshaded), u8 `Material` id
+//!     (0: plain), u8 unused;
 //!     u32 indices, each u16, three per triangle
 //! ```
 
@@ -21,13 +26,13 @@ use std::sync::LazyLock;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3};
 
-use crate::draw::FogCut;
+use crate::draw::{FogCut, Material};
 use crate::figure::{BadAsset, Image, Reader, decode};
 
-/// A scenery model, in `assets/props.bin` order.
+/// A model, scenery or weapon, in `Model::ALL` order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Model {
-    /// Broadleaf trees, about 9 m tall.
+    /// Broadleaf trees, about 9 m tall, their base at the origin.
     TreeA,
     TreeB,
     TreeC,
@@ -39,10 +44,53 @@ pub enum Model {
     RockA,
     RockB,
     RockC,
+    Weapon(Weapon),
+}
+
+/// A weapon as a hand holds it: the grip at the origin, pointing along +X
+/// (the blade, the barrel, the shield's face, the arrow's flight), its top
+/// or flat along +Y, in real-world metres. A blade's edge and an axe's bit
+/// face +Z.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Weapon {
+    Sword,
+    Axe,
+    Katana,
+    /// A heater shield, its face along +X and its point down.
+    Shield,
+    Staff,
+    /// Limbs along Y, the string behind the grip.
+    Bow,
+    Pistol,
+    AssaultRifle,
+    Wrench,
+    FlameThrower,
+    LightningGun,
+    Railgun,
+    RocketLauncher,
+}
+
+impl Weapon {
+    pub const ALL: [Weapon; 13] = [
+        Weapon::Sword,
+        Weapon::Axe,
+        Weapon::Katana,
+        Weapon::Shield,
+        Weapon::Staff,
+        Weapon::Bow,
+        Weapon::Pistol,
+        Weapon::AssaultRifle,
+        Weapon::Wrench,
+        Weapon::FlameThrower,
+        Weapon::LightningGun,
+        Weapon::Railgun,
+        Weapon::RocketLauncher,
+    ];
 }
 
 impl Model {
-    pub const ALL: [Model; 10] = [
+    /// The models `assets/props.bin` holds, in its order.
+    pub const SCENERY: [Model; 10] = [
         Model::TreeA,
         Model::TreeB,
         Model::TreeC,
@@ -55,20 +103,49 @@ impl Model {
         Model::RockC,
     ];
 
-    /// How tall it stands, at scale 1, in metres.
-    pub fn height(self) -> f32 {
-        library().models[self as usize].height
+    /// The scenery, then the weapons: the library's order.
+    pub const ALL: [Model; Model::SCENERY.len() + Weapon::ALL.len()] = {
+        let mut all = [Model::TreeA; Model::SCENERY.len() + Weapon::ALL.len()];
+        let mut i = 0;
+        while i < all.len() {
+            all[i] = if i < Model::SCENERY.len() {
+                Model::SCENERY[i]
+            } else {
+                Model::Weapon(Weapon::ALL[i - Model::SCENERY.len()])
+            };
+            i += 1;
+        }
+        all
+    };
+
+    fn mesh(self) -> &'static Mesh {
+        let i = Model::ALL
+            .iter()
+            .position(|&m| m == self)
+            .expect("`Model::ALL` lists every model");
+        &library().models[i]
     }
 
-    /// No point of it lies farther than this from its base, at scale 1.
+    /// How tall it stands, at scale 1, in metres.
+    pub fn height(self) -> f32 {
+        self.mesh().height
+    }
+
+    /// No point of it lies farther than this from its origin, at scale 1.
     pub fn reach(self) -> f32 {
-        library().models[self as usize].reach
+        self.mesh().reach
     }
 
     /// The box its leaves fill, at scale 1, or the whole model's if it has
     /// none: least corner, then greatest.
     pub fn crown(self) -> (Vec3, Vec3) {
-        library().models[self as usize].crown
+        self.mesh().crown
+    }
+
+    /// The box the whole model fills, at scale 1: least corner, then
+    /// greatest.
+    pub fn bounds(self) -> (Vec3, Vec3) {
+        self.mesh().bounds
     }
 }
 
@@ -76,35 +153,47 @@ impl Model {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Placed {
     pub model: Model,
-    /// Where its base rests.
+    /// Where its origin goes: a tree's base, a weapon's grip.
     pub at: Vec3,
-    pub yaw: f32,
-    /// Along its own axes, before `yaw` turns it: 1 is the size it was
-    /// modelled at.
+    pub turn: Quat,
+    /// Along its own axes, before `turn`: 1 is the size it was modelled at.
     pub scale: Vec3,
     /// Multiplies its texture: 1 keeps the model's own colours.
     pub tint: [f32; 3],
 }
 
 impl Placed {
+    /// Standing at `at`, turned `yaw` about the vertical.
     pub fn new(model: Model, at: Vec3, yaw: f32, scale: Vec3) -> Placed {
         Placed {
             model,
             at,
-            yaw,
+            turn: Quat::from_rotation_y(yaw),
             scale,
             tint: [1.0; 3],
         }
     }
 
+    /// `weapon` gripped at `at`, turned `turn` from its own frame.
+    pub fn held(weapon: Weapon, at: Vec3, turn: Quat) -> Placed {
+        Placed {
+            model: Model::Weapon(weapon),
+            at,
+            turn,
+            scale: Vec3::ONE,
+            tint: [1.0; 3],
+        }
+    }
+
     pub(crate) fn matrix(&self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(self.scale, Quat::from_rotation_y(self.yaw), self.at)
+        Mat4::from_scale_rotation_translation(self.scale, self.turn, self.at)
     }
 
     /// Whether fog hides it and its shadow.
     pub fn hidden_by_fog(&self, cut: &FogCut) -> bool {
-        let reach = self.model.reach() * self.scale.abs().max_element();
-        cut.hides(self.at + Vec3::Y * reach * 0.5, reach)
+        let (lo, hi) = self.model.bounds();
+        let centre = self.matrix().transform_point3((lo + hi) / 2.0);
+        cut.hides(centre, (hi - lo).length() / 2.0 * self.scale.abs().max_element())
     }
 }
 
@@ -115,7 +204,7 @@ pub(crate) struct ModelVertex {
     pub position: [f32; 3],
     pub normal: [i8; 4],
     pub uv: [f32; 2],
-    /// Texture layer, shade, unused, unused.
+    /// Texture layer, shade, `Material` id, unused.
     pub extra: [u8; 4],
 }
 
@@ -127,6 +216,7 @@ pub(crate) struct Mesh {
     height: f32,
     reach: f32,
     crown: (Vec3, Vec3),
+    bounds: (Vec3, Vec3),
 }
 
 /// Every model in one vertex and index buffer, over one texture array.
@@ -139,10 +229,11 @@ pub(crate) struct Library {
     pub layers: Vec<Image>,
 }
 
-const ASSET: &[u8] = include_bytes!("../assets/props.bin");
+const PROPS: &[u8] = include_bytes!("../assets/props.bin");
+const WEAPONS: &[u8] = include_bytes!("../assets/weapons.bin");
 
 static LIBRARY: LazyLock<Library> = LazyLock::new(|| {
-    Library::parse(ASSET).expect("the embedded props parse: `the_embedded_props_parse` checks it")
+    Library::load().expect("the embedded models parse: `the_embedded_models_parse` checks it")
 });
 
 pub(crate) fn library() -> &'static Library {
@@ -155,7 +246,39 @@ const MAX_LAYERS: usize = 32;
 const MAX_LAYER_SIDE: usize = 2048;
 
 impl Library {
-    pub(crate) fn parse(bytes: &[u8]) -> Result<Library, BadAsset> {
+    /// The scenery, then the weapons, as `Model::ALL` lists them.
+    fn load() -> Result<Library, BadAsset> {
+        let mut lib = Library::parse(PROPS, Model::SCENERY.len())?;
+        lib.append(Library::parse(WEAPONS, Weapon::ALL.len())?)?;
+        Ok(lib)
+    }
+
+    /// `more`'s models after these, over the same texture array.
+    fn append(&mut self, more: Library) -> Result<(), BadAsset> {
+        let side = self.layers.first().map(|l| l.size);
+        if more.layers.iter().any(|l| Some(l.size) != side)
+            || self.layers.len() + more.layers.len() > MAX_LAYERS
+        {
+            return Err(BadAsset::Texture);
+        }
+        let layers = u8::try_from(self.layers.len()).map_err(|_| BadAsset::Texture)?;
+        let vertices = u32::try_from(self.vertices.len()).map_err(|_| BadAsset::Truncated)?;
+        let indices = u32::try_from(self.indices.len()).map_err(|_| BadAsset::Truncated)?;
+        self.vertices.extend(more.vertices.into_iter().map(|mut v| {
+            v.extra[0] += layers;
+            v
+        }));
+        self.indices.extend(more.indices.into_iter().map(|i| i + vertices));
+        self.models.extend(more.models.into_iter().map(|m| Mesh {
+            first: m.first + indices,
+            ..m
+        }));
+        self.layers.extend(more.layers);
+        Ok(())
+    }
+
+    /// A library of `models` models.
+    fn parse(bytes: &[u8], models: usize) -> Result<Library, BadAsset> {
         let mut r = Reader::new(bytes);
         if r.take(4)? != b"LSPR" || r.u32()? != 1 {
             return Err(BadAsset::Magic);
@@ -182,9 +305,9 @@ impl Library {
             .iter()
             .map(|l| l.pixels.chunks_exact(4).any(|t| t[3] < 128))
             .collect();
-        let models = usize::from(r.u8()?);
-        if models != Model::ALL.len() {
-            return Err(BadAsset::Characters(models));
+        let found = usize::from(r.u8()?);
+        if found != models {
+            return Err(BadAsset::Characters(found));
         }
         let mut out = Library {
             vertices: Vec::new(),
@@ -210,6 +333,7 @@ impl Library {
                 let uv = [r.f32()?, r.f32()?];
                 let extra = r.array::<4>()?;
                 if usize::from(extra[0]) >= count
+                    || extra[2] > Material::Stone as u8
                     || !p.is_finite()
                     || !uv.iter().all(|c| c.is_finite())
                 {
@@ -251,6 +375,7 @@ impl Library {
                 } else {
                     whole
                 },
+                bounds: whole,
             });
         }
         Ok(out)
@@ -269,10 +394,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_embedded_props_parse() {
-        let lib = Library::parse(ASSET).unwrap();
+    fn the_embedded_models_parse() {
+        let lib = Library::load().unwrap();
         assert_eq!(lib.models.len(), Model::ALL.len());
-        for m in Model::ALL {
+        for m in Model::SCENERY {
             assert!(m.height() > 0.5, "{m:?} stands {}", m.height());
             assert!(m.reach() >= m.height());
         }
@@ -283,12 +408,33 @@ mod tests {
     }
 
     #[test]
-    fn a_truncated_or_corrupt_asset_is_an_error_not_a_panic() {
-        for cut in [0, 3, 8, 11, 100, ASSET.len() / 2, ASSET.len() - 1] {
-            assert!(Library::parse(&ASSET[..cut]).is_err(), "cut at {cut}");
+    fn every_weapon_is_held_at_its_grip_and_sized_for_a_hand() {
+        for w in Weapon::ALL {
+            let (lo, hi) = Model::Weapon(w).bounds();
+            let long = (hi - lo).max_element();
+            assert!((0.2..1.8).contains(&long), "{w:?} is {long} m long");
+            // The hand closes on the origin, inside the weapon's box.
+            assert!(
+                lo.cmple(Vec3::splat(0.02)).all() && hi.cmpge(Vec3::splat(-0.02)).all(),
+                "{w:?} spans {lo} to {hi}"
+            );
         }
-        let mut bad = ASSET.to_vec();
-        bad[0] = b'X';
-        assert_eq!(Library::parse(&bad).unwrap_err(), BadAsset::Magic);
+        // What cuts or fires reaches well ahead of the hand.
+        for w in [Weapon::Sword, Weapon::Katana, Weapon::Pistol, Weapon::Railgun] {
+            let (lo, hi) = Model::Weapon(w).bounds();
+            assert!(hi.x > -lo.x * 2.0, "{w:?} reaches {} ahead, {} behind", hi.x, -lo.x);
+        }
+    }
+
+    #[test]
+    fn a_truncated_or_corrupt_asset_is_an_error_not_a_panic() {
+        for (asset, models) in [(PROPS, Model::SCENERY.len()), (WEAPONS, Weapon::ALL.len())] {
+            for cut in [0, 3, 8, 11, 100, asset.len() / 2, asset.len() - 1] {
+                assert!(Library::parse(&asset[..cut], models).is_err(), "cut at {cut}");
+            }
+            let mut bad = asset.to_vec();
+            bad[0] = b'X';
+            assert_eq!(Library::parse(&bad, models).unwrap_err(), BadAsset::Magic);
+        }
     }
 }

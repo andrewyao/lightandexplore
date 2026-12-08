@@ -169,7 +169,7 @@ fn vs_figure_shadow(
     return caster * vec4<f32>(world, 1.0);
 }
 
-// A scenery model, turned and scaled, its vertex shade and the instance's
+// A model, turned and scaled, its vertex shade and the instance's
 // tint carried in `color`.
 @vertex
 fn vs_model(
@@ -198,7 +198,7 @@ fn vs_model(
     out.r0 = m0.xyz / s.x;
     out.r1 = m1.xyz / s.y;
     out.r2 = m2.xyz / s.z;
-    out.material = PLAIN;
+    out.material = extra.z;
     return out;
 }
 
@@ -224,6 +224,10 @@ fn vs_model_shadow(
     let m = mat4x4<f32>(m0, m1, m2, m3);
     var out: Cutout;
     out.clip = caster * m * vec4<f32>(pos, 1.0);
+    // A light source casts no shadow, as in `vs_shadow`.
+    if extra.z == GLOW {
+        out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    }
     out.uv = uv;
     out.layer = extra.x;
     return out;

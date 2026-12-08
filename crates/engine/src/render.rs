@@ -131,7 +131,7 @@ pub struct Renderer {
     model: wgpu::RenderPipeline,
     model_shadow: wgpu::RenderPipeline,
     meshes: [Mesh; Shape::ALL.len()],
-    /// Every scenery model's vertices and indices, in `Model::ALL` order.
+    /// Every model's vertices and indices, in `Model::ALL` order.
     library: Mesh,
     /// The models' texture array.
     library_group: wgpu::BindGroup,
