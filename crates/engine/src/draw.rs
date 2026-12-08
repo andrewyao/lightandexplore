@@ -74,6 +74,8 @@ pub enum Material {
     Bark,
     /// Mottled rock, flecked and veined.
     Stone,
+    /// Dark forged metal split by cracks that glow like lava.
+    Ember,
 }
 
 impl Material {
@@ -185,6 +187,8 @@ pub struct Grade {
     /// Light round a figure's silhouette, strongest on its side away from
     /// the sun: linear colour, then strength.
     pub rim: [f32; 4],
+    /// Bloom over the usual, as a share of the final image.
+    pub bloom: f32,
 }
 
 impl Grade {
@@ -196,6 +200,7 @@ impl Grade {
         vignette: 0.0,
         grain: 0.0,
         rim: [0.0; 4],
+        bloom: 0.0,
     };
 
     /// A dramatic moment: warm light over teal shade, deeper contrast,
@@ -208,6 +213,7 @@ impl Grade {
         vignette: 0.6,
         grain: 0.03,
         rim: [0.7, 0.85, 1.0, 1.4],
+        bloom: 0.1,
     };
 
     /// `a` at 0, `b` at 1, so a look can fade in.
@@ -222,6 +228,7 @@ impl Grade {
             vignette: f(a.vignette, b.vignette),
             grain: f(a.grain, b.grain),
             rim: [0, 1, 2, 3].map(|i| f(a.rim[i], b.rim[i])),
+            bloom: f(a.bloom, b.bloom),
         }
     }
 
@@ -293,6 +300,21 @@ impl Environment {
     }
 }
 
+/// Light thrown from a point, such as a forged blade's glowing cracks. It
+/// casts no shadow.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct PointLight {
+    pub pos: Vec3,
+    /// Nothing past this distance is lit.
+    pub radius: f32,
+    pub color: [f32; 3],
+    /// Scene light at the source, as a multiple of `color`.
+    pub intensity: f32,
+}
+
+/// The most point lights a frame draws: those nearest the eye.
+pub const MAX_LIGHTS: usize = 4;
+
 /// Everything one frame draws besides the ground plane.
 #[derive(Copy, Clone, Debug)]
 pub struct SceneDraw<'a> {
@@ -300,6 +322,7 @@ pub struct SceneDraw<'a> {
     pub models: &'a [Placed],
     pub figures: &'a [Figure],
     pub wedges: &'a [Wedge],
+    pub lights: &'a [PointLight],
     pub env: Environment,
     /// A clock in seconds that water ripples by.
     pub seconds: f32,

@@ -251,7 +251,7 @@ impl Post {
         self.fit(device, size);
         let Some(target) = &self.target else { return };
         let strength = if self.bloom && !target.bloom.is_empty() {
-            BLOOM_STRENGTH
+            BLOOM_STRENGTH + grade.bloom
         } else {
             0.0
         };

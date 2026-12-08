@@ -216,7 +216,7 @@ impl Actor {
             Kind::Hero(h) => Look::Hero {
                 class: h.class,
                 female: h.female,
-                weapon: h.gear.weapon_kind(),
+                weapon: h.gear.weapon(),
                 shield: h.gear.shielded(),
             },
             Kind::Beast(b) => Look::Beast(b.species),
