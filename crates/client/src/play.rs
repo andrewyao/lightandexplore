@@ -330,13 +330,17 @@ impl Play {
         let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio().min(MAX_DPR));
         let w = (f64::from(c.client_width()) * dpr).round().max(1.0) as u32;
         let h = (f64::from(c.client_height()) * dpr).round().max(1.0) as u32;
-        if [w, h] != self.size {
+        // Configuring the GPU sets the canvas to its size, so a GPU that
+        // arrives after the canvas was fitted would shrink it back.
+        if [c.width(), c.height()] != [w, h] {
             c.set_width(w);
             c.set_height(h);
-            self.size = [w, h];
-            if let Some(g) = &mut self.gpu {
-                g.resize(w, h);
-            }
+        }
+        self.size = [w, h];
+        if let Some(g) = &mut self.gpu
+            && g.size() != [w, h]
+        {
+            g.resize(w, h);
         }
     }
 
