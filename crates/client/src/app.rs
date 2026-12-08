@@ -69,6 +69,13 @@ fn toggle(ui: Ui, panel: Panel) {
     ui.panel.set(next);
 }
 
+/// The panels you can open from anywhere, in tab order: icon, title, key.
+const TABS: [(Panel, &str, &str, &str); 3] = [
+    (Panel::Inventory, icons::BAG, "Hero and gear", "I"),
+    (Panel::Party, icons::PARTY, "Party", "P"),
+    (Panel::Help, icons::HELP, "How to play", "H"),
+];
+
 fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
     if typing_into(e) {
         return;
@@ -601,9 +608,9 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
 
         <Minimap ui/>
         <nav class="menu">
-            <button title="Hero and gear (I)" on:click=move |_| toggle(ui, Panel::Inventory)>{icon(icons::BAG)}<span class="key">"I"</span></button>
-            <button title="Party (P)" on:click=move |_| toggle(ui, Panel::Party)>{icon(icons::PARTY)}<span class="key">"P"</span></button>
-            <button title="How to play (H)" on:click=move |_| toggle(ui, Panel::Help)>{icon(icons::HELP)}<span class="key">"H"</span></button>
+            {TABS.map(|(panel, ico, title, key)| view! {
+                <button title=format!("{title} ({key})") on:click=move |_| toggle(ui, panel)>{icon(ico)}<span class="key">{key}</span></button>
+            }).into_iter().collect_view()}
         </nav>
         {move || match ui.panel.get() {
             Panel::None => ().into_any(),
@@ -695,11 +702,28 @@ fn Minimap(ui: Ui) -> impl IntoView {
 fn Pane(ui: Ui, title: String, children: Children) -> impl IntoView {
     view! {
         <section class="pane" data-testid="panel">
+            <svg class="crest-top" viewBox="0 0 240 40" aria-hidden="true">
+                <path d="M0 6h70l14 10h72l14-10h70M60 2h44l16 22 16-22h44M96 16l24 20 24-20M108 16l12 10 12-10"/>
+            </svg>
+            <svg class="crest-bottom" viewBox="0 0 240 40" aria-hidden="true">
+                <path d="M0 6h70l14 10h72l14-10h70M60 2h44l16 22 16-22h44M96 16l24 20 24-20M108 16l12 10 12-10"/>
+            </svg>
+            {["tl", "tr", "bl", "br"].map(|c| view! {
+                <svg class=format!("corner {c}") viewBox="0 0 48 48" aria-hidden="true">
+                    <path d="M2 46V12L12 2h34M8 40V16l8-8h24M2 24h6M24 2v6"/>
+                </svg>
+            }).into_iter().collect_view()}
             <header>
                 <h2>{title}</h2>
+                <nav class="tabs">
+                    {TABS.map(|(panel, ico, title, key)| view! {
+                        <button title=format!("{title} ({key})") class:on=move || ui.panel.get() == panel
+                            on:click=move |_| ui.panel.set(panel)>{icon(ico)}</button>
+                    }).into_iter().collect_view()}
+                </nav>
                 <button class="close" title="Close (Esc)" on:click=move |_| ui.panel.set(Panel::None)>"×"</button>
             </header>
-            {children()}
+            <div class="pane-body">{children()}</div>
         </section>
     }
 }
@@ -725,20 +749,6 @@ enum Pick {
     Worn(Slot),
 }
 
-fn slot_area(s: Slot) -> &'static str {
-    match s {
-        Slot::Head => "head",
-        Slot::Amulet => "amulet",
-        Slot::MainHand => "main",
-        Slot::Body => "body",
-        Slot::OffHand => "off",
-        Slot::Gloves => "gloves",
-        Slot::Ring1 => "ring1",
-        Slot::Ring2 => "ring2",
-        Slot::Boots => "boots",
-    }
-}
-
 #[component]
 fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
     let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
@@ -755,62 +765,47 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
                     None => None,
                 };
                 view! {
-                    <div class="sheet">
-                        <div class="doll">
-                            <svg class="figure" viewBox="0 0 100 200" aria-hidden="true">
-                                <path d="M50 14a14 14 0 1 1 0 28 14 14 0 0 1 0-28zM30 50h40l10 60-10 4-6-40v50l6 70H58l-8-56-8 56H30l6-70V74l-6 40-10-4z"/>
-                            </svg>
-                            {Slot::ALL.into_iter().map(|slot| {
-                                let item = s.gear.get(slot).cloned();
-                                let on = picked == Some(Pick::Worn(slot));
-                                view! {
-                                    <button class="worn" style=format!("grid-area:{}", slot_area(slot))
-                                        title=ui::slot_label(slot)
-                                        on:click=move |_| pick.set(Some(Pick::Worn(slot)))>
-                                        {match item {
-                                            Some(i) => tile(&i, on).into_any(),
-                                            None => view! { <span class="tile ghost">{icon(icons::slot(slot))}</span> }.into_any(),
-                                        }}
-                                    </button>
+                    <div class="hero">
+                        <div class="bag">
+                            {(0..game::item::BACKPACK).map(|i| {
+                                let i8 = i as u8;
+                                match s.pack.items.get(i) {
+                                    Some(item) => {
+                                        let on = picked == Some(Pick::Pack(i8));
+                                        view! {
+                                            <button class="cell" data-testid="pack-item"
+                                                on:click=move |_| pick.set(Some(Pick::Pack(i8)))>
+                                                {tile(item, on)}
+                                                <span class="drop" role="button" title="Drop"
+                                                    on:click=move |e: MouseEvent| {
+                                                        e.stop_propagation();
+                                                        act(Action::Discard(i8));
+                                                        pick.set(None);
+                                                    }>"×"</span>
+                                            </button>
+                                        }.into_any()
+                                    }
+                                    None => view! { <span class="cell empty"></span> }.into_any(),
                                 }
                             }).collect_view()}
                         </div>
 
-                        <div class="bag">
-                            <h3>{format!("Backpack, {} of {}", s.pack.items.len(), game::item::BACKPACK)}</h3>
-                            <div class="grid">
-                                {(0..game::item::BACKPACK).map(|i| {
-                                    let i8 = i as u8;
-                                    match s.pack.items.get(i) {
-                                        Some(item) => {
-                                            let on = picked == Some(Pick::Pack(i8));
-                                            view! {
-                                                <button class="cell" data-testid="pack-item"
-                                                    on:click=move |_| pick.set(Some(Pick::Pack(i8)))>
-                                                    {tile(item, on)}
-                                                </button>
-                                            }.into_any()
-                                        }
-                                        None => view! { <span class="cell empty"></span> }.into_any(),
+                        <div class="mid">
+                            <div class="gear">
+                                {Slot::ALL.into_iter().map(|slot| {
+                                    let item = s.gear.get(slot).cloned();
+                                    let on = picked == Some(Pick::Worn(slot));
+                                    view! {
+                                        <button class="worn" title=ui::slot_label(slot)
+                                            on:click=move |_| pick.set(Some(Pick::Worn(slot)))>
+                                            {match item {
+                                                Some(i) => tile(&i, on).into_any(),
+                                                None => view! { <span class="tile ghost">{icon(icons::slot(slot))}</span> }.into_any(),
+                                            }}
+                                        </button>
                                     }
                                 }).collect_view()}
                             </div>
-                            <h3>"Materials"</h3>
-                            <div class="chips">
-                                {
-                                    let have: Vec<_> = s.pack.materials.iter().filter(|(_, n)| **n > 0).map(|(m, n)| (*m, *n)).collect();
-                                    if have.is_empty() {
-                                        view! { <span class="note">"Mechanics mine ore and chop wood for these."</span> }.into_any()
-                                    } else {
-                                        have.into_iter().map(|(m, n)| view! {
-                                            <span class="chip"><i style=format!("background:{}", css(client::draw::ore_color(m)))></i>{format!("{} {n}", m.name())}</span>
-                                        }).collect_view().into_any()
-                                    }
-                                }
-                            </div>
-                        </div>
-
-                        <div class="side">
                             {match (chosen, picked) {
                                 (Some(item), Some(p)) => {
                                     let why = ui::wearable(&item, class, level).err();
@@ -844,26 +839,49 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
                                         </article>
                                     }.into_any()
                                 }
-                                _ => view! { <p class="note hint">"Pick an item to see what it does."</p> }.into_any(),
+                                _ => view! { <p class="card hint">"Pick an item to see what it does."</p> }.into_any(),
                             }}
-                            <h3>{if s.points > 0 { format!("Attributes, {} points to spend", s.points) } else { "Attributes".into() }}</h3>
-                            <table class="attrs">
-                                {Attr::ALL.into_iter().map(|a| view! {
-                                    <tr>
-                                        <th>{a.name()}</th>
-                                        <td><b>{s.derived.attrs.get(a)}</b></td>
-                                        <td>{(s.points > 0).then(|| view! {
-                                            <button class="plus" title=format!("Raise {}", a.name()) on:click=move |_| act(Action::Spend(a))>"+"</button>
-                                        })}</td>
-                                    </tr>
-                                }).collect_view()}
-                            </table>
-                            <table class="stats">
-                                {ui::stat_lines(&s.derived).into_iter().map(|(k, v)| view! {
-                                    <tr><th>{k}</th><td>{v}</td></tr>
-                                }).collect_view()}
-                            </table>
+                            <div class="card">
+                                <h3>"Materials"</h3>
+                                <div class="chips">
+                                    {
+                                        let have: Vec<_> = s.pack.materials.iter().filter(|(_, n)| **n > 0).map(|(m, n)| (*m, *n)).collect();
+                                        if have.is_empty() {
+                                            view! { <span class="note">"Mechanics mine ore and chop wood for these."</span> }.into_any()
+                                        } else {
+                                            have.into_iter().map(|(m, n)| view! {
+                                                <span class="chip"><i style=format!("background:{}", css(client::draw::ore_color(m)))></i>{format!("{} {n}", m.name())}</span>
+                                            }).collect_view().into_any()
+                                        }
+                                    }
+                                </div>
+                            </div>
                         </div>
+
+                        <div class="side">
+                            <h3>{if s.points > 0 { format!("Attributes, {} points to spend", s.points) } else { "Attributes".into() }}</h3>
+                            {Attr::ALL.into_iter().map(|a| view! {
+                                <div class="line">
+                                    <span>{a.name()}</span>
+                                    <b>{s.derived.attrs.get(a)}</b>
+                                    {(s.points > 0).then(|| view! {
+                                        <button class="plus" title=format!("Raise {}", a.name()) on:click=move |_| act(Action::Spend(a))>"+"</button>
+                                    })}
+                                </div>
+                            }).collect_view()}
+                            <h3>"Stats"</h3>
+                            {ui::stat_lines(&s.derived).into_iter().map(|(k, v)| view! {
+                                <div class="line"><span>{k}</span><b>{v}</b></div>
+                            }).collect_view()}
+                        </div>
+
+                        <footer class="hero-foot">
+                            <span>{format!("Level {}", s.level)}</span>
+                            <div class="meter" title=format!("{} of {} experience to the next level", s.xp, s.xp_next)>
+                                <span style=format!("width:{:.1}%", pct(s.xp, s.xp_next))></span>
+                            </div>
+                            <span>{format!("Backpack {} / {}", s.pack.items.len(), game::item::BACKPACK)}</span>
+                        </footer>
                     </div>
                 }
             })}
