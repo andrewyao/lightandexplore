@@ -29,6 +29,8 @@ const MAX_DPR: f64 = 2.0;
 /// The HUD and minimap refresh at most this often.
 const HUD_EVERY_MS: f64 = 100.0;
 const BANNER_MS: f64 = 3200.0;
+/// How long a system panel holds, its flicker in and fade out included.
+const SYSTEM_MS: f64 = 3200.0;
 
 pub fn now_ms() -> f64 {
     web_sys::window()
@@ -140,6 +142,8 @@ pub struct Ui {
     /// The banner showing, and a count that changes with each new one so
     /// its entrance plays again.
     pub banner: RwSignal<Option<(u32, ui::Banner)>>,
+    /// The system panel showing, counted as the banner is.
+    pub system: RwSignal<Option<(u32, ui::SystemPanel)>>,
     /// Counts hits taken, so the edge flash replays on each.
     pub hurt: RwSignal<u32>,
 }
@@ -158,6 +162,7 @@ impl Ui {
             panel: RwSignal::new(Panel::None),
             clock: RwSignal::new(0.0),
             banner: RwSignal::new(None),
+            system: RwSignal::new(None),
             hurt: RwSignal::new(0),
         }
     }
@@ -189,6 +194,9 @@ pub struct Play {
     hud_at: f64,
     banners: u32,
     banner_until: f64,
+    voice: ui::SystemVoice,
+    systems: u32,
+    system_until: f64,
 }
 
 impl Play {
@@ -211,6 +219,9 @@ impl Play {
             hud_at: f64::NEG_INFINITY,
             banners: 0,
             banner_until: 0.0,
+            voice: ui::SystemVoice::default(),
+            systems: 0,
+            system_until: 0.0,
         }
     }
 
@@ -247,6 +258,9 @@ impl Play {
         };
         for n in notices {
             self.toast(n, now);
+        }
+        if let Some(r) = self.session.replica() {
+            self.voice.hear(&r.view(now), &events);
         }
         if !events.is_empty()
             && let Some(r) = self.session.replica()
@@ -508,6 +522,17 @@ pub fn sync(sh: &Shared) {
     let ui = p.ui;
     if p.banner_until < now && ui.banner.with_untracked(Option::is_some) {
         ui.banner.set(None);
+    }
+    if p.system_until < now {
+        match p.voice.take() {
+            Some(panel) => {
+                p.systems += 1;
+                p.system_until = now + SYSTEM_MS;
+                ui.system.set(Some((p.systems, panel)));
+            }
+            None if ui.system.with_untracked(Option::is_some) => ui.system.set(None),
+            None => {}
+        }
     }
     let toasts = p.toasts.clone();
     let gpu = p.gpu_status.clone();

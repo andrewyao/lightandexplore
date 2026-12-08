@@ -1,10 +1,12 @@
 //! What the HUD says, worked out from a `ViewState` with no DOM, so tests
 //! cover it.
 
-use game::item::{Item, Slot};
+use std::collections::{BTreeSet, VecDeque};
+
+use game::item::{Grade, Item, Slot};
 use game::stats::{Class, Derived};
 use game::world::{ChunkKey, PropKind, TOWN_SAFE};
-use game::{ActorId, ActorState, Look, ViewState, Vec2, flag};
+use game::{ActorId, ActorState, Look, Sheet, ViewState, Vec2, flag};
 
 /// How close a hero must stand to use or talk to something.
 pub const REACH: f32 = 3.2;
@@ -312,11 +314,6 @@ pub fn banner(view: &ViewState<'_>, events: &[game::Event]) -> Option<Banner> {
     let mut out = None;
     for e in events {
         let b = match *e {
-            game::Event::LevelUp { who, level } if mine(who) => Banner {
-                title: format!("Level {level}"),
-                sub: "Five points to spend. Press I.".into(),
-                tone: "gold",
-            },
             game::Event::Saved { who, town } if mine(who) => Banner {
                 title: format!("Town {}", town + 1),
                 sub: "You will return here if you fall.".into(),
@@ -343,6 +340,11 @@ pub fn hurt(view: &ViewState<'_>, events: &[game::Event]) -> bool {
 
 /// The nearest guardian in view: its health in percent and its level.
 pub fn guardian(view: &ViewState<'_>) -> Option<(u8, u8)> {
+    engaged(view).map(|a| (a.hp, a.level))
+}
+
+/// The guardian you are close enough to fight, if any.
+fn engaged<'v>(view: &'v ViewState<'_>) -> Option<&'v ActorState> {
     let me = view.me?;
     view.others
         .iter()
@@ -352,7 +354,99 @@ pub fn guardian(view: &ViewState<'_>) -> Option<(u8, u8)> {
             da.total_cmp(&b.body.pos.distance(me.body.pos))
         })
         .filter(|a| a.body.pos.distance(me.body.pos) < 45.0)
-        .map(|a| (a.hp, a.level))
+}
+
+/// The game system speaking, after 系统 stories: a holographic panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemPanel {
+    pub title: String,
+    pub body: String,
+}
+
+/// An item this good is announced when it comes to you.
+const SPECIAL: Grade = Grade::Superior;
+
+/// What the system has to say, one panel at a time.
+#[derive(Debug, Default)]
+pub struct SystemVoice {
+    queue: VecDeque<SystemPanel>,
+    /// The special items you held last tick; none before your sheet
+    /// arrives, so what you join holding goes unannounced.
+    held: Option<Vec<Item>>,
+    /// Guardians already announced.
+    met: BTreeSet<ActorId>,
+}
+
+impl SystemVoice {
+    /// Queues what this tick brings: a level, a special item new to your
+    /// pack or gear, a guardian met for the first time.
+    pub fn hear(&mut self, view: &ViewState<'_>, events: &[game::Event]) {
+        let mine = |id: ActorId| view.me.is_some_and(|m| m.id == id);
+        for e in events {
+            if let game::Event::LevelUp { who, level } = *e
+                && mine(who)
+            {
+                self.say(format!("Level {level} reached"), "Five attribute points granted. Press I.".into());
+            }
+        }
+        if let Some(sheet) = view.sheet {
+            let now = specials(sheet);
+            for item in self.held.as_deref().map_or_else(Vec::new, |before| found(before, &now)) {
+                self.say(
+                    "检测到特殊信物".into(),
+                    format!("Special item detected: {}, level {}", item.name(), item.level),
+                );
+            }
+            self.held = Some(now);
+        }
+        if let Some(g) = engaged(view)
+            && self.met.insert(g.id)
+        {
+            self.say(
+                format!("Road guardian, level {}", g.level),
+                "It bars the road. Defeat it to open the gates.".into(),
+            );
+        }
+    }
+
+    fn say(&mut self, title: String, body: String) {
+        if self.queue.len() < 4 {
+            self.queue.push_back(SystemPanel { title, body });
+        }
+    }
+
+    /// The next panel to show.
+    pub fn take(&mut self) -> Option<SystemPanel> {
+        self.queue.pop_front()
+    }
+}
+
+/// Every special item in `sheet`'s pack and gear.
+fn specials(sheet: &Sheet) -> Vec<Item> {
+    sheet
+        .pack
+        .items
+        .iter()
+        .chain(sheet.gear.iter().map(|(_, i)| i))
+        .filter(|i| i.grade >= SPECIAL)
+        .cloned()
+        .collect()
+}
+
+/// The items in `now` beyond those in `before`, counting duplicates, so
+/// moving one between pack and gear brings nothing new.
+fn found(before: &[Item], now: &[Item]) -> Vec<Item> {
+    let mut left: Vec<&Item> = before.iter().collect();
+    now.iter()
+        .filter(|i| match left.iter().position(|b| *b == *i) {
+            Some(k) => {
+                left.swap_remove(k);
+                false
+            }
+            None => true,
+        })
+        .cloned()
+        .collect()
 }
 
 /// The forge's three steps, after 锻刀武者: heat, hammer, quench.
@@ -390,6 +484,19 @@ mod tests {
         assert!(wearable(&item, Class::Fighter, 1).is_ok());
         assert!(wearable(&item, Class::Healer, 1).is_err());
         assert!(wearable(&Item::plain(Base::Ring, 20), Class::Healer, 1).is_err());
+    }
+
+    #[test]
+    fn only_a_special_item_new_to_you_is_found() {
+        let spirit = Item {
+            grade: Grade::Spirit,
+            ..Item::plain(Base::Sword, 5)
+        };
+        let one = std::slice::from_ref(&spirit);
+        assert!(found(one, one).is_empty());
+        assert_eq!(found(one, &[spirit.clone(), spirit.clone()]), one);
+        assert_eq!(found(&[], one), one);
+        assert!(found(one, &[]).is_empty());
     }
 
     #[test]
