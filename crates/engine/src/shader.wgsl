@@ -20,8 +20,12 @@ struct Globals {
     fog: vec4<f32>,
     // Seconds, for water that moves.
     clock: vec4<f32>,
-    // The map's colour grade, as `grade` in tone.wgsl takes it.
-    grade: array<vec4<f32>, 2>,
+    // The map's colour grade, as `grade` in tone.wgsl takes it, then the
+    // rim, then vignette and grain, which only the post pass draws.
+    grade: array<vec4<f32>, 4>,
+    // Each point light's position and radius, then its colour times its
+    // intensity; black when unused.
+    lights: array<vec4<f32>, 8>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -300,6 +304,10 @@ const WATER: u32 = 11u;
 const GLOW: u32 = 12u;
 const BARK: u32 = 13u;
 const STONE: u32 = 14u;
+const EMBER: u32 = 15u;
+// An ember crack's light at its edge and at its core, before its pulse.
+const EMBER_EDGE: vec3<f32> = vec3<f32>(2.2, 0.45, 0.04);
+const EMBER_CORE: vec3<f32> = vec3<f32>(4.0, 2.2, 0.6);
 // How much brighter than its colour a glowing surface shines, and how much
 // of the usual fog it takes.
 const GLOW_GAIN: f32 = 2.2;
@@ -330,6 +338,27 @@ fn noise(p: vec2<f32>) -> f32 {
 
 fn fbm(p: vec2<f32>) -> f32 {
     return 0.5 * noise(p) + 0.3 * noise(p * 2.03 + 17.0) + 0.2 * noise(p * 4.01 + 41.0);
+}
+
+// How much of an ember crack lies at `uv`, 0 to 1: two contour lines of
+// warped noise, which wander and branch like veins.
+fn crack(uv: vec2<f32>) -> f32 {
+    let h = noise(uv * 22.0) + 0.35 * noise(uv * 53.0 + 9.0);
+    let line = min(abs(h - 0.6), abs(h - 0.82));
+    return 1.0 - smoothstep(0.004, 0.045, line);
+}
+
+// An ember surface's crack light at `p`, facing `n` in its own frame,
+// blended over the three projections as `surface` blends albedo.
+// `detail` fades fine cracks to their average glow before they alias.
+fn ember(p: vec3<f32>, n: vec3<f32>, detail: f32) -> vec3<f32> {
+    let w4 = pow(abs(n), vec3<f32>(4.0));
+    let w = w4 / (w4.x + w4.y + w4.z);
+    let k = crack(p.zy) * w.x + crack(p.xz) * w.y + crack(p.xy) * w.z;
+    let pulse = 0.8 + 0.2 * sin(g.clock.x * 2.5 + p.x * 6.0);
+    // The white-hot core is thinner than a crack, so it fades first.
+    let heat = mix(EMBER_EDGE, EMBER_CORE, k * k * k * detail) * k;
+    return mix(EMBER_EDGE * 0.04, heat, detail) * pulse;
 }
 
 // A running-bond grid of `size` cells with `gap` joints: the cell, and how
@@ -435,6 +464,11 @@ fn pattern(id: u32, c: vec3<f32>, uv: vec2<f32>, fw: f32) -> vec4<f32> {
             let rock = c * (0.68 + 0.5 * mass) * (0.88 + 0.2 * speck) * (1.0 - 0.25 * vein);
             return vec4<f32>(rock, mass * 0.7 + speck * 0.3);
         }
+        case EMBER: {
+            // Scale on the metal, and cracks sunk below it.
+            let k = crack(uv);
+            return vec4<f32>(c * (0.8 + 0.4 * noise(uv * 40.0)) * (1.0 - 0.7 * k), 1.0 - k);
+        }
         default: {
             return vec4<f32>(c, 0.0);
         }
@@ -450,6 +484,7 @@ fn depth(id: u32) -> f32 {
         case FOLIAGE: { return 0.045; }
         case BARK: { return 0.02; }
         case STONE: { return 0.012; }
+        case EMBER: { return 0.003; }
         case WATER: { return 0.01; }
         case WOOD, CONCRETE, ASPHALT: { return 0.001; }
         default: { return 0.0004; }
@@ -465,6 +500,7 @@ fn feature(id: u32) -> f32 {
         case TILE: { return 0.1; }
         case WOOD, FABRIC: { return 0.01; }
         case FOLIAGE, WATER, STONE: { return 0.05; }
+        case EMBER: { return 0.01; }
         case BARK: { return 0.03; }
         default: { return 0.02; }
     }
@@ -474,7 +510,7 @@ fn feature(id: u32) -> f32 {
 fn gloss(id: u32) -> vec2<f32> {
     switch id {
         case TILE: { return vec2<f32>(0.35, 60.0); }
-        case METAL: { return vec2<f32>(0.6, 40.0); }
+        case METAL, EMBER: { return vec2<f32>(0.6, 40.0); }
         case WATER: { return vec2<f32>(0.9, 120.0); }
         case WOOD: { return vec2<f32>(0.1, 16.0); }
         case FOLIAGE: { return vec2<f32>(0.04, 10.0); }
@@ -531,8 +567,9 @@ fn sky_along(dir: vec3<f32>, disc: f32) -> vec3<f32> {
 
 // Light a surface of `id` with shading normal `n`; `geo` is the true
 // surface normal, which decides what the shadow map and the highlight see.
-// `ao` darkens the light that comes from everywhere.
-fn light(id: u32, albedo: vec3<f32>, n: vec3<f32>, geo: vec3<f32>, world: vec3<f32>, ao: f32) -> vec3<f32> {
+// `ao` darkens the light that comes from everywhere; `rim`, 0 or 1, takes
+// the grade's rim light.
+fn light(id: u32, albedo: vec3<f32>, n: vec3<f32>, geo: vec3<f32>, world: vec3<f32>, ao: f32, rim: f32) -> vec3<f32> {
     let shine = gloss(id);
     let lit = sunlight(world, geo) * select(0.0, 1.0, dot(geo, g.sun.xyz) > -0.2);
     let ndl = dot(n, g.sun.xyz);
@@ -540,6 +577,18 @@ fn light(id: u32, albedo: vec3<f32>, n: vec3<f32>, geo: vec3<f32>, world: vec3<f
     let wrap = select(0.0, 0.45, id == FOLIAGE);
     let diffuse = max((ndl + wrap) / (1.0 + wrap), 0.0);
     let sun = diffuse * lit * SUN_COLOR * SUN_POWER;
+    var near = vec3<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let at = g.lights[2 * i];
+        // Lights fill the slots from the first, so an empty one ends them.
+        if at.w <= 0.0 {
+            break;
+        }
+        let to = at.xyz - world;
+        let d2 = max(dot(to, to), 1e-6);
+        let fade = clamp(1.0 - d2 / (at.w * at.w), 0.0, 1.0);
+        near += g.lights[2 * i + 1].rgb * fade * fade * max(dot(n, to * inverseSqrt(d2)), 0.0);
+    }
     let hemi = mix(g.ground.rgb * 0.45, g.sky.rgb, n.y * 0.5 + 0.5) * SKY_POWER * ao;
     let v = normalize(g.eye.xyz - world);
     let half_dir = normalize(g.sun.xyz + v);
@@ -547,7 +596,11 @@ fn light(id: u32, albedo: vec3<f32>, n: vec3<f32>, geo: vec3<f32>, world: vec3<f
     let highlight = shine.x * (0.5 + fresnel) * pow(max(dot(n, half_dir), 0.0), shine.y) * lit * SUN_COLOR * SUN_POWER;
     // Glancing surfaces pick up a little sky.
     let sheen = shine.x * fresnel * sky_along(reflect(-v, n), 0.0) * 0.5 * ao;
-    return albedo * (hemi + sun) + highlight + sheen;
+    // Strongest on the side away from the sun, so a figure stands out
+    // against the ground where its own light would not.
+    let edge = smoothstep(0.55, 0.95, 1.0 - max(dot(n, v), 0.0)) * (0.4 + 0.3 * (1.0 - ndl));
+    let back = rim * edge * g.grade[2].a * g.grade[2].rgb;
+    return albedo * (hemi + sun) + highlight + sheen + back + albedo * near;
 }
 
 // Water: deep and dark looking down into it, the sky mirrored at a slant,
@@ -578,8 +631,8 @@ fn contact(y: f32) -> f32 {
 }
 
 // Lights a patterned surface: the shared tail of every fragment stage.
-// `ao` darkens its ambient light.
-fn shade(in: Lit, base: vec3<f32>, ao: f32) -> vec4<f32> {
+// `ao` darkens its ambient light; `rim` is as `light` takes it.
+fn shade(in: Lit, base: vec3<f32>, ao: f32, rim: f32) -> vec4<f32> {
     // How much surface one pixel covers. Taken before any branch, where
     // derivatives are defined.
     let footprint = length(fwidth(in.local));
@@ -597,15 +650,23 @@ fn shade(in: Lit, base: vec3<f32>, ao: f32) -> vec4<f32> {
         return vec4<f32>(finish(water(base, in.world, ao), in.world), 1.0);
     }
     var albedo = base;
+    if in.material == EMBER {
+        // Blackened by the forge before any pattern, which fades to this
+        // far off.
+        albedo = mix(base, vec3<f32>(0.3, 0.24, 0.2), 0.6) * 0.25;
+    }
     var n = geo;
     if in.material != PLAIN {
-        let s = surface(in.material, base, in.local, local_n, footprint, detail);
+        let s = surface(in.material, albedo, in.local, local_n, footprint, detail);
         albedo = s[0];
         n = normalize(rot * s[1]);
     }
     // Underneath and inside a crown of leaves, less sky gets in.
     let under = select(1.0, 0.55 + 0.45 * (n.y * 0.5 + 0.5), in.material == FOLIAGE);
-    let c = light(in.material, albedo, n, geo, in.world, ao * under);
+    var c = light(in.material, albedo, n, geo, in.world, ao * under, rim);
+    if in.material == EMBER {
+        c += ember(in.local, local_n, detail);
+    }
     return vec4<f32>(finish(c, in.world), 1.0);
 }
 
@@ -639,7 +700,7 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_lit(in: Lit) -> @location(0) vec4<f32> {
-    return shade(in, in.color, contact(in.world.y));
+    return shade(in, in.color, contact(in.world.y), 0.0);
 }
 
 // The typical linear luminance of a dyed texel: texels this bright take the
@@ -654,7 +715,7 @@ fn fs_figure(in: Lit) -> @location(0) vec4<f32> {
     let texel = textureSample(albedo, albedo_sampler, in.uv);
     let luma = dot(texel.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let dyed = in.color * clamp(luma / DYE_LUMA, 0.0, 1.5);
-    return shade(in, mix(texel.rgb, dyed, texel.a), contact(in.world.y + 0.3));
+    return shade(in, mix(texel.rgb, dyed, texel.a), contact(in.world.y + 0.3), 1.0);
 }
 
 // A model's texture, cut out by its alpha. Leaves are single cards seen
@@ -666,7 +727,7 @@ fn fs_model(in: Lit) -> @location(0) vec4<f32> {
     if texel.a < CUTOUT {
         discard;
     }
-    return shade(in, texel.rgb * in.color, contact(in.world.y));
+    return shade(in, texel.rgb * in.color, contact(in.world.y), 0.0);
 }
 
 // Plain ground gets faint 2 u checks, so motion over it reads.
@@ -675,7 +736,7 @@ fn fs_ground(in: Lit) -> @location(0) vec4<f32> {
     let cell = floor(in.world.xz / 2.0);
     let odd = abs(cell.x + cell.y) % 2.0;
     let checks = select(1.0, 1.0 - 0.06 * odd, in.material == PLAIN);
-    return shade(in, in.color * checks, 1.0);
+    return shade(in, in.color * checks, 1.0, 0.0);
 }
 
 struct Sky {

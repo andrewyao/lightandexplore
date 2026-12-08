@@ -1,7 +1,10 @@
 //! Renders every weapon in a hero's hand to contact sheets, so a change to
 //! how weapons look or sit can be judged by eye.
 //!
-//! cargo run --release -p client --example armory -- <out-dir>
+//! cargo run --release -p client --example armory -- <out-dir> [--cinematic] [--spirit]
+//!
+//! `--cinematic` grades every shot as a guardian fight does; `--spirit`
+//! makes every weapon spirit grade, its blade or head forged with embers.
 //!
 //! Writes, a tile per weapon (the shield rides with a sword):
 //! - `idle.png`: standing, close up from the front three-quarter.
@@ -20,7 +23,7 @@ use std::path::PathBuf;
 use client::draw::{class_color, follow, held};
 use engine::figure::{Character, Figure, Outfit, Pose};
 use engine::{Environment, Instance, Offscreen, SceneDraw, View, write_png};
-use game::item::Base;
+use game::item::{Base, Grade};
 use game::stats::Class;
 use game::{Body, Vec2};
 use glam::Vec3;
@@ -124,12 +127,16 @@ fn hero(i: usize, kit: Kit, pose: Pose) -> Figure {
 struct Stage {
     close: Offscreen,
     window: Offscreen,
+    env: Environment,
+    /// How well every weapon was made.
+    make: Grade,
 }
 
 impl Stage {
-    fn draw(off: &mut Offscreen, view: &View, f: Figure, kit: Kit, swing: Option<f32>) -> Vec<u8> {
+    fn draw(&mut self, window: bool, view: &View, f: Figure, kit: Kit, swing: Option<f32>) -> Vec<u8> {
         let mut instances: Vec<Instance> = Vec::new();
-        held(&f, Some(kit.weapon), 0, kit.shielded, swing, &mut instances);
+        let light = held(&f, Some((kit.weapon, self.make)), 0, kit.shielded, swing, &mut instances);
+        let off = if window { &mut self.window } else { &mut self.close };
         off.render(
             view,
             &SceneDraw {
@@ -137,7 +144,8 @@ impl Stage {
                 models: &[],
                 figures: &[f],
                 wedges: &[],
-                env: Environment::default(),
+                lights: light.as_slice(),
+                env: self.env,
                 seconds: 0.0,
             },
         )
@@ -150,7 +158,7 @@ impl Stage {
         let eye = target + Vec3::new(1.05 * turn.sin(), 0.2, 1.05 * turn.cos());
         let view = View::look(eye, target, self.close.aspect());
         Shot {
-            rgba: Stage::draw(&mut self.close, &view, f, kit, swing),
+            rgba: self.draw(false, &view, f, kit, swing),
             size: TILE,
             from: [0, 0],
             zoom: 1,
@@ -164,7 +172,7 @@ impl Stage {
             yaw: f.yaw,
         };
         let view = follow(body, f.yaw, 0.0).view(self.window.aspect());
-        let rgba = Stage::draw(&mut self.window, &view, f, kit, swing);
+        let rgba = self.draw(true, &view, f, kit, swing);
         let [x, y] = view.project(f.feet + Vec3::Y * 0.55, WINDOW).expect("hero ahead of the eye");
         let [w, h] = TILE.map(|t| t / ZOOM);
         Shot {
@@ -177,10 +185,17 @@ impl Stage {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = PathBuf::from(std::env::args().nth(1).ok_or("usage: armory <out-dir>")?);
+    let (flags, dirs): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
+    let dir = PathBuf::from(dirs.first().ok_or("usage: armory <out-dir> [--cinematic] [--spirit]")?);
+    let on = |flag: &str| flags.iter().any(|f| f == flag);
     let mut stage = Stage {
         close: Offscreen::new(TILE)?,
         window: Offscreen::new(WINDOW)?,
+        env: Environment {
+            grade: if on("--cinematic") { engine::Grade::CINEMATIC } else { engine::Grade::NONE },
+            ..Environment::default()
+        },
+        make: if on("--spirit") { Grade::Spirit } else { Grade::Mundane },
     };
     let running = Pose {
         phase: 0.3,

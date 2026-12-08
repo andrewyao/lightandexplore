@@ -738,6 +738,11 @@ impl Equipment {
         self.get(Slot::MainHand).map(|i| i.base)
     }
 
+    /// The main hand's kind and how well it was made.
+    pub fn weapon(&self) -> Option<(Base, Grade)> {
+        self.get(Slot::MainHand).map(|i| (i.base, i.grade))
+    }
+
     /// The main hand's attack, or a punch.
     pub fn attack(&self) -> Attack {
         self.weapon_kind().map_or(Base::Ring.attack(), Base::attack)

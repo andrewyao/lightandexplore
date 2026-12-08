@@ -20,6 +20,7 @@ fn render(off: &mut Offscreen, view: &View, instances: &[Instance], wedges: &[We
             models: &[],
             figures: &[],
             wedges,
+            lights: &[],
             env: Environment::default(),
             seconds: 0.0,
         },
@@ -161,6 +162,7 @@ fn a_figure_wears_its_colour_keeps_its_skin_and_shades_the_ground_behind_it() {
                 models: &[],
                 figures,
                 wedges: &[],
+                lights: &[],
                 env: Environment::default(),
                 seconds: 0.0,
             },
@@ -251,6 +253,7 @@ fn figures_wholly_past_the_fog_are_left_out() {
                 models: &[],
                 figures,
                 wedges: &[],
+                lights: &[],
                 env: Environment::default(),
                 seconds: 0.0,
             },
@@ -328,6 +331,7 @@ fn a_tower_past_the_fog_still_throws_its_shadow_back_into_view() {
                 models: &[],
                 figures: &[],
                 wedges: &[],
+                lights: &[],
                 env,
                 seconds: 0.0,
             },
@@ -454,6 +458,7 @@ fn a_shadow_lands_a_hundred_metres_out_on_a_large_map() {
                 models: &[],
                 figures: &[],
                 wedges: &[],
+                lights: &[],
                 env,
                 seconds: 0.0,
             },
@@ -494,6 +499,7 @@ fn a_grade_recolours_the_scene_alike_through_either_target() {
                 models: &[],
                 figures: &[],
                 wedges: &[],
+                lights: &[],
                 env: Environment {
                     grade,
                     ..Environment::default()
@@ -519,6 +525,7 @@ fn a_grade_recolours_the_scene_alike_through_either_target() {
         saturation: 1.2,
         contrast: 1.15,
         shadows: [0.8, 0.85, 1.1],
+        ..Grade::NONE
     };
     let a = draw(&mut hdr, warm);
     let b = draw(&mut direct, warm);
@@ -574,6 +581,7 @@ fn ground_seen_between_a_trees_leaves_is_sunlit_from_where_the_sun_is() {
                 models,
                 figures: &[],
                 wedges: &[],
+                lights: &[],
                 env,
                 seconds: 0.0,
             },

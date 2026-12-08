@@ -230,7 +230,7 @@ impl Actor {
             Kind::Hero(h) => Look::Hero {
                 class: h.class,
                 female: h.female,
-                weapon: h.gear.weapon_kind(),
+                weapon: h.gear.weapon(),
                 shield: h.gear.shielded(),
                 weapon_glow: h.gear.get(crate::item::Slot::MainHand).map_or(0, Item::glow),
             },

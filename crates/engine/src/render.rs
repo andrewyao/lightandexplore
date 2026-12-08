@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt;
 use glam::{Mat4, Vec3};
 
 use crate::camera::View;
-use crate::draw::{SceneDraw, Shape};
+use crate::draw::{MAX_LIGHTS, PointLight, SceneDraw, Shape};
 use crate::figure::{self, Character, Figure, JOINTS, Outfit, SkinVertex};
 use crate::mesh;
 use crate::model::{self, Model, ModelVertex};
@@ -45,7 +45,10 @@ struct Globals {
     ground: [f32; 4],
     fog: [f32; 4],
     clock: [f32; 4],
-    grade: [[f32; 4]; 2],
+    grade: [[f32; 4]; 4],
+    /// Each point light's position and radius, then its linear colour
+    /// times its intensity.
+    lights: [[f32; 4]; 2 * MAX_LIGHTS],
 }
 
 /// Model matrix columns, then linear colour with the material id in w.
@@ -780,6 +783,7 @@ impl Renderer {
             ],
             clock: [scene.seconds, 0.0, 0.0, 0.0],
             grade: env.grade.packed(),
+            lights: nearest_lights(scene.lights, view.eye),
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
@@ -900,7 +904,7 @@ impl Renderer {
         // The sky covers the clear; this only matters if it does not.
         let clear = if self.srgb_target { sky } else { env.sky };
         if let Some(post) = &mut self.post {
-            post.prepare(device, queue, out.size, &env.grade);
+            post.prepare(device, queue, out.size, &env.grade, scene.seconds);
         }
         let clear_to = |c: [f32; 3], a: f64| wgpu::Operations {
             load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -1361,6 +1365,20 @@ fn to_linear(c: f32) -> f32 {
     }
 }
 
+/// The `MAX_LIGHTS` lights nearest `eye`, as `Globals` takes them; unused
+/// slots give no light.
+fn nearest_lights(lights: &[PointLight], eye: glam::Vec3) -> [[f32; 4]; 2 * MAX_LIGHTS] {
+    let mut near: Vec<&PointLight> = lights.iter().collect();
+    near.sort_by(|a, b| a.pos.distance_squared(eye).total_cmp(&b.pos.distance_squared(eye)));
+    let mut out = [[0.0; 4]; 2 * MAX_LIGHTS];
+    for (slot, l) in out.chunks_exact_mut(2).zip(near) {
+        let [r, g, b] = l.color.map(to_linear).map(|c| c * l.intensity);
+        slot[0] = l.pos.extend(l.radius).into();
+        slot[1] = [r, g, b, 0.0];
+    }
+    out
+}
+
 fn linear4(rgb: [f32; 3], alpha: f32) -> [f32; 4] {
     let [r, g, b] = rgb.map(to_linear);
     [r, g, b, alpha]
@@ -1371,7 +1389,8 @@ mod tests {
     use glam::{Vec3, Vec3Swizzles, Vec4Swizzles};
     use naga::back::glsl;
 
-    use super::{CASCADES, SCENE_WGSL, SHADOW_RES, sun_view_proj};
+    use super::{CASCADES, MAX_LIGHTS, SCENE_WGSL, SHADOW_RES, nearest_lights, sun_view_proj};
+    use crate::draw::PointLight;
     use crate::camera::{FollowCamera, View};
     use crate::post::{BLOOM_WGSL, POST_WGSL};
 
@@ -1449,6 +1468,31 @@ mod tests {
     }
 
     #[test]
+    fn only_the_lights_nearest_the_eye_are_sent_and_empty_slots_are_dark() {
+        let at = |x: f32| PointLight {
+            pos: Vec3::new(x, 1.0, 0.0),
+            radius: 2.0,
+            color: [1.0, 0.5, 0.0],
+            intensity: 3.0,
+        };
+        let lights: Vec<PointLight> = [9.0, 1.0, 7.0, 3.0, 5.0].map(at).to_vec();
+        let sent = nearest_lights(&lights, Vec3::ZERO);
+        let xs: Vec<f32> = sent.chunks(2).map(|l| l[0][0]).collect();
+        assert_eq!(xs, [1.0, 3.0, 5.0, 7.0]);
+        assert_eq!(sent[1], [3.0, 3.0 * super::to_linear(0.5), 0.0, 0.0]);
+        let one = nearest_lights(&lights[..1], Vec3::ZERO);
+        assert!(one[2..].iter().all(|v| *v == [0.0; 4]));
+    }
+
+    #[test]
+    fn the_shader_holds_as_many_point_lights_as_the_engine_sends() {
+        let want = format!("lights: array<vec4<f32>, {}>", 2 * MAX_LIGHTS);
+        assert!(SCENE_WGSL.contains(&want), "shader lacks `{want}`");
+        let want = format!("i < {}; i++", MAX_LIGHTS);
+        assert!(SCENE_WGSL.contains(&want), "shader lacks `{want}`");
+    }
+
+    #[test]
     fn the_shader_numbers_every_material_as_the_engine_does() {
         use crate::draw::Material;
         let source = include_str!("shader.wgsl");
@@ -1468,6 +1512,7 @@ mod tests {
             (Material::Glow, "GLOW"),
             (Material::Bark, "BARK"),
             (Material::Stone, "STONE"),
+            (Material::Ember, "EMBER"),
         ] {
             let want = format!("const {name}: u32 = {}u;", m.id());
             assert!(source.contains(&want), "shader.wgsl lacks `{want}`");

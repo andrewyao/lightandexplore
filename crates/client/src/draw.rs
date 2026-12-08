@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use engine::figure::{self, Figure, Joint, Outfit};
 use engine::model::Model;
-use engine::{Environment, FollowCamera, Instance, Material, Placed, SceneDraw, Shape, Wedge};
+use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Wedge};
 use game::beast::Species;
 use game::item::{Base, Grade, Potion, ShotLook};
 use game::stats::Class;
@@ -21,6 +21,8 @@ use crate::gait::{Gaits, character};
 /// Chunks drawn around you, in rings.
 pub const DRAW_RINGS: i32 = 3;
 const EFFECT_MS: f64 = 450.0;
+/// How long the cinematic grade takes to fade fully in or out.
+const DRAMA_MS: f64 = 1500.0;
 
 pub fn ground(p: Vec2) -> Vec3 {
     Vec3::new(p.x, 0.0, p.y)
@@ -84,8 +86,15 @@ fn ease_env(from: Environment, to: Environment, t: f32) -> Environment {
             from.fog[0] + (to.fog[0] - from.fog[0]) * t,
             from.fog[1] + (to.fog[1] - from.fog[1]) * t,
         ],
+        grade: engine::Grade::lerp(&from.grade, &to.grade, t),
         ..to
     }
+}
+
+/// `drama` moved `dt_ms` along its fade toward 1 if `on`, else toward 0.
+fn toward(drama: f32, on: bool, dt_ms: f64) -> f32 {
+    let step = (dt_ms / DRAMA_MS) as f32;
+    if on { (drama + step).min(1.0) } else { (drama - step).max(0.0) }
 }
 
 /// A thin box from `a` to `b`, `across` wide and tall.
@@ -540,10 +549,10 @@ fn block(at: Vec3, size: Vec3, color: [f32; 3], m: Material) -> Instance {
 
 /// A double-edged blade along X from `a` to `b`: a diamond in section,
 /// `width` across its edges on Z and `thick` through its flats on Y.
-fn diamond(a: f32, b: f32, width: f32, thick: f32, color: [f32; 3]) -> [Instance; 2] {
+fn diamond(a: f32, b: f32, width: f32, thick: f32, color: [f32; 3], m: Material) -> [Instance; 2] {
     let half = |edge: Vec3| {
         let at = Vec3::new((a + b) / 2.0, 0.0, 0.0) + edge * width / 4.0;
-        part(Shape::Prism, at, Vec3::Y, edge, Vec3::new(thick, width / 2.0, b - a), color, Material::Metal)
+        part(Shape::Prism, at, Vec3::Y, edge, Vec3::new(thick, width / 2.0, b - a), color, m)
     };
     [half(Vec3::Z), half(-Vec3::Z)]
 }
@@ -587,10 +596,14 @@ fn bow(nock: Option<Vec3>) -> Vec<Instance> {
     parts
 }
 
-/// A weapon in its own frame: grip at the origin, pointing along +X. A
-/// blade's flats face Y and its edge leads on +Z; a gun's top is +Y.
-pub fn weapon_parts(base: Base) -> Vec<Instance> {
+/// From this grade up, a blade or head is forged with glowing cracks.
+const EMBER_FROM: Grade = Grade::Superior;
+
+/// A weapon of `grade` in its own frame: grip at the origin, pointing along
+/// +X. A blade's flats face Y and its edge leads on +Z; a gun's top is +Y.
+pub fn weapon_parts(base: Base, grade: Grade) -> Vec<Instance> {
     let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+    let edge = if grade >= EMBER_FROM { Material::Ember } else { Material::Metal };
     let bar = |a: f32, b: f32, w: f32, col: [f32; 3], m: Material| along(x * a, x * b, w, col, m);
     let barrel = |a: f32, b: f32, high: f32, w: f32, col: [f32; 3]| {
         along(Vec3::new(a, high, 0.0), Vec3::new(b, high, 0.0), w, col, Material::Metal)
@@ -604,22 +617,22 @@ pub fn weapon_parts(base: Base) -> Vec<Instance> {
             part(Shape::Capsule, x * 0.03, x, z, Vec3::new(0.03, 0.078, 0.027), GOLD, Material::Metal),
             block(x * 0.03, Vec3::new(0.039, 0.033, 0.048), GOLD, Material::Metal),
             shape(Shape::Sphere, x * 0.03, Vec3::new(0.024, 0.042, 0.024), 0.0, [0.3, 0.55, 1.0], Material::Glow),
-            point(0.516, 0.642, 0.0516, 0.0144, STEEL, Material::Metal),
-            block(x * 0.24, Vec3::new(0.348, 0.0147, 0.0072), GROOVE, Material::Metal),
+            point(0.516, 0.642, 0.0516, 0.0144, STEEL, edge),
+            block(x * 0.24, Vec3::new(0.348, 0.0147, 0.0072), GROOVE, edge),
         ]
         .into_iter()
-        .chain(diamond(0.042, 0.516, 0.0516, 0.0144, STEEL))
+        .chain(diamond(0.042, 0.516, 0.0516, 0.0144, STEEL, edge))
         .collect(),
         Base::Axe => vec![
             bar(-0.18, 0.5, 0.03, WOOD, Material::Wood),
             bar(-0.156, 0.036, 0.0348, LEATHER, Material::Fabric),
             band(x * 0.33, 0.042, GOLD),
             shape(Shape::Sphere, x * -0.186, Vec3::splat(0.042), 0.0, IRON, Material::Metal),
-            block(x * 0.42, Vec3::new(0.08, 0.042, 0.05), IRON, Material::Metal),
-            part(Shape::Cylinder, Vec3::new(0.42, 0.0, 0.11), x, y, Vec3::new(0.21, 0.014, 0.06), STEEL, Material::Metal),
-            part(Shape::Prism, Vec3::new(0.42, 0.0, 0.065), x, -z, Vec3::new(0.2, 0.09, 0.022), IRON, Material::Metal),
-            part(Shape::Cone, Vec3::new(0.42, 0.0, -0.06), x, -z, Vec3::new(0.036, 0.078, 0.03), IRON, Material::Metal),
-            point(0.49, 0.55, 0.036, 0.036, IRON, Material::Metal),
+            block(x * 0.42, Vec3::new(0.08, 0.042, 0.05), IRON, edge),
+            part(Shape::Cylinder, Vec3::new(0.42, 0.0, 0.11), x, y, Vec3::new(0.21, 0.014, 0.06), STEEL, edge),
+            part(Shape::Prism, Vec3::new(0.42, 0.0, 0.065), x, -z, Vec3::new(0.2, 0.09, 0.022), IRON, edge),
+            part(Shape::Cone, Vec3::new(0.42, 0.0, -0.06), x, -z, Vec3::new(0.036, 0.078, 0.03), IRON, edge),
+            point(0.49, 0.55, 0.036, 0.036, IRON, edge),
         ],
         Base::Blade => {
             let (spine, wide, thick) = (-0.02, 0.058, 0.016);
@@ -632,9 +645,9 @@ pub fn weapon_parts(base: Base) -> Vec<Instance> {
                 bar(-0.108, 0.024, 0.024, [0.12, 0.1, 0.1], Material::Fabric),
                 part(Shape::Cylinder, x * 0.033, z, x, Vec3::new(0.08, 0.0132, 0.054), GOLD, Material::Metal),
                 block(x * 0.048, Vec3::new(0.018, 0.0192, 0.036), GOLD, Material::Metal),
-                part(Shape::Prism, Vec3::new((0.04 + clip) / 2.0, 0.0, spine + wide / 2.0), y, z, Vec3::new(thick, wide, clip - 0.04), STEEL, Material::Metal),
-                part(Shape::Prism, Vec3::new(clip, 0.0, spine + wide / 2.0), x, z, Vec3::new(tip * 2.0, wide, thick * 0.7), STEEL, Material::Metal),
-                block(Vec3::new(0.24, 0.0, spine + 0.006), Vec3::new(0.36, thick * 1.05, 0.005), GROOVE, Material::Metal),
+                part(Shape::Prism, Vec3::new((0.04 + clip) / 2.0, 0.0, spine + wide / 2.0), y, z, Vec3::new(thick, wide, clip - 0.04), STEEL, edge),
+                part(Shape::Prism, Vec3::new(clip, 0.0, spine + wide / 2.0), x, z, Vec3::new(tip * 2.0, wide, thick * 0.7), STEEL, edge),
+                block(Vec3::new(0.24, 0.0, spine + 0.006), Vec3::new(0.36, thick * 1.05, 0.005), GROOVE, edge),
             ]
         }
         Base::Wrench => vec![
@@ -642,9 +655,9 @@ pub fn weapon_parts(base: Base) -> Vec<Instance> {
             block(x * -0.018, Vec3::new(0.156, 0.027, 0.0432), [0.95, 0.45, 0.1], Material::Fabric),
             block(x * 0.18, Vec3::new(0.42, 0.02, 0.036), STEEL, Material::Metal),
             block(x * 0.2, Vec3::new(0.2, 0.022, 0.009), [0.35, 0.9, 1.0], Material::Glow),
-            block(x * 0.41, Vec3::new(0.05, 0.024, 0.12), STEEL, Material::Metal),
-            block(Vec3::new(0.465, 0.0, 0.043), Vec3::new(0.08, 0.024, 0.034), STEEL, Material::Metal),
-            block(Vec3::new(0.465, 0.0, -0.043), Vec3::new(0.08, 0.024, 0.034), STEEL, Material::Metal),
+            block(x * 0.41, Vec3::new(0.05, 0.024, 0.12), STEEL, edge),
+            block(Vec3::new(0.465, 0.0, 0.043), Vec3::new(0.08, 0.024, 0.034), STEEL, edge),
+            block(Vec3::new(0.465, 0.0, -0.043), Vec3::new(0.08, 0.024, 0.034), STEEL, edge),
         ],
         Base::Staff => {
             let crystal = [0.55, 1.0, 0.82];
@@ -833,50 +846,56 @@ fn weapon_aura(parts: &[Instance], glow: u8) -> Vec<Instance> {
     out
 }
 
-/// What a hero figure holds, swinging if `swing` is some.
-pub fn held(f: &Figure, weapon: Option<Base>, glow: u8, shielded: bool, swing: Option<f32>, out: &mut Vec<Instance>) {
+/// What a hero figure holds, swinging if `swing` is some, and the light a
+/// forged blade's cracks throw.
+pub fn held(f: &Figure, weapon: Option<(Base, Grade)>, glow: u8, shielded: bool, swing: Option<f32>, out: &mut Vec<Instance>) -> Option<PointLight> {
     if f.pose.fallen > 0.5 {
-        return;
+        return None;
     }
     let at = |j: Joint| figure::joint(f, j).map_or(f.feet, |a| a.translation.into());
     let ahead = engine::facing(f.yaw);
     let right = ahead.cross(Vec3::Y);
-    if let Some(w) = weapon {
-        let hand = if w == Base::Bow { at(Joint::LeftHand) } else { at(Joint::RightHand) };
-        let weapon_parts = |w| {
-            let mut parts = weapon_parts(w);
-            parts.extend(weapon_aura(&parts, glow));
-            parts
-        };
-        match (w, swing.zip(swipe(w))) {
-            (_, Some((t, s))) => {
-                out.extend(placed(Mat4::from_translation(hand) * Mat4::from_mat3(slash(ahead, right, t)), weapon_parts(w)));
-                trail(hand, ahead, right, s, t, out);
-            }
-            (Base::Bow, _) => {
-                let place = aimed(hand, ahead);
-                let draw = f.pose.aim.clamp(0.0, 1.0);
-                let rest = Vec3::new(-0.054, 0.0, 0.0);
-                let pulled = place.inverse().transform_point3(at(Joint::RightHand));
-                let nock = (draw > 0.0).then(|| rest.lerp(pulled, draw));
-                out.extend(placed(place, bow(nock)));
-                if let Some(n) = nock.filter(|_| draw > 0.5) {
-                    out.extend(placed(place, arrow(n).to_vec()));
-                }
-            }
-            (Base::Staff, _) => {
-                let lean = if swing.is_some() { 0.6 } else { 0.12 };
-                out.extend(placed(aimed(hand, Vec3::Y + ahead * lean + right * 0.06), weapon_parts(w)));
-            }
-            // A gun fires from the hip and is carried muzzle up, which from
-            // the camera behind shows its length rather than its end.
-            _ if w.ranged() && swing.is_some() => out.extend(placed(aimed(hand, ahead), weapon_parts(w))),
-            _ => out.extend(placed(aimed(hand, ahead * 0.35 + Vec3::Y * 0.9 + right * 0.15), weapon_parts(w))),
-        }
-    }
     if shielded {
         shield(at(Joint::LeftHand), ahead, right, f.color, out);
     }
+    let (w, grade) = weapon?;
+    let hand = if w == Base::Bow { at(Joint::LeftHand) } else { at(Joint::RightHand) };
+    let place = match (w, swing.zip(swipe(w))) {
+        (_, Some((t, s))) => {
+            trail(hand, ahead, right, s, t, out);
+            Mat4::from_translation(hand) * Mat4::from_mat3(slash(ahead, right, t))
+        }
+        (Base::Bow, _) => {
+            let place = aimed(hand, ahead);
+            let draw = f.pose.aim.clamp(0.0, 1.0);
+            let rest = Vec3::new(-0.054, 0.0, 0.0);
+            let pulled = place.inverse().transform_point3(at(Joint::RightHand));
+            let nock = (draw > 0.0).then(|| rest.lerp(pulled, draw));
+            out.extend(placed(place, bow(nock)));
+            if let Some(n) = nock.filter(|_| draw > 0.5) {
+                out.extend(placed(place, arrow(n).to_vec()));
+            }
+            return None;
+        }
+        (Base::Staff, _) => {
+            let lean = if swing.is_some() { 0.6 } else { 0.12 };
+            aimed(hand, Vec3::Y + ahead * lean + right * 0.06)
+        }
+        // A gun fires from the hip and is carried muzzle up, which from
+        // the camera behind shows its length rather than its end.
+        _ if w.ranged() && swing.is_some() => aimed(hand, ahead),
+        _ => aimed(hand, ahead * 0.35 + Vec3::Y * 0.9 + right * 0.15),
+    };
+    let mut parts = weapon_parts(w, grade);
+    parts.extend(weapon_aura(&parts, glow));
+    out.extend(placed(place, parts));
+    let s = swipe(w).filter(|_| grade >= EMBER_FROM)?;
+    Some(PointLight {
+        pos: place.transform_point3((s.inner + s.outer) / 2.0),
+        radius: 0.7,
+        color: [1.0, 0.42, 0.1],
+        intensity: 1.0,
+    })
 }
 
 /// An arrow nocked at `nock` in a bow's frame, resting on the grip.
@@ -1006,7 +1025,11 @@ pub struct Painter {
     art: BTreeMap<ChunkKey, ChunkArt>,
     effects: Vec<Effect>,
     env: Option<Environment>,
+    /// How far the cinematic grade has faded in, 0 to 1.
+    drama: f32,
+    painted_ms: Option<f64>,
     pub instances: Vec<Instance>,
+    pub lights: Vec<PointLight>,
     pub models: Vec<Placed>,
     pub figures: Vec<Figure>,
     pub wedges: Vec<Wedge>,
@@ -1037,13 +1060,15 @@ impl Painter {
         }
     }
 
-    /// Fills this frame's lists for `view`, seen from a camera at `cam_yaw`.
-    pub fn paint(&mut self, view: &ViewState<'_>, gaits: &Gaits, cam_yaw: f32, now_ms: f64) {
+    /// Fills this frame's lists for `view`, seen from a camera at `cam_yaw`,
+    /// fading the cinematic grade in while `dramatic`.
+    pub fn paint(&mut self, view: &ViewState<'_>, gaits: &Gaits, cam_yaw: f32, now_ms: f64, dramatic: bool) {
         let now_s = (now_ms / 1000.0) as f32;
         self.instances.clear();
         self.models.clear();
         self.figures.clear();
         self.wedges.clear();
+        self.lights.clear();
         let here = view.me.map_or(ChunkKey::new(0, 0), |m| ChunkKey::of(m.body.pos));
 
         self.art.retain(|k, _| view.map.get(*k).is_some());
@@ -1076,7 +1101,7 @@ impl Painter {
                         pose: gaits.pose(a.id),
                     };
                     if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {
-                        held(&f, weapon, weapon_glow, shield, gaits.swing(a.id), &mut self.instances);
+                        self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.swing(a.id), &mut self.instances));
                     }
                     self.figures.push(f);
                 }
@@ -1085,7 +1110,7 @@ impl Painter {
                     self.instances.push(shape(Shape::Cylinder, feet + Vec3::Y * 0.5, Vec3::new(0.5, 1.0, 0.5), 0.0, DARK, Material::Metal));
                     self.instances.extend(placed(
                         aimed(feet + Vec3::Y * 1.1, engine::facing(a.body.yaw)),
-                        weapon_parts(Base::Gun),
+                        weapon_parts(Base::Gun, Grade::Mundane),
                     ));
                     self.instances.push(shape(Shape::Sphere, feet + Vec3::Y * 1.05, Vec3::splat(0.25), 0.0, [0.4, 0.8, 1.0], Material::Glow));
                 }
@@ -1156,15 +1181,24 @@ impl Painter {
             None => target,
         };
         self.env = Some(env);
+        let dt = self.painted_ms.map_or(0.0, |t| (now_ms - t).max(0.0));
+        self.drama = toward(self.drama, dramatic, dt);
+        self.painted_ms = Some(now_ms);
     }
 
     pub fn draw(&self, seconds: f32) -> SceneDraw<'_> {
+        let env = self.env.unwrap_or_default();
+        let t = self.drama * self.drama * (3.0 - 2.0 * self.drama);
         SceneDraw {
             instances: &self.instances,
             models: &self.models,
             figures: &self.figures,
             wedges: &self.wedges,
-            env: self.env.unwrap_or_default(),
+            lights: &self.lights,
+            env: Environment {
+                grade: engine::Grade::lerp(&env.grade, &engine::Grade::CINEMATIC, t),
+                ..env
+            },
             seconds,
         }
     }
@@ -1202,10 +1236,43 @@ mod tests {
     }
 
     #[test]
+    fn drama_fades_in_over_its_span_and_back_out() {
+        let half = toward(0.0, true, DRAMA_MS / 2.0);
+        assert!((half - 0.5).abs() < 1e-6, "{half}");
+        assert_eq!(toward(half, true, DRAMA_MS), 1.0);
+        assert_eq!(toward(1.0, false, DRAMA_MS * 2.0), 0.0);
+        assert_eq!(toward(0.0, false, 16.0), 0.0);
+    }
+
+    #[test]
     fn every_weapon_but_a_shield_has_parts() {
         for b in Base::WEAPONS {
-            assert_eq!(weapon_parts(b).is_empty(), b == Base::Shield, "{b:?}");
+            assert_eq!(weapon_parts(b, Grade::Mundane).is_empty(), b == Base::Shield, "{b:?}");
         }
+    }
+
+    #[test]
+    fn a_superior_blade_is_forged_with_embers_and_lights_the_hand_holding_it() {
+        let embers = |b: Base, g: Grade| weapon_parts(b, g).iter().any(|i| i.material == Material::Ember);
+        assert!(!embers(Base::Sword, Grade::Fine));
+        assert!(embers(Base::Sword, Grade::Superior));
+        assert!(embers(Base::Axe, Grade::Spirit));
+        assert!(!embers(Base::Gun, Grade::Spirit));
+        let hero = Figure {
+            character: figure::Character::Man,
+            outfit: Outfit::Peasant,
+            feet: Vec3::ZERO,
+            yaw: 0.0,
+            color: [1.0; 3],
+            pose: figure::Pose::default(),
+        };
+        let light = |w: Option<(Base, Grade)>| held(&hero, w, 0, false, None, &mut Vec::new());
+        assert!(light(Some((Base::Sword, Grade::Fine))).is_none());
+        assert!(light(Some((Base::Gun, Grade::Spirit))).is_none());
+        assert!(light(None).is_none());
+        let lit = light(Some((Base::Sword, Grade::Spirit))).expect("a forged sword glows");
+        let hand = figure::joint(&hero, Joint::RightHand).expect("a hand").translation;
+        assert!(lit.pos.distance(hand.into()) < 0.6, "{:?} from {hand:?}", lit.pos);
     }
 
     #[test]

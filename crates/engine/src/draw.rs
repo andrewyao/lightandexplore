@@ -74,6 +74,8 @@ pub enum Material {
     Bark,
     /// Mottled rock, flecked and veined.
     Stone,
+    /// Dark forged metal split by cracks that glow like lava.
+    Ember,
 }
 
 impl Material {
@@ -178,6 +180,15 @@ pub struct Grade {
     /// Multiplies the darkest tones, fading out by mid-grey: a tint for
     /// shade alone.
     pub shadows: [f32; 3],
+    /// How far the screen's corners darken, 0 to 1.
+    pub vignette: f32,
+    /// Film grain, as a fraction of each pixel's brightness.
+    pub grain: f32,
+    /// Light round a figure's silhouette, strongest on its side away from
+    /// the sun: linear colour, then strength.
+    pub rim: [f32; 4],
+    /// Bloom over the usual, as a share of the final image.
+    pub bloom: f32,
 }
 
 impl Grade {
@@ -186,14 +197,52 @@ impl Grade {
         saturation: 1.0,
         contrast: 1.0,
         shadows: [1.0; 3],
+        vignette: 0.0,
+        grain: 0.0,
+        rim: [0.0; 4],
+        bloom: 0.0,
     };
 
-    /// As the shaders take it: gain and saturation, then the shadow tint
-    /// and contrast.
-    pub(crate) fn packed(&self) -> [[f32; 4]; 2] {
+    /// A dramatic moment: warm light over teal shade, deeper contrast,
+    /// darkened corners, and a cool rim cutting figures from the ground.
+    pub const CINEMATIC: Grade = Grade {
+        gain: [0.95, 0.88, 0.8],
+        saturation: 0.85,
+        contrast: 1.25,
+        shadows: [0.8, 0.92, 1.05],
+        vignette: 0.6,
+        grain: 0.03,
+        rim: [0.7, 0.85, 1.0, 1.4],
+        bloom: 0.1,
+    };
+
+    /// `a` at 0, `b` at 1, so a look can fade in.
+    pub fn lerp(a: &Grade, b: &Grade, t: f32) -> Grade {
+        let f = |x: f32, y: f32| x + (y - x) * t;
+        let f3 = |x: [f32; 3], y: [f32; 3]| [f(x[0], y[0]), f(x[1], y[1]), f(x[2], y[2])];
+        Grade {
+            gain: f3(a.gain, b.gain),
+            saturation: f(a.saturation, b.saturation),
+            contrast: f(a.contrast, b.contrast),
+            shadows: f3(a.shadows, b.shadows),
+            vignette: f(a.vignette, b.vignette),
+            grain: f(a.grain, b.grain),
+            rim: [0, 1, 2, 3].map(|i| f(a.rim[i], b.rim[i])),
+            bloom: f(a.bloom, b.bloom),
+        }
+    }
+
+    /// As the shaders take it: gain and saturation, the shadow tint and
+    /// contrast, the rim, then vignette and grain.
+    pub(crate) fn packed(&self) -> [[f32; 4]; 4] {
         let [r, g, b] = self.gain;
         let [sr, sg, sb] = self.shadows;
-        [[r, g, b, self.saturation], [sr, sg, sb, self.contrast]]
+        [
+            [r, g, b, self.saturation],
+            [sr, sg, sb, self.contrast],
+            self.rim,
+            [self.vignette, self.grain, 0.0, 0.0],
+        ]
     }
 }
 
@@ -251,6 +300,21 @@ impl Environment {
     }
 }
 
+/// Light thrown from a point, such as a forged blade's glowing cracks. It
+/// casts no shadow.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct PointLight {
+    pub pos: Vec3,
+    /// Nothing past this distance is lit.
+    pub radius: f32,
+    pub color: [f32; 3],
+    /// Scene light at the source, as a multiple of `color`.
+    pub intensity: f32,
+}
+
+/// The most point lights a frame draws: those nearest the eye.
+pub const MAX_LIGHTS: usize = 4;
+
 /// Everything one frame draws besides the ground plane.
 #[derive(Copy, Clone, Debug)]
 pub struct SceneDraw<'a> {
@@ -258,6 +322,7 @@ pub struct SceneDraw<'a> {
     pub models: &'a [Placed],
     pub figures: &'a [Figure],
     pub wedges: &'a [Wedge],
+    pub lights: &'a [PointLight],
     pub env: Environment,
     /// A clock in seconds that water ripples by.
     pub seconds: f32,

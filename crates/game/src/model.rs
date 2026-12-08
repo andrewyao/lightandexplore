@@ -62,8 +62,8 @@ pub enum Look {
     Hero {
         class: Class,
         female: bool,
-        /// What it holds in the main hand.
-        weapon: Option<crate::item::Base>,
+        /// What it holds in the main hand, and how well it was made.
+        weapon: Option<(crate::item::Base, crate::item::Grade)>,
         shield: bool,
         /// How mighty that weapon is, 0 to `item::MAX_GLOW`, for its aura.
         weapon_glow: u8,

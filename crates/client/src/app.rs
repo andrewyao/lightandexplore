@@ -407,6 +407,7 @@ fn RoomView(room: String) -> impl IntoView {
             <Floaters ui/>
             <HurtFlash ui/>
             <BannerView ui/>
+            <SystemView ui/>
             {move || match ui.screen.get() {
                 Screen::Connecting => view! {
                     <section class="center" data-testid="connecting">
@@ -622,6 +623,18 @@ fn BannerView(ui: Ui) -> impl IntoView {
         <section class=format!("banner {}", b.tone) data-n=n data-testid="banner">
             <h1>{b.title}</h1>
             {(!b.sub.is_empty()).then(|| view! { <p>{b.sub}</p> })}
+        </section>
+    })
+}
+
+/// The game system speaking, on a holographic panel beside your hero.
+#[component]
+fn SystemView(ui: Ui) -> impl IntoView {
+    move || ui.system.get().map(|(n, s)| view! {
+        <section class="system" data-n=n data-testid="system" role="status">
+            <span class="system-label">"系统 · SYSTEM"</span>
+            <h2>{s.title}</h2>
+            <p>{s.body}</p>
         </section>
     })
 }

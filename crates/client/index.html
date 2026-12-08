@@ -165,13 +165,23 @@
       .downed p { margin: 6px 0 14px; font-size: 15px; text-shadow: 0 1px 6px #000; }
       .downed button { pointer-events: auto; font-size: 15px; }
 
-      /* Banner: an ink-stamped moment, the only entrance animation. */
+      /* Banner: an ink-stamped moment. */
       .banner { position: absolute; top: 26%; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none; animation: stamp 3.2s ease forwards; }
       .banner h1 { margin: 0; padding: 4px 48px 6px; font-size: 52px; line-height: 1.1; color: #fff4dc; text-shadow: 0 2px 18px rgba(0,0,0,0.8); background: linear-gradient(90deg, transparent, rgba(20,24,34,0.82) 18%, rgba(20,24,34,0.82) 82%, transparent); border-top: 2px solid var(--tone); border-bottom: 2px solid var(--tone); }
       .banner p { margin: 8px 0 0; font-size: 16px; text-shadow: 0 1px 8px #000; }
       .banner.gold { --tone: var(--bronze-hi); }
       .banner.jade { --tone: var(--jade); }
       @keyframes stamp { 0% { opacity: 0; transform: translateX(-50%) scale(1.25); } 9% { opacity: 1; transform: translateX(-50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
+
+      /* System panel: the game system talking, a cyan hologram set against
+         the forged bronze on purpose. */
+      .system { --holo: #7fe9ff; position: absolute; top: 30%; left: 60%; box-sizing: border-box; min-width: 300px; max-width: min(420px, 36vw); padding: 12px 22px 16px; pointer-events: none; color: #dcfbff; text-shadow: 0 0 6px rgba(127,233,255,0.85); background: linear-gradient(rgba(8,58,78,0.62), rgba(4,26,42,0.7)), repeating-linear-gradient(90deg, rgba(127,233,255,0.07) 0 1px, transparent 1px 18px), repeating-linear-gradient(0deg, rgba(127,233,255,0.07) 0 1px, transparent 1px 18px); border: 1px solid rgba(127,233,255,0.8); box-shadow: 0 0 14px rgba(70,210,255,0.5), inset 0 0 22px rgba(70,210,255,0.22); transform-origin: 50% 50%; animation: holo 3.2s linear forwards; }
+      .system::before { content: ""; position: absolute; inset: -6px; background: linear-gradient(var(--holo), var(--holo)) top left / 16px 2px, linear-gradient(var(--holo), var(--holo)) top left / 2px 16px, linear-gradient(var(--holo), var(--holo)) top right / 16px 2px, linear-gradient(var(--holo), var(--holo)) top right / 2px 16px, linear-gradient(var(--holo), var(--holo)) bottom left / 16px 2px, linear-gradient(var(--holo), var(--holo)) bottom left / 2px 16px, linear-gradient(var(--holo), var(--holo)) bottom right / 16px 2px, linear-gradient(var(--holo), var(--holo)) bottom right / 2px 16px; background-repeat: no-repeat; filter: drop-shadow(0 0 4px var(--holo)); }
+      .system::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(220,251,255,0.06) 0 1px, transparent 1px 3px); }
+      .system-label { display: block; font-size: 11px; letter-spacing: 0.28em; opacity: 0.75; }
+      .system h2 { margin: 4px 0 6px; font: 600 21px/1.25 var(--sans); letter-spacing: 0.02em; color: inherit; }
+      .system p { margin: 0; font-size: 14px; color: #b9eef8; }
+      @keyframes holo { 0% { opacity: 0; transform: scaleY(0); } 5% { opacity: 0.9; transform: scaleY(1); } 7% { opacity: 0.35; } 9% { opacity: 1; } 11% { opacity: 0.55; } 13%, 86% { opacity: 1; transform: scaleY(1); } 100% { opacity: 0; transform: scaleY(0.92); } }
 
       .hurt { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 120px 30px rgba(190, 30, 20, 0.55); animation: hurt 0.45s ease-out forwards; }
       @keyframes hurt { from { opacity: 1; } to { opacity: 0; } }
@@ -238,9 +248,10 @@
         .minimap { width: 120px; height: 120px; }
         .sheet { grid-template-columns: 1fr; }
         .cartouche { top: 86px; }
+        .system { left: 50%; top: 18%; transform: translateX(-50%); max-width: calc(100% - 28px); animation: none; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .banner { animation: none; }
+        .banner, .system { animation: none; }
         .hurt { animation: none; opacity: 0; }
         .orb .liquid, .xp span, .boss-bar span, .pm-bar span { transition: none; }
       }
