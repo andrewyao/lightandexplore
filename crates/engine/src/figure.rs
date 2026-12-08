@@ -19,13 +19,21 @@
 //!     moves), then i16 x 4 rotation per sample per joint, then per joint
 //!     f32 x 3 translation for every sample if it moves, else once
 //! u8 characters, each: f32 stride scale, then per joint its own rest and
-//!     f32 x 12 inverse bind matrix rows; u32 vertices, each: f32 x 3
-//!     position, i8 x 4 normal (w unused), u16 x 2 texture coordinate,
-//!     u8 x 4 joint indices, u8 x 4 weights summing to 255; u32 indices,
-//!     each u16, three per triangle; u32 length and a PNG base colour
+//!     f32 x 12 inverse bind matrix rows; then its meshes (version 3: u8
+//!     meshes, each a u8 outfit and a mesh; earlier: one mesh); u32 length
+//!     and a PNG base colour
+//! a mesh: u32 vertices, each: f32 x 3 position, i8 x 4 normal (w unused),
+//!     u16 x 2 texture coordinate, u8 x 4 joint indices, u8 x 4 weights
+//!     summing to 255; u32 indices, each u16, three per triangle
 //! ```
 //!
-//! In version 2 the texture's alpha is how much of a texel takes the
+//! A version 3 outfit is its index in `Outfit::ALL`. The first mesh is
+//! `Bare`, and no outfit comes twice. Each other mesh is the body with what
+//! its garments cover cut away and the garments added, on the same
+//! skeleton and over the same texture. An earlier version's one mesh is
+//! `Bare`.
+//!
+//! From version 2 the texture's alpha is how much of a texel takes the
 //! player's colour. Version 1 has no such mask: its dark grey suit is found
 //! by colour when the asset loads.
 //!
@@ -89,10 +97,25 @@ impl Character {
     }
 }
 
+/// What a person wears. An animal, or a person whose asset lacks the
+/// outfit, is drawn `Bare`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Outfit {
+    /// The body as it comes, in dyed underwear.
+    Bare,
+    Peasant,
+    Ranger,
+}
+
+impl Outfit {
+    pub const ALL: [Outfit; 3] = [Outfit::Bare, Outfit::Peasant, Outfit::Ranger];
+}
+
 /// One figure to draw.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Figure {
     pub character: Character,
+    pub outfit: Outfit,
     /// Where the soles rest.
     pub feet: Vec3,
     /// The way it faces: 0 is +Z.
@@ -311,11 +334,19 @@ impl Image {
     }
 }
 
-/// One character's mesh, bind, rest, and texture.
+/// Skinned vertices and their triangles.
 #[derive(Debug)]
-pub(crate) struct Body {
+pub(crate) struct Mesh {
     pub vertices: Vec<SkinVertex>,
     pub indices: Vec<u16>,
+}
+
+/// One character's meshes, bind, rest, and texture.
+#[derive(Debug)]
+pub(crate) struct Body {
+    bare: Mesh,
+    /// Each outfit other than `Bare` the asset dresses it in.
+    worn: Vec<(Outfit, Mesh)>,
     pub albedo: Image,
     inverse_bind: Vec<Affine3A>,
     /// Per joint: the turn from the clips' rest to this body's, this body's
@@ -331,6 +362,21 @@ pub(crate) struct Body {
     /// How far lying flat at rest would sink below its feet: a fallen
     /// figure rises by this much, so its back rests on the ground.
     lie: f32,
+}
+
+impl Body {
+    /// Whether the asset dresses it in `outfit`. Every body wears `Bare`.
+    pub(crate) fn wears(&self, outfit: Outfit) -> bool {
+        outfit == Outfit::Bare || self.worn.iter().any(|(o, _)| *o == outfit)
+    }
+
+    /// Its mesh in `outfit`, or `Bare` if it has none.
+    pub(crate) fn mesh(&self, outfit: Outfit) -> &Mesh {
+        self.worn
+            .iter()
+            .find(|(o, _)| *o == outfit)
+            .map_or(&self.bare, |(_, m)| m)
+    }
 }
 
 /// The joints of one arm, shoulder to wrist.
@@ -420,6 +466,7 @@ pub(crate) enum BadAsset {
     Texture,
     MissingJoint(&'static str),
     Beasts(usize),
+    Outfit(usize),
 }
 
 pub(crate) struct Reader<'a> {
@@ -526,11 +573,11 @@ impl Figures {
         if r.take(4)? != b"LSFG" {
             return Err(BadAsset::Magic);
         }
-        let masked = match r.u32()? {
-            1 => false,
-            2 => true,
-            _ => return Err(BadAsset::Magic),
-        };
+        let version = r.u32()?;
+        if !(1..=3).contains(&version) {
+            return Err(BadAsset::Magic);
+        }
+        let (masked, dressed) = (version >= 2, version >= 3);
         let joints = r.u16()?;
         if joints == 0 || joints > JOINTS || (rigged && joints != JOINTS) {
             return Err(BadAsset::Joints(joints));
@@ -637,7 +684,7 @@ impl Figures {
         }
         let mut bodies = Vec::with_capacity(count);
         for _ in 0..count {
-            let mut body = Self::parse_body(&mut r, &reference, joints)?;
+            let mut body = Self::parse_body(&mut r, &reference, joints, dressed)?;
             if !masked {
                 mask_suit(&mut body.albedo);
             }
@@ -667,6 +714,7 @@ impl Figures {
         r: &mut Reader<'_>,
         reference: &[(Quat, Vec3)],
         joints: usize,
+        dressed: bool,
     ) -> Result<Body, BadAsset> {
         let stride = r.f32()?;
         let mut retarget = Vec::with_capacity(joints);
@@ -682,6 +730,40 @@ impl Figures {
             let rows = [r.vec4()?, r.vec4()?, r.vec4()?];
             inverse_bind.push(affine_from_rows(rows));
         }
+        let (bare, worn) = if dressed {
+            let mut meshes: Vec<(Outfit, Mesh)> = Vec::new();
+            for i in 0..usize::from(r.u8()?) {
+                let outfit = *Outfit::ALL
+                    .get(usize::from(r.u8()?))
+                    .ok_or(BadAsset::Outfit(i))?;
+                if (outfit == Outfit::Bare) != (i == 0) || meshes.iter().any(|m| m.0 == outfit) {
+                    return Err(BadAsset::Outfit(i));
+                }
+                meshes.push((outfit, Self::parse_mesh(r, joints)?));
+            }
+            if meshes.is_empty() {
+                return Err(BadAsset::Outfit(0));
+            }
+            let (_, bare) = meshes.remove(0);
+            (bare, meshes)
+        } else {
+            (Self::parse_mesh(r, joints)?, Vec::new())
+        };
+        let png = r.u32()?;
+        let albedo = decode(r.take(png)?).ok_or(BadAsset::Texture)?;
+        Ok(Body {
+            bare,
+            worn,
+            albedo,
+            inverse_bind,
+            retarget,
+            stride,
+            lift: 0.0,
+            lie: 0.0,
+        })
+    }
+
+    fn parse_mesh(r: &mut Reader<'_>, joints: usize) -> Result<Mesh, BadAsset> {
         let count = r.u32()?;
         let mut vertices = Vec::with_capacity(count.min(u16::MAX.into()));
         for v in 0..count {
@@ -711,68 +793,61 @@ impl Figures {
             }
             indices.push(u16::try_from(v).map_err(|_| BadAsset::Index(i))?);
         }
-        let png = r.u32()?;
-        let albedo = decode(r.take(png)?).ok_or(BadAsset::Texture)?;
-        Ok(Body {
-            vertices,
-            indices,
-            albedo,
-            inverse_bind,
-            retarget,
-            stride,
-            lift: 0.0,
-            lie: 0.0,
-        })
+        Ok(Mesh { vertices, indices })
     }
 
     pub(crate) fn body(&self, c: Character) -> &Body {
         &self.bodies[c.slot()]
     }
 
+    /// The lowest any of `character`'s outfits reaches below its feet in
+    /// `pose`, as a positive distance.
+    fn lowest(&self, character: Character, pose: Pose) -> f32 {
+        let body = self.body(character);
+        let lowest = Outfit::ALL
+            .into_iter()
+            .filter(|&o| body.wears(o))
+            .flat_map(|outfit| {
+                self.skin(&Figure {
+                    character,
+                    outfit,
+                    feet: Vec3::ZERO,
+                    yaw: 0.0,
+                    color: [0.0; 3],
+                    pose,
+                })
+            })
+            .map(|p| p.y)
+            .fold(0.0, f32::min);
+        -lowest
+    }
+
     /// The lowest the airborne loop reaches below its root, as a positive
     /// distance.
     fn lowest_in_the_air(&self, character: Character) -> f32 {
         let jump = &self.clips[Clip::Jump as usize];
-        let lowest = (0..jump.samples)
+        (0..jump.samples)
             .map(|i| {
                 let pose = Pose {
                     air: 1.0,
                     clock: jump.seconds * i as f32 / (jump.samples - 1) as f32,
                     ..Pose::default()
                 };
-                let figure = Figure {
-                    character,
-                    feet: Vec3::ZERO,
-                    yaw: 0.0,
-                    color: [0.0; 3],
-                    pose,
-                };
-                self.skin(character, &self.palette(&figure))
-                    .map(|p| p.y)
-                    .fold(f32::INFINITY, f32::min)
+                self.lowest(character, pose)
             })
-            .fold(0.0, f32::min);
-        -lowest
+            .fold(0.0, f32::max)
     }
 
     /// The lowest a figure lying at rest reaches below its feet, as a
     /// positive distance.
     fn lowest_lying(&self, character: Character) -> f32 {
-        let figure = Figure {
+        self.lowest(
             character,
-            feet: Vec3::ZERO,
-            yaw: 0.0,
-            color: [0.0; 3],
-            pose: Pose {
+            Pose {
                 fallen: 1.0,
                 ..Pose::default()
             },
-        };
-        let lowest = self
-            .skin(character, &self.palette(&figure))
-            .map(|p| p.y)
-            .fold(0.0, f32::min);
-        -lowest
+        )
     }
 
     /// Takes `figure` standing upright to where its fall puts it: turned
@@ -797,13 +872,11 @@ impl Figures {
             * Affine3A::from_translation(-figure.feet)
     }
 
-    /// Every vertex of `character` as `palette` places it, as the GPU does.
-    pub(crate) fn skin<'a>(
-        &'a self,
-        character: Character,
-        palette: &'a [Affine3A; JOINTS],
-    ) -> impl Iterator<Item = Vec3> + 'a {
-        self.body(character).vertices.iter().map(move |v| {
+    /// Every vertex of `figure` where the GPU puts it.
+    pub(crate) fn skin<'a>(&'a self, figure: &Figure) -> impl Iterator<Item = Vec3> + use<'a> {
+        let palette = self.palette(figure);
+        let body = self.body(figure.character);
+        body.mesh(figure.outfit).vertices.iter().map(move |v| {
             let p = Vec3::from_array(v.pos);
             v.joints
                 .iter()
@@ -1054,6 +1127,7 @@ mod tests {
     fn figure(character: Character, feet: Vec3, yaw: f32, pose: Pose) -> Figure {
         Figure {
             character,
+            outfit: Outfit::Bare,
             feet,
             yaw,
             color: BLUE,
@@ -1063,8 +1137,14 @@ mod tests {
 
     /// Every vertex where the GPU would put it.
     fn skin(f: &Figure) -> Vec<Vec3> {
-        let m = figures();
-        m.skin(f.character, &m.palette(f)).collect()
+        figures().skin(f).collect()
+    }
+
+    /// The outfits the embedded asset dresses `c` in, `Bare` first.
+    fn worn(c: Character) -> impl Iterator<Item = Outfit> {
+        Outfit::ALL
+            .into_iter()
+            .filter(move |&o| family(c).body(c).wears(o))
     }
 
     fn joint_index(name: &str) -> usize {
@@ -1123,10 +1203,14 @@ mod tests {
                 }));
             for pose in poses {
                 for yaw in [0.0, 1.0, -2.5] {
-                    let f = figure(c, feet, yaw, pose);
-                    let m = family(c);
-                    for p in m.skin(c, &m.palette(&f)) {
-                        farthest = farthest.max(p.distance(feet));
+                    for outfit in worn(c) {
+                        let f = Figure {
+                            outfit,
+                            ..figure(c, feet, yaw, pose)
+                        };
+                        for p in family(c).skin(&f) {
+                            farthest = farthest.max(p.distance(feet));
+                        }
                     }
                 }
             }
@@ -1154,19 +1238,30 @@ mod tests {
         assert_eq!(m.clips.len(), CLIP_NAMES.len());
         for c in Character::HUMANS {
             let b = m.body(c);
-            assert!(b.vertices.len() > 1000 && b.indices.len().is_multiple_of(3));
-            assert!(
-                b.vertices
+            for outfit in Outfit::ALL.into_iter().filter(|&o| b.wears(o)) {
+                let mesh = b.mesh(outfit);
+                assert!(mesh.vertices.len() > 1000 && mesh.indices.len().is_multiple_of(3));
+                assert!(
+                    mesh.vertices.iter().all(|v| v
+                        .weights
+                        .iter()
+                        .map(|&w| u32::from(w))
+                        .sum::<u32>()
+                        == 255)
+                );
+                let bind: Vec<Vec3> = mesh
+                    .vertices
                     .iter()
-                    .all(|v| v.weights.iter().map(|&w| u32::from(w)).sum::<u32>() == 255)
-            );
-            let bind: Vec<Vec3> = b.vertices.iter().map(|v| Vec3::from_array(v.pos)).collect();
-            assert!(
-                (high(&bind) - AVATAR_HEIGHT).abs() < 1e-3,
-                "{c:?} {}",
-                high(&bind)
-            );
-            assert!(low(&bind).abs() < 0.01, "{c:?} {}", low(&bind));
+                    .map(|v| Vec3::from_array(v.pos))
+                    .collect();
+                assert!(low(&bind).abs() < 0.01, "{c:?} {outfit:?} {}", low(&bind));
+                let top = high(&bind);
+                if outfit == Outfit::Bare {
+                    assert!((top - AVATAR_HEIGHT).abs() < 1e-3, "{c:?} {top}");
+                } else {
+                    assert!(top <= AVATAR_HEIGHT + 0.05, "{c:?} {outfit:?} {top}");
+                }
+            }
             assert_eq!(
                 b.albedo.pixels.len(),
                 (b.albedo.size * b.albedo.size * 4) as usize
@@ -1211,8 +1306,129 @@ mod tests {
     #[test]
     fn an_unknown_version_is_refused() {
         let mut bytes = ASSET.to_vec();
-        bytes[4] = 3;
+        bytes[4] = 4;
         assert_eq!(Figures::parse(&bytes).unwrap_err(), BadAsset::Magic);
+    }
+
+    /// The embedded people's asset as version 3, each body's `Bare` mesh
+    /// stored once per entry of `outfits` under that outfit's index.
+    fn dressed_as(outfits: &[u8]) -> Vec<u8> {
+        let mut r = Reader::new(ASSET);
+        r.take(4).unwrap();
+        let version = r.u32().unwrap();
+        let joints = r.u16().unwrap();
+        for _ in 0..joints {
+            r.name().unwrap();
+            r.take(1 + 28).unwrap();
+        }
+        for _ in 0..r.u8().unwrap() {
+            r.name().unwrap();
+            r.take(8).unwrap();
+            let samples = r.u16().unwrap();
+            let moving = r.take(joints).unwrap().iter().filter(|&&m| m != 0).count();
+            r.take(samples * joints * 8 + (moving * samples + joints - moving) * 12)
+                .unwrap();
+        }
+        let mut out = b"LSFG".to_vec();
+        out.extend(3u32.to_le_bytes());
+        out.extend(&ASSET[8..r.at]);
+        let characters = r.u8().unwrap();
+        out.push(characters);
+        let mesh = |r: &mut Reader<'_>| {
+            let start = r.at;
+            let n = r.u32().unwrap();
+            r.take(n * 28).unwrap();
+            let n = r.u32().unwrap();
+            r.take(n * 2).unwrap();
+            ASSET[start..r.at].to_vec()
+        };
+        for _ in 0..characters {
+            let start = r.at;
+            r.take(4 + joints * (28 + 48)).unwrap();
+            out.extend(&ASSET[start..r.at]);
+            let bare = if version >= 3 {
+                let meshes: Vec<Vec<u8>> = (0..r.u8().unwrap())
+                    .map(|_| {
+                        r.u8().unwrap();
+                        mesh(&mut r)
+                    })
+                    .collect();
+                meshes[0].clone()
+            } else {
+                mesh(&mut r)
+            };
+            out.push(outfits.len() as u8);
+            for &o in outfits {
+                out.push(o);
+                out.extend(&bare);
+            }
+            let start = r.at;
+            let png = r.u32().unwrap();
+            r.take(png).unwrap();
+            out.extend(&ASSET[start..r.at]);
+        }
+        out
+    }
+
+    #[test]
+    fn a_body_without_an_outfit_wears_bare_in_its_place() {
+        let peasant = Outfit::Peasant as u8;
+        let m = Figures::parse(&dressed_as(&[0, peasant])).unwrap();
+        for c in Character::HUMANS {
+            let b = m.body(c);
+            assert!(b.wears(Outfit::Peasant) && !b.wears(Outfit::Ranger));
+            assert!(std::ptr::eq(b.mesh(Outfit::Ranger), b.mesh(Outfit::Bare)));
+            assert!(!std::ptr::eq(b.mesh(Outfit::Peasant), b.mesh(Outfit::Bare)));
+        }
+        for c in Character::BEASTS {
+            let b = family(c).body(c);
+            assert!(!b.wears(Outfit::Peasant));
+            assert!(std::ptr::eq(b.mesh(Outfit::Peasant), b.mesh(Outfit::Bare)));
+        }
+    }
+
+    #[test]
+    fn a_body_must_start_bare_and_wear_each_outfit_once() {
+        let (peasant, ranger) = (Outfit::Peasant as u8, Outfit::Ranger as u8);
+        assert!(Figures::parse(&dressed_as(&[0, ranger, peasant])).is_ok());
+        for (outfits, at) in [
+            (&[peasant][..], 0),
+            (&[0, 0][..], 1),
+            (&[0, ranger, ranger][..], 2),
+            (&[0, 3][..], 1),
+            (&[][..], 0),
+        ] {
+            assert_eq!(
+                Figures::parse(&dressed_as(outfits)).unwrap_err(),
+                BadAsset::Outfit(at),
+                "{outfits:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_outfit_stands_on_its_feet_and_leaves_the_ground_in_the_air() {
+        for c in Character::HUMANS {
+            for outfit in worn(c) {
+                let feet = Vec3::new(1.0, 2.0, -3.0);
+                let at = |pose: Pose| {
+                    skin(&Figure {
+                        outfit,
+                        ..figure(c, feet, 0.4, pose)
+                    })
+                };
+                let rest = low(&at(Pose::default())) - feet.y;
+                assert!(rest.abs() < 0.02, "{c:?} {outfit:?} at rest: {rest}");
+                for clock in [0.0, 0.6, 1.3] {
+                    let air = low(&at(Pose {
+                        air: 1.0,
+                        clock,
+                        ..Pose::default()
+                    })) - feet.y;
+                    assert!(air > -0.02, "{c:?} {outfit:?} in the air: {air}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1524,8 +1740,7 @@ mod tests {
 
     /// Every vertex of an animal where the GPU would put it.
     fn beast_skin(f: &Figure) -> Vec<Vec3> {
-        let m = family(f.character);
-        m.skin(f.character, &m.palette(f)).collect()
+        family(f.character).skin(f).collect()
     }
 
     /// How tall each animal is baked to stand, in metres.
@@ -1548,7 +1763,7 @@ mod tests {
                 "{c:?}"
             );
             assert_eq!(f.clips.len(), BEAST_CLIP_NAMES.len());
-            assert!(!f.body(c).vertices.is_empty());
+            assert!(!f.body(c).mesh(Outfit::Bare).vertices.is_empty());
         }
         assert!(!Character::Fox.has_hands() && Character::Man.has_hands());
         let foreign = Figures::parse_beasts(&BEAST_ASSET[..BEAST_ASSET.len() - 1]);

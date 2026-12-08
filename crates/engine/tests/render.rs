@@ -138,7 +138,7 @@ fn a_brick_wall_varies_across_its_face_where_a_plain_one_does_not() {
 
 #[test]
 fn a_figure_wears_its_colour_keeps_its_skin_and_shades_the_ground_behind_it() {
-    use engine::figure::{Character, Figure, Pose};
+    use engine::figure::{Character, Figure, Outfit, Pose};
     let mut off = Offscreen::new(SIZE).unwrap();
     let mut cam = OrbitCamera::new(Vec3::new(0.0, 0.5, 0.0));
     cam.yaw = PI;
@@ -147,6 +147,7 @@ fn a_figure_wears_its_colour_keeps_its_skin_and_shades_the_ground_behind_it() {
     let view = cam.view(off.aspect());
     let figure = Figure {
         character: Character::Man,
+        outfit: Outfit::Bare,
         feet: Vec3::ZERO,
         yaw: 0.0,
         color: BLUE,
@@ -220,7 +221,7 @@ fn what_lies_wholly_past_the_fog_is_left_out_and_what_reaches_in_is_drawn() {
 
 #[test]
 fn figures_wholly_past_the_fog_are_left_out() {
-    use engine::figure::{Character, FIGURE_REACH, Figure, Pose};
+    use engine::figure::{Character, FIGURE_REACH, Figure, Outfit, Pose};
     let mut off = Offscreen::new(SIZE).unwrap();
     let eye = Vec3::new(0.0, 2.0, 0.0);
     let view = View::look(eye, Vec3::new(0.0, 22.0, 100.0), off.aspect());
@@ -233,6 +234,7 @@ fn figures_wholly_past_the_fog_are_left_out() {
                 let up = Vec3::new((i % 8) as f32 * 0.4 - 1.4, (i / 8) as f32 * 0.4 + 0.4, 1.0);
                 Figure {
                     character: Character::Man,
+                    outfit: Outfit::Bare,
                     feet: eye + up.normalize() * far,
                     yaw: 0.0,
                     color: BLUE,

@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use engine::figure::{self, Figure, Joint};
+use engine::figure::{self, Figure, Joint, Outfit};
 use engine::model::Model;
 use engine::{Environment, FollowCamera, Instance, Material, Placed, SceneDraw, Shape, Wedge};
 use game::beast::Species;
@@ -1020,12 +1020,13 @@ impl Painter {
             let ally = !a.is_beast();
             match character(a.look) {
                 Some(ch) => {
-                    let color = match a.look {
-                        Look::Hero { class, .. } => class_color(class),
-                        _ => [0.5, 0.5, 0.5],
+                    let (color, outfit) = match a.look {
+                        Look::Hero { class, .. } => (class_color(class), Outfit::Peasant),
+                        _ => ([0.5, 0.5, 0.5], Outfit::Bare),
                     };
                     let f = Figure {
                         character: ch,
+                        outfit,
                         feet,
                         yaw: a.body.yaw,
                         color,

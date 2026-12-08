@@ -1,17 +1,20 @@
-//! Renders a hand-built sample scene to a PNG, and next to it a close-up
-//! of both characters standing, walking, sprinting, and in the air, in a
-//! hider's blue and a seeker's red.
+//! Renders a hand-built sample scene to a PNG, and next to it close-ups of
+//! both characters in each outfit, from ahead and from behind, standing,
+//! walking, sprinting, in the air, and drawing a bow, in a hider's blue
+//! and a seeker's red.
 //!
 //! cargo run -p engine --example scene -- [out.png]
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_6, PI};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use engine::figure::{Character, Figure, Pose};
+use engine::figure::{Character, Figure, Outfit, Pose};
 use engine::{Environment, Instance, Offscreen, OrbitCamera, SceneDraw, Shape, Wedge, write_png};
 use glam::Vec3;
 
 const SIZE: [u32; 2] = [960, 600];
+/// The close-ups are larger, so a garment's edges show.
+const CLOSE_UP: [u32; 2] = [1920, 1200];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = std::env::args()
@@ -49,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let figures = [
         Figure {
             character: Character::Man,
+            outfit: Outfit::Peasant,
             feet: seeker.0,
             yaw: seeker.1,
             color: [0.9, 0.2, 0.18],
@@ -56,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         Figure {
             character: Character::Woman,
+            outfit: Outfit::Ranger,
             feet: Vec3::new(2.4, 0.0, 0.2),
             yaw: FRAC_PI_2,
             color: [0.25, 0.45, 0.95],
@@ -63,6 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         Figure {
             character: Character::Man,
+            outfit: Outfit::Bare,
             feet: Vec3::new(-0.8, 0.0, 2.5),
             yaw: PI,
             color: [0.95, 0.8, 0.2],
@@ -96,7 +102,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     write_png(&out, SIZE, &rgba)?;
     println!("wrote {}", out.display());
 
-    // Side-on, so the stride shows: standing, walking, sprinting, airborne.
+    // Side-on, so the stride shows: standing, walking, sprinting, airborne,
+    // and drawing a bow at a walk.
     let poses = [
         Pose::default(),
         moving(0.25, 0.6),
@@ -106,52 +113,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             clock: 0.5,
             ..Pose::default()
         },
+        Pose {
+            aim: 1.0,
+            ..moving(0.6, 1.2)
+        },
     ];
     let rows = [
         (Character::Man, [0.25, 0.45, 0.95], 0.0),
         (Character::Woman, [0.9, 0.2, 0.18], -1.2),
     ];
-    let lineup: Vec<Figure> = rows
-        .iter()
-        .flat_map(|&(character, color, z)| {
-            poses.iter().enumerate().map(move |(i, &pose)| Figure {
-                character,
-                feet: Vec3::new(1.5 - i as f32, 0.0, z),
-                yaw: -FRAC_PI_2 + 0.5,
-                color,
-                pose,
-            })
-        })
-        .collect();
+    let mut near = Offscreen::new(CLOSE_UP)?;
     let mut close = OrbitCamera::new(Vec3::new(0.0, 0.45, -0.6));
     close.yaw = PI;
     close.pitch = 0.2;
-    close.distance = 3.6;
-    let rgba = off.render(
-        &close.view(off.aspect()),
-        &SceneDraw {
-            instances: &[],
-            models: &[],
-            figures: &lineup,
-            wedges: &[],
-            env: Environment::default(),
-            seconds: 0.0,
-        },
-    );
-    let poses_out = out.with_file_name(format!(
-        "{}-poses.png",
-        out.file_stem().and_then(|s| s.to_str()).unwrap_or("scene")
-    ));
-    write_png(&poses_out, SIZE, &rgba)?;
-    println!("wrote {}", poses_out.display());
+    close.distance = 4.2;
+    for outfit in Outfit::ALL {
+        for (side, turn) in [("front", 0.0), ("back", PI)] {
+            let lineup: Vec<Figure> = rows
+                .iter()
+                .flat_map(|&(character, color, z)| {
+                    poses.iter().enumerate().map(move |(i, &pose)| Figure {
+                        character,
+                        outfit,
+                        feet: Vec3::new(2.0 - i as f32, 0.0, z),
+                        yaw: -FRAC_PI_2 + 0.5 + turn,
+                        color,
+                        pose,
+                    })
+                })
+                .collect();
+            let rgba = near.render(
+                &close.view(near.aspect()),
+                &SceneDraw {
+                    instances: &[],
+                    models: &[],
+                    figures: &lineup,
+                    wedges: &[],
+                    env: Environment::default(),
+                    seconds: 0.0,
+                },
+            );
+            let path = beside(&out, &format!("{outfit:?}-{side}").to_lowercase());
+            write_png(&path, CLOSE_UP, &rgba)?;
+            println!("wrote {}", path.display());
+        }
+    }
 
-    // The animals in the same four poses, a row each.
+    // The animals in the first four poses, a row each.
     let herd: Vec<Figure> = Character::BEASTS
         .iter()
         .enumerate()
         .flat_map(|(row, &character)| {
-            poses.iter().enumerate().map(move |(i, &pose)| Figure {
+            poses[..4].iter().enumerate().map(move |(i, &pose)| Figure {
                 character,
+                outfit: Outfit::Bare,
                 feet: Vec3::new(3.0 - 2.0 * i as f32, 0.0, 1.5 - 1.6 * row as f32),
                 yaw: -FRAC_PI_2 + 0.5,
                 color: [0.8, 0.8, 0.8],
@@ -174,13 +189,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             seconds: 0.0,
         },
     );
-    let herd_out = out.with_file_name(format!(
-        "{}-animals.png",
-        out.file_stem().and_then(|s| s.to_str()).unwrap_or("scene")
-    ));
+    let herd_out = beside(&out, "animals");
     write_png(&herd_out, SIZE, &rgba)?;
     println!("wrote {}", herd_out.display());
     Ok(())
+}
+
+/// `out` with `-suffix` added to its name.
+fn beside(out: &Path, suffix: &str) -> PathBuf {
+    out.with_file_name(format!(
+        "{}-{suffix}.png",
+        out.file_stem().and_then(|s| s.to_str()).unwrap_or("scene")
+    ))
 }
 
 fn moving(phase: f32, speed: f32) -> Pose {

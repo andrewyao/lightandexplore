@@ -11,7 +11,7 @@ use glam::{Mat4, Vec3};
 
 use crate::camera::View;
 use crate::draw::{SceneDraw, Shape};
-use crate::figure::{self, Character, Figure, JOINTS, SkinVertex};
+use crate::figure::{self, Character, Figure, JOINTS, Outfit, SkinVertex};
 use crate::mesh;
 use crate::model::{self, Model, ModelVertex};
 use crate::post::{HDR_FORMAT, OVERLAY_FORMAT, Post};
@@ -62,12 +62,16 @@ pub struct Output<'a> {
     pub size: [u32; 2],
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Mesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
 }
+
+/// A character's mesh in each outfit, in `Outfit::ALL` order: one it is
+/// not dressed in shares the `Bare` buffers.
+type Dressed = [Mesh; Outfit::ALL.len()];
 
 /// What a scene pipeline draws: lit surfaces, or a marking that keeps its
 /// exact colour.
@@ -131,8 +135,9 @@ pub struct Renderer {
     /// This frame's models, grouped by model.
     model_instances: wgpu::Buffer,
     model_staging: Vec<GpuInstance>,
-    /// Each character's mesh and texture, in `Character::ALL` order.
-    characters: Vec<(Mesh, wgpu::TextureView)>,
+    /// Each character's mesh per outfit in `Outfit::ALL` order, and its
+    /// texture, in `Character::ALL` order.
+    characters: Vec<(Dressed, wgpu::TextureView)>,
     albedo_sampler: wgpu::Sampler,
     /// Every figure's `Skeleton`, `skeleton_stride` apart.
     skeletons: wgpu::Buffer,
@@ -610,12 +615,23 @@ impl Renderer {
             let data = mesh::build(shape);
             Mesh::new(device, &data.vertices, &data.indices)
         });
-        let characters: Vec<(Mesh, wgpu::TextureView)> = Character::ALL
+        let characters: Vec<(Dressed, wgpu::TextureView)> = Character::ALL
             .iter()
             .map(|&c| {
                 let body = figure::body(c);
-                let mesh = Mesh::new(device, &body.vertices, &body.indices);
-                (mesh, albedo_view(device, queue, &body.albedo))
+                let upload = |o: Outfit| {
+                    let m = body.mesh(o);
+                    Mesh::new(device, &m.vertices, &m.indices)
+                };
+                let bare = upload(Outfit::Bare);
+                let dressed = Outfit::ALL.map(|o| {
+                    if o != Outfit::Bare && body.wears(o) {
+                        upload(o)
+                    } else {
+                        bare.clone()
+                    }
+                });
+                (dressed, albedo_view(device, queue, &body.albedo))
             })
             .collect();
         let lib = model::library();
@@ -1045,7 +1061,7 @@ impl Renderer {
                 return;
             };
             let c = f.character as usize;
-            let (mesh, _) = &self.characters[c];
+            let mesh = &self.characters[c].0[f.outfit as usize];
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
             pass.set_bind_group(2, &self.skeleton_groups[c], &[offset]);
@@ -1102,7 +1118,7 @@ fn skeleton_groups(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
-    characters: &[(Mesh, wgpu::TextureView)],
+    characters: &[(Dressed, wgpu::TextureView)],
     sampler: &wgpu::Sampler,
 ) -> Vec<wgpu::BindGroup> {
     characters
