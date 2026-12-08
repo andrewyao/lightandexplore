@@ -20,8 +20,9 @@ struct Globals {
     fog: vec4<f32>,
     // Seconds, for water that moves.
     clock: vec4<f32>,
-    // The map's colour grade, as `grade` in tone.wgsl takes it.
-    grade: array<vec4<f32>, 2>,
+    // The map's colour grade, as `grade` in tone.wgsl takes it, then the
+    // rim, then vignette and grain, which only the post pass draws.
+    grade: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;

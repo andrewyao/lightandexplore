@@ -8,10 +8,12 @@
 @group(0) @binding(2) var glow: texture_2d<f32>;
 @group(0) @binding(3) var linear: sampler;
 struct Params {
-    // Bloom strength, and one over how many levels `glow` adds up.
+    // Bloom strength, one over how many levels `glow` adds up, and the
+    // clock in seconds.
     bloom: vec4<f32>,
-    // The map's colour grade, as `grade` in tone.wgsl takes it.
-    grade: array<vec4<f32>, 2>,
+    // The map's colour grade, as `grade` in tone.wgsl takes it, the rim
+    // (the scene's alone), then vignette and grain.
+    grade: array<vec4<f32>, 4>,
 };
 @group(0) @binding(4) var<uniform> params: Params;
 
@@ -28,13 +30,27 @@ fn dither(p: vec2<f32>) -> f32 {
     return (n - 0.5) / 255.0;
 }
 
+// Film grain in [-0.5, 0.5], a fresh pattern 24 times a second.
+fn grain(p: vec2<f32>) -> f32 {
+    let frame = u32(params.bloom.z * 24.0);
+    var h = (u32(p.x) * 0x8da6b343u) ^ (u32(p.y) * 0xd8163841u) ^ (frame * 0x9e3779b9u);
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    h = h ^ (h >> 15u);
+    return f32(h >> 8u) / 16777216.0 - 0.5;
+}
+
 // The tone-mapped scene under the overlay, in sRGB encoding, dithered.
 fn display(p: vec4<f32>) -> vec3<f32> {
     let at = vec2<i32>(p.xy);
     let uv = p.xy / vec2<f32>(textureDimensions(scene));
     let spread = textureSampleLevel(glow, linear, uv, 0.0).rgb * params.bloom.y;
     let light = mix(textureLoad(scene, at, 0).rgb, spread, params.bloom.x);
-    let lit = tonemap(grade(light, params.grade[0], params.grade[1]));
+    let look = params.grade[3];
+    let corner = 1.0 - smoothstep(0.3, 1.2, length(uv - 0.5) * 1.6);
+    // Grain scales with brightness, so black stays black.
+    let film = mix(1.0, corner, look.x) * (1.0 + 2.0 * look.y * grain(p.xy));
+    let lit = tonemap(grade(light, params.grade[0], params.grade[1])) * film;
     let over = textureLoad(overlay, at, 0);
     let c = over.rgb + lit * (1.0 - over.a);
     return clamp(encode(c) + dither(p.xy), vec3<f32>(0.0), vec3<f32>(1.0));

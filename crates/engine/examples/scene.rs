@@ -3,13 +3,13 @@
 //! walking, sprinting, in the air, and drawing a bow, in a hider's blue
 //! and a seeker's red.
 //!
-//! cargo run -p engine --example scene -- [out.png]
+//! cargo run -p engine --example scene -- [out.png] [--cinematic]
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_6, PI};
 use std::path::{Path, PathBuf};
 
 use engine::figure::{Character, Figure, Outfit, Pose};
-use engine::{Environment, Instance, Offscreen, OrbitCamera, SceneDraw, Shape, Wedge, write_png};
+use engine::{Environment, Grade, Instance, Offscreen, OrbitCamera, SceneDraw, Shape, Wedge, write_png};
 use glam::Vec3;
 
 const SIZE: [u32; 2] = [960, 600];
@@ -17,9 +17,14 @@ const SIZE: [u32; 2] = [960, 600];
 const CLOSE_UP: [u32; 2] = [1920, 1200];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let out = std::env::args()
-        .nth(1)
+    let (flags, paths): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
+    let out = paths
+        .first()
         .map_or_else(|| PathBuf::from("target/engine-scene.png"), PathBuf::from);
+    let env = Environment {
+        grade: if flags.iter().any(|f| f == "--cinematic") { Grade::CINEMATIC } else { Grade::NONE },
+        ..Environment::default()
+    };
 
     let block = |x, z, size: Vec3, color| {
         Instance::new(Shape::Box, Vec3::new(x, size.y / 2.0, z), size, 0.0, color)
@@ -95,7 +100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             models: &[],
             figures: &figures,
             wedges: &wedges,
-            env: Environment::default(),
+            env,
             seconds: 0.0,
         },
     );
@@ -149,7 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     models: &[],
                     figures: &lineup,
                     wedges: &[],
-                    env: Environment::default(),
+                    env,
                     seconds: 0.0,
                 },
             );
@@ -185,7 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             models: &[],
             figures: &herd,
             wedges: &[],
-            env: Environment::default(),
+            env,
             seconds: 0.0,
         },
     );

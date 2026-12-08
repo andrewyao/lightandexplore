@@ -519,6 +519,7 @@ fn a_grade_recolours_the_scene_alike_through_either_target() {
         saturation: 1.2,
         contrast: 1.15,
         shadows: [0.8, 0.85, 1.1],
+        ..Grade::NONE
     };
     let a = draw(&mut hdr, warm);
     let b = draw(&mut direct, warm);
