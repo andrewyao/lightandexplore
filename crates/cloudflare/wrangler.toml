@@ -1,0 +1,31 @@
+name = "lightandexplore"
+main = "build/index.js"
+compatibility_date = "2026-11-01"
+# Runs before andrewyao.app's custom domain Worker, which serves the client
+# at /explore/ as a static asset.
+routes = [
+  { pattern = "andrewyao.app/explore/ws/*", zone_name = "andrewyao.app" },
+  { pattern = "andrewyao.app/explore/rooms", zone_name = "andrewyao.app" },
+]
+
+[build]
+command = "worker-build --release"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+# The room list: one object every room reports to.
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "Directory"
+
+# Neither keeps anything in storage, but SQLite is the recommended Durable
+# Object backend and the only one on the free plan.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Directory"]
