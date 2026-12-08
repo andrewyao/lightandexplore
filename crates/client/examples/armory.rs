@@ -18,7 +18,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::path::PathBuf;
 
 use client::draw::{class_color, follow, held};
-use engine::figure::{Character, Figure, Pose};
+use engine::figure::{Character, Figure, Outfit, Pose};
 use engine::{Environment, Instance, Offscreen, SceneDraw, View, write_png};
 use game::item::Base;
 use game::stats::Class;
@@ -116,6 +116,7 @@ fn hero(i: usize, kit: Kit, pose: Pose) -> Figure {
         yaw: 0.0,
         color: class_color(class),
         pose,
+        outfit: Outfit::Peasant,
     }
 }
 
