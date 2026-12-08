@@ -512,66 +512,295 @@ fn placed(place: Mat4, parts: Vec<Instance>) -> impl Iterator<Item = Instance> {
     })
 }
 
-const STEEL: [f32; 3] = [0.78, 0.8, 0.84];
-const WOOD: [f32; 3] = [0.45, 0.3, 0.16];
-const DARK: [f32; 3] = [0.18, 0.18, 0.2];
+const STEEL: [f32; 3] = [0.82, 0.85, 0.9];
+const IRON: [f32; 3] = [0.32, 0.33, 0.36];
+const GROOVE: [f32; 3] = [0.42, 0.45, 0.52];
+const WOOD: [f32; 3] = [0.45, 0.28, 0.14];
+const DARK: [f32; 3] = [0.16, 0.17, 0.19];
+const GOLD: [f32; 3] = [0.95, 0.7, 0.28];
+const BRASS: [f32; 3] = [0.8, 0.6, 0.32];
+const COPPER: [f32; 3] = [0.85, 0.45, 0.25];
+const LEATHER: [f32; 3] = [0.34, 0.19, 0.1];
 
-/// A weapon in its own frame: grip at the origin, pointing along +X.
-pub fn weapon_parts(base: Base) -> Vec<Instance> {
-    let bx = |c: Vec3, s: Vec3, col: [f32; 3], m: Material| shape(Shape::Box, c, s, 0.0, col, m);
-    let x = |a: f32, b: f32, w: f32, col: [f32; 3], m: Material| {
-        rod(Vec3::X * a, Vec3::X * b, [w, w], col, m)
+/// A `shape` at `at` whose own X and Y axes lie along unit, perpendicular
+/// `x` and `y`, scaled to `size` along its own axes.
+fn part(shape: Shape, at: Vec3, x: Vec3, y: Vec3, size: Vec3, color: [f32; 3], m: Material) -> Instance {
+    let z = x.cross(y);
+    Instance {
+        model: Mat4::from_cols((x * size.x).extend(0.0), (y * size.y).extend(0.0), (z * size.z).extend(0.0), at.extend(1.0)),
+        ..Instance::new(shape, Vec3::ZERO, Vec3::ONE, 0.0, color)
+    }
+    .with_material(m)
+}
+
+fn block(at: Vec3, size: Vec3, color: [f32; 3], m: Material) -> Instance {
+    shape(Shape::Box, at, size, 0.0, color, m)
+}
+
+/// A double-edged blade along X from `a` to `b`: a diamond in section,
+/// `width` across its edges on Z and `thick` through its flats on Y.
+fn diamond(a: f32, b: f32, width: f32, thick: f32, color: [f32; 3]) -> [Instance; 2] {
+    let half = |edge: Vec3| {
+        let at = Vec3::new((a + b) / 2.0, 0.0, 0.0) + edge * width / 4.0;
+        part(Shape::Prism, at, Vec3::Y, edge, Vec3::new(thick, width / 2.0, b - a), color, Material::Metal)
     };
+    [half(Vec3::Z), half(-Vec3::Z)]
+}
+
+/// A point along X from its base at `a` to its tip at `b`, `width` across
+/// on Z and `thick` on Y.
+fn point(a: f32, b: f32, width: f32, thick: f32, color: [f32; 3], m: Material) -> Instance {
+    let (x, length) = if b > a { (Vec3::Z, b - a) } else { (-Vec3::Z, a - b) };
+    part(Shape::Cone, Vec3::X * (a + b) / 2.0, x, Vec3::X * (b - a).signum(), Vec3::new(width, length, thick), color, m)
+}
+
+/// A long gun's pistol grip, wrapped by the hand at the origin.
+fn pistol_grip(color: [f32; 3], m: Material) -> Instance {
+    rod(Vec3::new(0.018, 0.048, 0.0), Vec3::new(-0.018, -0.048, 0.0), [0.027, 0.03], color, m)
+}
+
+/// A bow in the left hand's frame: limbs up and down Y, the string toward
+/// the archer on -X, pulled back to `nock` if it is drawn.
+fn bow(nock: Option<Vec3>) -> Vec<Instance> {
+    let limb = [Vec3::new(0.018, 0.072, 0.0), Vec3::new(-0.03, 0.252, 0.0), Vec3::new(-0.084, 0.372, 0.0), Vec3::new(-0.054, 0.45, 0.0)];
+    let widths = [0.045, 0.034, 0.024];
+    let mut parts = vec![
+        block(Vec3::ZERO, Vec3::new(0.033, 0.102, 0.03), LEATHER, Material::Fabric),
+        block(Vec3::new(0.018, 0.0, 0.0), Vec3::new(0.024, 0.192, 0.0252), [0.28, 0.14, 0.08], Material::Wood),
+    ];
+    for flip in [1.0, -1.0] {
+        let p = limb.map(|v| v * Vec3::new(1.0, flip, 1.0));
+        for (i, w) in widths.into_iter().enumerate() {
+            // Each piece runs on past its joints so the bends close up.
+            let d = (p[i + 1] - p[i]).normalize() * w / 2.0;
+            parts.push(along(p[i] - d, p[i + 1] + d, w, [0.5, 0.25, 0.12], Material::Wood));
+        }
+        parts.push(shape(Shape::Sphere, p[3], Vec3::splat(0.024), 0.0, GOLD, Material::Metal));
+    }
+    let tips = [limb[3], limb[3] * Vec3::new(1.0, -1.0, 1.0)];
+    let string = [0.94, 0.9, 0.8];
+    match nock {
+        None => parts.push(along(tips[0], tips[1], 0.0048, string, Material::Plain)),
+        Some(n) => parts.extend(tips.map(|t| along(t, n, 0.0048, string, Material::Plain))),
+    }
+    parts
+}
+
+/// A weapon in its own frame: grip at the origin, pointing along +X. A
+/// blade's flats face Y and its edge leads on +Z; a gun's top is +Y.
+pub fn weapon_parts(base: Base) -> Vec<Instance> {
+    let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+    let bar = |a: f32, b: f32, w: f32, col: [f32; 3], m: Material| along(x * a, x * b, w, col, m);
+    let barrel = |a: f32, b: f32, high: f32, w: f32, col: [f32; 3]| {
+        along(Vec3::new(a, high, 0.0), Vec3::new(b, high, 0.0), w, col, Material::Metal)
+    };
+    let band = |at: Vec3, across: f32, col: [f32; 3]| part(Shape::Torus, at, z, x, Vec3::new(across, 0.072, across), col, Material::Metal);
     match base {
-        Base::Sword => vec![
-            x(-0.12, 0.05, 0.04, WOOD, Material::Wood),
-            bx(Vec3::X * 0.06, Vec3::new(0.04, 0.05, 0.22), STEEL, Material::Metal),
-            bx(Vec3::X * 0.5, Vec3::new(0.85, 0.02, 0.07), STEEL, Material::Metal),
-        ],
-        Base::Blade => vec![
-            x(-0.12, 0.05, 0.04, DARK, Material::Fabric),
-            bx(Vec3::X * 0.06, Vec3::new(0.03, 0.08, 0.1), [0.8, 0.65, 0.2], Material::Metal),
-            bx(Vec3::new(0.5, 0.0, 0.02), Vec3::new(0.85, 0.02, 0.09), STEEL, Material::Metal),
-        ],
+        Base::Sword => [
+            shape(Shape::Sphere, x * -0.12, Vec3::splat(0.045), 0.0, GOLD, Material::Metal),
+            band(x * -0.099, 0.033, GOLD),
+            bar(-0.102, 0.018, 0.0252, LEATHER, Material::Fabric),
+            part(Shape::Capsule, x * 0.03, x, z, Vec3::new(0.03, 0.078, 0.027), GOLD, Material::Metal),
+            block(x * 0.03, Vec3::new(0.039, 0.033, 0.048), GOLD, Material::Metal),
+            shape(Shape::Sphere, x * 0.03, Vec3::new(0.024, 0.042, 0.024), 0.0, [0.3, 0.55, 1.0], Material::Glow),
+            point(0.516, 0.642, 0.0516, 0.0144, STEEL, Material::Metal),
+            block(x * 0.24, Vec3::new(0.348, 0.0147, 0.0072), GROOVE, Material::Metal),
+        ]
+        .into_iter()
+        .chain(diamond(0.042, 0.516, 0.0516, 0.0144, STEEL))
+        .collect(),
         Base::Axe => vec![
-            x(-0.15, 0.6, 0.05, WOOD, Material::Wood),
-            bx(Vec3::new(0.55, 0.0, 0.12), Vec3::new(0.2, 0.03, 0.26), STEEL, Material::Metal),
+            bar(-0.18, 0.5, 0.03, WOOD, Material::Wood),
+            bar(-0.156, 0.036, 0.0348, LEATHER, Material::Fabric),
+            band(x * 0.33, 0.042, GOLD),
+            shape(Shape::Sphere, x * -0.186, Vec3::splat(0.042), 0.0, IRON, Material::Metal),
+            block(x * 0.42, Vec3::new(0.08, 0.042, 0.05), IRON, Material::Metal),
+            part(Shape::Cylinder, Vec3::new(0.42, 0.0, 0.11), x, y, Vec3::new(0.21, 0.014, 0.06), STEEL, Material::Metal),
+            part(Shape::Prism, Vec3::new(0.42, 0.0, 0.065), x, -z, Vec3::new(0.2, 0.09, 0.022), IRON, Material::Metal),
+            part(Shape::Cone, Vec3::new(0.42, 0.0, -0.06), x, -z, Vec3::new(0.036, 0.078, 0.03), IRON, Material::Metal),
+            point(0.49, 0.55, 0.036, 0.036, IRON, Material::Metal),
         ],
+        Base::Blade => {
+            let (spine, wide, thick) = (-0.02, 0.058, 0.016);
+            // A clipped point: the full-width blade runs to `clip`, then
+            // its edge sweeps straight up to a tip on the spine.
+            let (clip, tip) = (0.46, 0.13);
+            vec![
+                part(Shape::Torus, x * -0.132, x, y, Vec3::new(0.054, 0.042, 0.054), GOLD, Material::Metal),
+                part(Shape::Cone, Vec3::new(-0.2, 0.0, -0.012), Vec3::new(0.27, 0.0, 0.96), Vec3::new(0.96, 0.0, -0.27), Vec3::new(0.04, 0.12, 0.03), [0.8, 0.1, 0.08], Material::Fabric),
+                bar(-0.108, 0.024, 0.024, [0.12, 0.1, 0.1], Material::Fabric),
+                part(Shape::Cylinder, x * 0.033, z, x, Vec3::new(0.08, 0.0132, 0.054), GOLD, Material::Metal),
+                block(x * 0.048, Vec3::new(0.018, 0.0192, 0.036), GOLD, Material::Metal),
+                part(Shape::Prism, Vec3::new((0.04 + clip) / 2.0, 0.0, spine + wide / 2.0), y, z, Vec3::new(thick, wide, clip - 0.04), STEEL, Material::Metal),
+                part(Shape::Prism, Vec3::new(clip, 0.0, spine + wide / 2.0), x, z, Vec3::new(tip * 2.0, wide, thick * 0.7), STEEL, Material::Metal),
+                block(Vec3::new(0.24, 0.0, spine + 0.006), Vec3::new(0.36, thick * 1.05, 0.005), GROOVE, Material::Metal),
+            ]
+        }
         Base::Wrench => vec![
-            x(-0.1, 0.45, 0.05, [0.55, 0.55, 0.6], Material::Metal),
-            bx(Vec3::new(0.5, 0.0, 0.0), Vec3::new(0.1, 0.05, 0.2), [0.55, 0.55, 0.6], Material::Metal),
+            part(Shape::Torus, x * -0.13, x, y, Vec3::new(0.075, 0.08, 0.075), STEEL, Material::Metal),
+            block(x * -0.018, Vec3::new(0.156, 0.027, 0.0432), [0.95, 0.45, 0.1], Material::Fabric),
+            block(x * 0.18, Vec3::new(0.42, 0.02, 0.036), STEEL, Material::Metal),
+            block(x * 0.2, Vec3::new(0.2, 0.022, 0.009), [0.35, 0.9, 1.0], Material::Glow),
+            block(x * 0.41, Vec3::new(0.05, 0.024, 0.12), STEEL, Material::Metal),
+            block(Vec3::new(0.465, 0.0, 0.043), Vec3::new(0.08, 0.024, 0.034), STEEL, Material::Metal),
+            block(Vec3::new(0.465, 0.0, -0.043), Vec3::new(0.08, 0.024, 0.034), STEEL, Material::Metal),
         ],
-        Base::Staff => vec![
-            x(-0.6, 0.8, 0.05, WOOD, Material::Wood),
-            shape(Shape::Sphere, Vec3::X * 0.85, Vec3::splat(0.14), 0.0, [0.5, 1.0, 0.8], Material::Glow),
-        ],
-        Base::Bow => vec![
-            rod(Vec3::new(0.0, 0.0, -0.6), Vec3::new(0.12, 0.0, -0.25), [0.04, 0.04], WOOD, Material::Wood),
-            rod(Vec3::new(0.12, 0.0, -0.25), Vec3::new(0.12, 0.0, 0.25), [0.05, 0.05], WOOD, Material::Wood),
-            rod(Vec3::new(0.12, 0.0, 0.25), Vec3::new(0.0, 0.0, 0.6), [0.04, 0.04], WOOD, Material::Wood),
-            rod(Vec3::new(0.0, 0.0, -0.6), Vec3::new(0.0, 0.0, 0.6), [0.01, 0.01], [0.95, 0.92, 0.85], Material::Plain),
-        ],
+        Base::Staff => {
+            let crystal = [0.55, 1.0, 0.82];
+            let mut parts = vec![
+                point(-0.54, -0.6, 0.033, 0.033, BRASS, Material::Metal),
+                bar(-0.552, 0.6, 0.0276, [0.5, 0.33, 0.2], Material::Bark),
+                bar(-0.072, 0.096, 0.0336, [0.86, 0.82, 0.68], Material::Fabric),
+                bar(0.576, 0.63, 0.048, GOLD, Material::Metal),
+                point(0.726, 0.648, 0.078, 0.078, crystal, Material::Glow),
+                point(0.726, 0.876, 0.078, 0.078, crystal, Material::Glow),
+            ];
+            for k in 0..3 {
+                let around = Quat::from_rotation_x(k as f32 * std::f32::consts::TAU / 3.0);
+                let at = |along: f32, out: f32| x * along + around * (y * out);
+                parts.push(along(at(0.612, 0.018), at(0.72, 0.06), 0.0132, GOLD, Material::Metal));
+                parts.push(along(at(0.72, 0.06), at(0.816, 0.027), 0.0108, GOLD, Material::Metal));
+            }
+            parts
+        }
+        Base::Bow => bow(None),
         Base::Gun => vec![
-            bx(Vec3::new(0.15, 0.0, 0.0), Vec3::new(0.35, 0.09, 0.06), DARK, Material::Metal),
-            x(0.3, 0.55, 0.035, DARK, Material::Metal),
-            bx(Vec3::new(-0.02, -0.08, 0.0), Vec3::new(0.06, 0.14, 0.05), WOOD, Material::Wood),
+            pistol_grip(WOOD, Material::Wood),
+            block(Vec3::new(0.048, 0.06, 0.0), Vec3::new(0.18, 0.048, 0.036), DARK, Material::Metal),
+            part(Shape::Torus, Vec3::new(0.03, 0.024, 0.0), x, z, Vec3::new(0.042, 0.036, 0.03), DARK, Material::Metal),
+            barrel(0.12, 0.444, 0.069, 0.0192, IRON),
+            block(Vec3::new(0.21, 0.048, 0.0), Vec3::new(0.168, 0.03, 0.0396), WOOD, Material::Wood),
+            barrel(0.432, 0.468, 0.069, 0.03, BRASS),
+            rod(Vec3::new(-0.036, 0.054, 0.0), Vec3::new(-0.252, 0.012, 0.0), [0.03, 0.051], WOOD, Material::Wood),
+            block(Vec3::new(-0.258, 0.012, 0.0), Vec3::new(0.015, 0.06, 0.033), DARK, Material::Metal),
+            block(Vec3::new(0.072, 0.093, 0.0), Vec3::new(0.03, 0.021, 0.015), DARK, Material::Metal),
+            barrel(0.006, 0.138, 0.111, 0.0252, DARK),
+            part(Shape::Cylinder, Vec3::new(0.003, 0.111, 0.0), z, x, Vec3::new(0.0204, 0.006, 0.0204), [1.0, 0.3, 0.15], Material::Glow),
         ],
         Base::MachineGun => vec![
-            bx(Vec3::new(0.2, 0.0, 0.0), Vec3::new(0.55, 0.11, 0.08), DARK, Material::Metal),
-            x(0.45, 0.85, 0.045, DARK, Material::Metal),
-            shape(Shape::Cylinder, Vec3::new(0.15, -0.1, 0.0), Vec3::new(0.18, 0.08, 0.18), 0.0, [0.4, 0.38, 0.3], Material::Metal),
+            pistol_grip(DARK, Material::Metal),
+            block(Vec3::new(0.072, 0.06, 0.0), Vec3::new(0.252, 0.066, 0.048), DARK, Material::Metal),
+            barrel(0.198, 0.48, 0.066, 0.048, IRON),
+            band(Vec3::new(0.288, 0.066, 0.0), 0.057, DARK),
+            band(Vec3::new(0.396, 0.066, 0.0), 0.057, DARK),
+            barrel(0.48, 0.6, 0.066, 0.0216, DARK),
+            barrel(0.588, 0.636, 0.066, 0.0348, IRON),
+            part(Shape::Cylinder, Vec3::new(0.12, -0.024, 0.0), x, z, Vec3::new(0.126, 0.06, 0.126), [0.48, 0.44, 0.3], Material::Metal),
+            rod(Vec3::new(-0.048, 0.06, 0.0), Vec3::new(-0.252, 0.03, 0.0), [0.033, 0.06], [0.24, 0.25, 0.22], Material::Fabric),
+            block(Vec3::new(-0.258, 0.03, 0.0), Vec3::new(0.018, 0.078, 0.036), DARK, Material::Metal),
+            block(Vec3::new(0.03, 0.108, 0.0), Vec3::new(0.048, 0.03, 0.018), DARK, Material::Metal),
+            shape(Shape::Sphere, Vec3::new(0.006, 0.114, 0.0), Vec3::splat(0.0132), 0.0, [1.0, 0.2, 0.15], Material::Glow),
         ],
         Base::FlameThrower => vec![
-            bx(Vec3::new(0.15, 0.0, 0.0), Vec3::new(0.4, 0.1, 0.08), [0.55, 0.2, 0.12], Material::Metal),
-            x(0.35, 0.65, 0.05, DARK, Material::Metal),
-            shape(Shape::Sphere, Vec3::X * 0.68, Vec3::splat(0.07), 0.0, [1.0, 0.5, 0.1], Material::Glow),
+            pistol_grip(DARK, Material::Metal),
+            block(Vec3::new(0.06, 0.054, 0.0), Vec3::new(0.18, 0.048, 0.042), DARK, Material::Metal),
+            part(Shape::Capsule, Vec3::new(0.024, 0.12, 0.0), z, x, Vec3::new(0.078, 0.072, 0.078), [0.75, 0.14, 0.08], Material::Metal),
+            band(Vec3::new(0.024, 0.12, 0.0), 0.09, IRON),
+            along(Vec3::new(-0.048, 0.12, 0.0), Vec3::new(-0.036, 0.03, 0.0), 0.018, DARK, Material::Fabric),
+            barrel(0.144, 0.384, 0.054, 0.027, IRON),
+            barrel(0.192, 0.336, 0.054, 0.045, BRASS),
+            band(Vec3::new(0.228, 0.054, 0.0), 0.054, DARK),
+            band(Vec3::new(0.3, 0.054, 0.0), 0.054, DARK),
+            part(Shape::Cone, Vec3::new(0.402, 0.054, 0.0), -z, -x, Vec3::new(0.054, 0.048, 0.054), BRASS, Material::Metal),
+            part(Shape::Cone, Vec3::new(0.444, 0.054, 0.0), z, x, Vec3::new(0.03, 0.048, 0.03), [1.0, 0.5, 0.12], Material::Glow),
+            shape(Shape::Sphere, Vec3::new(0.423, 0.054, 0.0), Vec3::splat(0.024), 0.0, [0.35, 0.55, 1.0], Material::Glow),
         ],
-        Base::ArcGun => vec![
-            bx(Vec3::new(0.15, 0.0, 0.0), Vec3::new(0.4, 0.1, 0.08), [0.25, 0.3, 0.4], Material::Metal),
-            shape(Shape::Torus, Vec3::X * 0.3, Vec3::new(0.15, 0.15, 0.15), 0.0, [0.5, 0.85, 1.0], Material::Glow),
-            shape(Shape::Torus, Vec3::X * 0.45, Vec3::new(0.12, 0.12, 0.12), 0.0, [0.5, 0.85, 1.0], Material::Glow),
-        ],
+        Base::ArcGun => {
+            let arc = [0.45, 0.9, 1.0];
+            vec![
+                pistol_grip(DARK, Material::Metal),
+                block(Vec3::new(0.036, 0.06, 0.0), Vec3::new(0.18, 0.06, 0.048), [0.22, 0.26, 0.36], Material::Metal),
+                along(Vec3::new(-0.114, 0.066, 0.0), Vec3::new(-0.048, 0.066, 0.0), 0.045, arc, Material::Glow),
+                along(Vec3::new(0.12, 0.066, 0.0), Vec3::new(0.372, 0.066, 0.0), 0.018, arc, Material::Glow),
+                band(Vec3::new(0.168, 0.066, 0.0), 0.078, COPPER),
+                band(Vec3::new(0.228, 0.066, 0.0), 0.078, COPPER),
+                band(Vec3::new(0.288, 0.066, 0.0), 0.078, COPPER),
+                rod(Vec3::new(0.3, 0.102, 0.0), Vec3::new(0.42, 0.09, 0.0), [0.018, 0.012], DARK, Material::Metal),
+                rod(Vec3::new(0.3, 0.03, 0.0), Vec3::new(0.42, 0.042, 0.0), [0.018, 0.012], DARK, Material::Metal),
+                shape(Shape::Sphere, Vec3::new(0.426, 0.09, 0.0), Vec3::splat(0.021), 0.0, arc, Material::Glow),
+                shape(Shape::Sphere, Vec3::new(0.426, 0.042, 0.0), Vec3::splat(0.021), 0.0, arc, Material::Glow),
+            ]
+        }
         _ => Vec::new(),
+    }
+}
+
+/// How a melee weapon cuts: the stretch of it, in its own frame, that
+/// leaves a trail through a swing, and the trail's colour.
+#[derive(Copy, Clone, Debug)]
+struct Swipe {
+    inner: Vec3,
+    outer: Vec3,
+    color: [f32; 3],
+}
+
+fn swipe(base: Base) -> Option<Swipe> {
+    let s = |inner: Vec3, outer: Vec3, color| Some(Swipe { inner, outer, color });
+    match base {
+        Base::Sword => s(Vec3::X * 0.24, Vec3::X * 0.63, [0.6, 0.8, 1.0]),
+        Base::Blade => s(Vec3::new(0.24, 0.0, 0.03), Vec3::new(0.56, 0.0, 0.0), [0.75, 0.9, 1.0]),
+        Base::Axe => s(Vec3::new(0.33, 0.0, 0.13), Vec3::new(0.51, 0.0, 0.13), [1.0, 0.65, 0.35]),
+        Base::Wrench => s(Vec3::new(0.25, 0.0, 0.0), Vec3::new(0.5, 0.0, 0.04), [0.35, 0.9, 1.0]),
+        _ => None,
+    }
+}
+
+/// A melee weapon's frame `t` of the way through a swing: a diagonal cut
+/// from high over the right shoulder down across to the front left, its
+/// edge leading. It pivots on the hand, which keeps the blade out in front
+/// of the body.
+fn slash(ahead: Vec3, right: Vec3, t: f32) -> Mat3 {
+    let from = (Vec3::Y * 0.8 + right * 0.5 - ahead * 0.35).normalize();
+    let to = (Vec3::Y * -0.3 - right * 0.55 + ahead * 0.78).normalize();
+    let axis = from.cross(to).normalize();
+    let eased = t * t * (3.0 - 2.0 * t);
+    let dir = Quat::from_axis_angle(axis, from.angle_between(to) * eased) * from;
+    let motion = axis.cross(dir);
+    Mat3::from_cols(dir, motion.cross(dir), motion)
+}
+
+/// The glowing streaks a swing leaves behind its edge: arcs traced by
+/// points across `s`, the outermost longest and thickest, each tapering to
+/// nothing behind the weapon.
+fn trail(hand: Vec3, ahead: Vec3, right: Vec3, s: Swipe, t: f32, out: &mut Vec<Instance>) {
+    const SEGMENTS: usize = 7;
+    const SPAN: f32 = 0.3;
+    for (across, reach, thick) in [(0.0, 1.0, 0.045), (0.4, 0.7, 0.028), (0.75, 0.45, 0.018)] {
+        let p = s.outer.lerp(s.inner, across);
+        let at = |age: f32| hand + slash(ahead, right, (t - SPAN * reach * age).max(0.0)) * p;
+        for k in 0..SEGMENTS {
+            let (a0, a1) = (k as f32 / SEGMENTS as f32, (k + 1) as f32 / SEGMENTS as f32);
+            let (p0, p1) = (at(a0), at(a1));
+            let d = p1 - p0;
+            if d.length() < 1e-3 {
+                break;
+            }
+            let w = thick * (1.0 - (a0 + a1) / 2.0);
+            let x = d.normalize();
+            // Each piece overlaps the next so the arc reads as one stroke.
+            let size = Vec3::new(d.length() * 1.6, w, w);
+            out.push(part(Shape::Sphere, (p0 + p1) / 2.0, x, x.any_orthonormal_vector(), size, s.color, Material::Glow));
+        }
+    }
+}
+
+/// A round shield on the left arm, its face turned a little outward,
+/// painted in the bearer's `paint`.
+fn shield(hand: Vec3, ahead: Vec3, right: Vec3, paint: [f32; 3], out: &mut Vec<Instance>) {
+    let n = (ahead - right * 0.35).normalize();
+    let across = n.cross(Vec3::Y).normalize();
+    let up = across.cross(n);
+    let c = hand + n * 0.048 + Vec3::Y * 0.03;
+    out.extend([
+        part(Shape::Cylinder, c, across, n, Vec3::new(0.384, 0.027, 0.384), [0.48, 0.32, 0.18], Material::Wood),
+        part(Shape::Cylinder, c + n * 0.012, across, n, Vec3::new(0.276, 0.006, 0.276), paint, Material::Plain),
+        part(Shape::Ring, c, across, n, Vec3::new(0.396, 0.39, 0.396), IRON, Material::Metal),
+        part(Shape::Sphere, c + n * 0.015, across, n, Vec3::new(0.102, 0.066, 0.102), STEEL, Material::Metal),
+    ]);
+    for k in 0..4 {
+        let a = (k as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
+        let at = c + n * 0.0144 + (across * a.cos() + up * a.sin()) * 0.165;
+        out.push(shape(Shape::Sphere, at, Vec3::splat(0.018), 0.0, BRASS, Material::Metal));
     }
 }
 
@@ -582,35 +811,52 @@ pub fn held(f: &Figure, weapon: Option<Base>, shielded: bool, swing: Option<f32>
     }
     let at = |j: Joint| figure::joint(f, j).map_or(f.feet, |a| a.translation.into());
     let ahead = engine::facing(f.yaw);
+    let right = ahead.cross(Vec3::Y);
     if let Some(w) = weapon {
         let hand = if w == Base::Bow { at(Joint::LeftHand) } else { at(Joint::RightHand) };
-        let ranged = w.ranged();
-        let dir = match swing {
-            Some(t) if !ranged => {
-                // Sweep from the right shoulder across to the left.
-                let a = 1.1 - 2.2 * t;
-                Quat::from_rotation_y(a) * (ahead + Vec3::Y * 0.3)
+        match (w, swing.zip(swipe(w))) {
+            (_, Some((t, s))) => {
+                out.extend(placed(Mat4::from_translation(hand) * Mat4::from_mat3(slash(ahead, right, t)), weapon_parts(w)));
+                trail(hand, ahead, right, s, t, out);
             }
-            _ if ranged => ahead,
-            _ => ahead * 0.4 + Vec3::Y * 0.9,
-        };
-        out.extend(placed(aimed(hand, dir), weapon_parts(w)));
+            (Base::Bow, _) => {
+                let place = aimed(hand, ahead);
+                let draw = f.pose.aim.clamp(0.0, 1.0);
+                let rest = Vec3::new(-0.054, 0.0, 0.0);
+                let pulled = place.inverse().transform_point3(at(Joint::RightHand));
+                let nock = (draw > 0.0).then(|| rest.lerp(pulled, draw));
+                out.extend(placed(place, bow(nock)));
+                if let Some(n) = nock.filter(|_| draw > 0.5) {
+                    out.extend(placed(place, arrow(n).to_vec()));
+                }
+            }
+            (Base::Staff, _) => {
+                let lean = if swing.is_some() { 0.6 } else { 0.12 };
+                out.extend(placed(aimed(hand, Vec3::Y + ahead * lean + right * 0.06), weapon_parts(w)));
+            }
+            // A gun fires from the hip and is carried muzzle up, which from
+            // the camera behind shows its length rather than its end.
+            _ if w.ranged() && swing.is_some() => out.extend(placed(aimed(hand, ahead), weapon_parts(w))),
+            _ => out.extend(placed(aimed(hand, ahead * 0.35 + Vec3::Y * 0.9 + right * 0.15), weapon_parts(w))),
+        }
     }
     if shielded {
-        let hand = at(Joint::LeftHand);
-        out.push(shape(
-            Shape::Cylinder,
-            hand + ahead * 0.12,
-            Vec3::new(0.55, 0.06, 0.55),
-            0.0,
-            [0.5, 0.35, 0.2],
-            Material::Wood,
-        ));
-        let disc = out.last_mut().expect("just pushed");
-        disc.model = Mat4::from_translation(hand + ahead * 0.12)
-            * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, ahead))
-            * Mat4::from_scale(Vec3::new(0.55, 0.06, 0.55));
+        shield(at(Joint::LeftHand), ahead, right, f.color, out);
     }
+}
+
+/// An arrow nocked at `nock` in a bow's frame, resting on the grip.
+fn arrow(nock: Vec3) -> [Instance; 4] {
+    let d = (Vec3::new(0.012, 0.018, 0.0) - nock).normalize();
+    let head = nock + d * 0.492;
+    let up = d.cross(Vec3::Z).normalize();
+    let fletch = |side: Vec3| part(Shape::Prism, nock + d * 0.042, side, -d, Vec3::new(0.003, 0.054, 0.027), [0.85, 0.15, 0.1], Material::Fabric);
+    [
+        along(nock, head, 0.0072, [0.7, 0.55, 0.35], Material::Wood),
+        part(Shape::Cone, head + d * 0.021, up, d, Vec3::new(0.021, 0.042, 0.0072), STEEL, Material::Metal),
+        fletch(up.cross(d)),
+        fletch(-up.cross(d)),
+    ]
 }
 
 /// How tall an actor stands, for its health bar.
@@ -915,6 +1161,14 @@ mod tests {
     fn every_weapon_but_a_shield_has_parts() {
         for b in Base::WEAPONS {
             assert_eq!(weapon_parts(b).is_empty(), b == Base::Shield, "{b:?}");
+        }
+    }
+
+    #[test]
+    fn every_melee_weapon_and_only_those_swings_with_a_trail() {
+        for b in Base::WEAPONS {
+            let melee = !b.ranged() && b != Base::Shield;
+            assert_eq!(swipe(b).is_some(), melee, "{b:?}");
         }
     }
 }
