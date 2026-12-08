@@ -18,8 +18,8 @@ pub(crate) const OVERLAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba
 pub(crate) const POST_WGSL: &str = concat!(include_str!("tone.wgsl"), include_str!("post.wgsl"));
 pub(crate) const BLOOM_WGSL: &str = include_str!("bloom.wgsl");
 
-/// How much of the final image is bloom. It is mixed in rather than
-/// added, so light is spread, not created.
+/// How far a pixel rises toward the blurred scene where that is brighter.
+/// Never darker, so a dark figure leaves no shadow on what is around it.
 const BLOOM_STRENGTH: f32 = 0.15;
 /// The most halvings below the scene.
 const BLOOM_LEVELS: usize = 6;

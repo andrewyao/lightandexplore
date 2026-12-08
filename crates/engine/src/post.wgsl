@@ -45,7 +45,10 @@ fn display(p: vec4<f32>) -> vec3<f32> {
     let at = vec2<i32>(p.xy);
     let uv = p.xy / vec2<f32>(textureDimensions(scene));
     let spread = textureSampleLevel(glow, linear, uv, 0.0).rgb * params.bloom.y;
-    let light = mix(textureLoad(scene, at, 0).rgb, spread, params.bloom.x);
+    // Bloom only brightens: blending toward the blur outright would smear a
+    // dark figure's shade over the bright ground around it, a dark halo.
+    let here = textureLoad(scene, at, 0).rgb;
+    let light = here + max(spread - here, vec3<f32>(0.0)) * params.bloom.x;
     let look = params.grade[3];
     let corner = 1.0 - smoothstep(0.3, 1.2, length(uv - 0.5) * 1.6);
     // Grain scales with brightness, so black stays black.

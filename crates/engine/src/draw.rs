@@ -260,6 +260,10 @@ pub struct Environment {
     pub ground: [f32; 3],
     /// Toward the sun. Need not be unit length.
     pub sun: Vec3,
+    /// The sun's light, linear: its hue and how much of it there is.
+    pub sun_color: [f32; 3],
+    /// What the sky turns toward at the horizon, linear, then how far.
+    pub haze: [f32; 4],
     pub ground_material: Material,
     /// Fog starts at the first distance from the eye and is total at the
     /// second.
@@ -273,6 +277,8 @@ impl Default for Environment {
             sky: [0.62, 0.78, 0.92],
             ground: [0.42, 0.6, 0.32],
             sun: Vec3::new(0.45, 1.0, 0.3),
+            sun_color: [1.0, 0.94, 0.84],
+            haze: [1.0, 0.98, 0.95, 0.25],
             ground_material: Material::Plain,
             fog: [25.0, 90.0],
             grade: Grade::NONE,

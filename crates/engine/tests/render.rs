@@ -209,10 +209,10 @@ fn what_lies_wholly_past_the_fog_is_left_out_and_what_reaches_in_is_drawn() {
         "drawn past the fog"
     );
     // Centred past the end, but its near face is inside the fog.
-    let near_face = Vec3::new(0.0, 10.0, end - 5.0);
+    let near_face = Vec3::new(0.0, 10.0, end - 15.0);
     let deep = tower(
         Vec3::new(0.0, 20.0, end + 40.0),
-        Vec3::new(10.0, 40.0, 90.0),
+        Vec3::new(10.0, 40.0, 110.0),
     );
     let drawn = render(&mut off, &view, &[deep], &[]);
     assert_ne!(

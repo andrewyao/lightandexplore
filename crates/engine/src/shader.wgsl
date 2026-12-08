@@ -15,6 +15,10 @@ struct Globals {
     sun: vec4<f32>,
     sky: vec4<f32>,
     ground: vec4<f32>,
+    // The sun's linear light, then the horizon's haze and how far the sky
+    // turns to it.
+    sun_color: vec4<f32>,
+    haze: vec4<f32>,
     // Fog start, fog end, 1 when the target needs sRGB encoding here, 1 when
     // the target is HDR and the post pass tone maps.
     fog: vec4<f32>,
@@ -50,7 +54,6 @@ struct Skeleton {
 @group(2) @binding(3) var model_albedo: texture_2d_array<f32>;
 @group(2) @binding(4) var model_sampler: sampler;
 
-const SUN_COLOR: vec3<f32> = vec3<f32>(1.0, 0.94, 0.84);
 // Sunlight and skylight before tone mapping: a sunlit white surface lands
 // near white, and shade keeps the sky's blue.
 const SUN_POWER: f32 = 1.8;
@@ -561,11 +564,11 @@ fn surface(id: u32, c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, fw: f32, detail: f
 // overhead, with a glow around the sun. `disc` adds the sun itself.
 fn sky_along(dir: vec3<f32>, disc: f32) -> vec3<f32> {
     let up = clamp(dir.y, 0.0, 1.0);
-    let horizon = mix(g.sky.rgb, vec3<f32>(1.0, 0.98, 0.95), 0.25);
+    let horizon = mix(g.sky.rgb, g.haze.rgb, g.haze.a);
     let zenith = g.sky.rgb * vec3<f32>(0.55, 0.72, 1.0);
     var c = mix(horizon, zenith, sqrt(up));
     let s = max(dot(dir, g.sun.xyz), 0.0);
-    c += SUN_COLOR * (0.35 * pow(s, 10.0) + disc * 30.0 * smoothstep(0.9995, 0.9998, s));
+    c += g.sun_color.rgb * (0.35 * pow(s, 10.0) + disc * 30.0 * smoothstep(0.9995, 0.9998, s));
     return c;
 }
 
@@ -580,7 +583,7 @@ fn light(id: u32, albedo: vec3<f32>, n: vec3<f32>, geo: vec3<f32>, world: vec3<f
     // Leaves let light through: the far side of a crown still glows.
     let wrap = select(0.0, 0.45, id == FOLIAGE);
     let diffuse = max((ndl + wrap) / (1.0 + wrap), 0.0);
-    let sun = diffuse * lit * SUN_COLOR * SUN_POWER;
+    let sun = diffuse * lit * g.sun_color.rgb * SUN_POWER;
     var near = vec3<f32>(0.0);
     for (var i = 0; i < 4; i++) {
         let at = g.lights[2 * i];
@@ -597,12 +600,13 @@ fn light(id: u32, albedo: vec3<f32>, n: vec3<f32>, geo: vec3<f32>, world: vec3<f
     let v = normalize(g.eye.xyz - world);
     let half_dir = normalize(g.sun.xyz + v);
     let fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-    let highlight = shine.x * (0.5 + fresnel) * pow(max(dot(n, half_dir), 0.0), shine.y) * lit * SUN_COLOR * SUN_POWER;
+    let highlight = shine.x * (0.5 + fresnel) * pow(max(dot(n, half_dir), 0.0), shine.y) * lit * g.sun_color.rgb * SUN_POWER;
     // Glancing surfaces pick up a little sky.
     let sheen = shine.x * fresnel * sky_along(reflect(-v, n), 0.0) * 0.5 * ao;
-    // Strongest on the side away from the sun, so a figure stands out
-    // against the ground where its own light would not.
-    let edge = smoothstep(0.55, 0.95, 1.0 - max(dot(n, v), 0.0)) * (0.4 + 0.3 * (1.0 - ndl));
+    // The sun catching a figure's outline: only the edges turned toward it
+    // and in its light, so the rim traces one side rather than ringing the
+    // whole silhouette.
+    let edge = smoothstep(0.55, 0.95, 1.0 - max(dot(n, v), 0.0)) * smoothstep(0.0, 0.6, ndl) * lit;
     let back = rim * edge * g.grade[2].a * g.grade[2].rgb;
     return albedo * (hemi + sun) + highlight + sheen + back + albedo * near;
 }
@@ -622,9 +626,9 @@ fn water(base: vec3<f32>, world: vec3<f32>, ao: f32) -> vec3<f32> {
     let v = normalize(g.eye.xyz - world);
     let fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
     let lit = sunlight(world, vec3<f32>(0.0, 1.0, 0.0));
-    let deep = base * 0.45 * (g.sky.rgb * SKY_POWER * ao + SUN_COLOR * SUN_POWER * 0.25 * lit);
+    let deep = base * 0.45 * (g.sky.rgb * SKY_POWER * ao + g.sun_color.rgb * SUN_POWER * 0.25 * lit);
     let mirror = sky_along(reflect(-v, n), 0.0);
-    let glint = pow(max(dot(n, normalize(g.sun.xyz + v)), 0.0), 300.0) * 6.0 * lit * SUN_COLOR;
+    let glint = pow(max(dot(n, normalize(g.sun.xyz + v)), 0.0), 300.0) * 6.0 * lit * g.sun_color.rgb;
     return mix(deep, mirror, clamp(fresnel * 0.9 + 0.08, 0.0, 1.0)) + glint;
 }
 

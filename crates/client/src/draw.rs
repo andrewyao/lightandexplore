@@ -59,7 +59,54 @@ pub fn grade_color(g: Grade) -> [f32; 3] {
     }
 }
 
+/// The hour the world is lit at.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Hour {
+    Day,
+    /// A low red sun, a violet sky burning orange at the horizon, long
+    /// shadows and cool shade.
+    Evening,
+}
+
+pub const HOUR: Hour = Hour::Evening;
+
+/// The dusk grade: warm light, deeper contrast, blue in the shade, darker
+/// corners, and a hot rim where the sun catches a figure's edge.
+const DUSK: engine::Grade = engine::Grade {
+    gain: [1.04, 0.9, 0.82],
+    saturation: 1.12,
+    contrast: 1.12,
+    shadows: [0.86, 0.9, 1.12],
+    vignette: 0.5,
+    grain: 0.025,
+    rim: [1.0, 0.5, 0.25, 1.3],
+    bloom: 0.14,
+};
+
+impl Hour {
+    /// `env` as it looks at this hour.
+    pub fn light(self, env: Environment) -> Environment {
+        match self {
+            Hour::Day => env,
+            Hour::Evening => Environment {
+                sky: mix3(env.sky, [0.56, 0.47, 0.72], 0.7),
+                ground: env.ground.map(|c| c * 0.85),
+                sun: Vec3::new(-0.85, 0.45, 0.45),
+                sun_color: [1.15, 0.64, 0.32],
+                haze: [1.0, 0.42, 0.16, 0.8],
+                fog: env.fog.map(|f| f * 0.8),
+                grade: DUSK,
+                ..env
+            },
+        }
+    }
+}
+
 pub fn environment(biome: Biome) -> Environment {
+    HOUR.light(biome_environment(biome))
+}
+
+fn biome_environment(biome: Biome) -> Environment {
     let base = Environment::default();
     let (sky, ground, fog) = match biome {
         Biome::Meadow => ([0.6, 0.78, 0.95], [0.36, 0.52, 0.24], [40.0, 115.0]),

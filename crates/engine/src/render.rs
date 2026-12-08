@@ -43,6 +43,8 @@ struct Globals {
     sun: [f32; 4],
     sky: [f32; 4],
     ground: [f32; 4],
+    sun_color: [f32; 4],
+    haze: [f32; 4],
     fog: [f32; 4],
     clock: [f32; 4],
     grade: [[f32; 4]; 4],
@@ -773,6 +775,8 @@ impl Renderer {
             sun: env.sun.normalize_or(glam::Vec3::Y).extend(0.0).into(),
             sky: [sky[0], sky[1], sky[2], 1.0],
             ground: linear4(env.ground, env.ground_material.id()),
+            sun_color: [env.sun_color[0], env.sun_color[1], env.sun_color[2], 0.0],
+            haze: env.haze,
             fog: [
                 env.fog[0],
                 env.fog_end(),
