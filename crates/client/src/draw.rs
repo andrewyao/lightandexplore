@@ -37,13 +37,14 @@ pub fn class_color(class: Class) -> [f32; 3] {
     }
 }
 
-/// What a hero of `class` wears. Archers wear the hooded Ranger outfit;
-/// the rest wear the Peasant's until the figures asset dresses them in
-/// their own.
+/// What a hero of `class` wears. Until the figures asset dresses heroes as
+/// Guards and Smiths, those draw as Peasants.
 pub fn class_outfit(class: Class) -> Outfit {
     match class {
+        Class::Fighter => Outfit::Guard,
         Class::Archer => Outfit::Ranger,
-        Class::Fighter | Class::Healer | Class::Mechanic => Outfit::Peasant,
+        Class::Healer => Outfit::Peasant,
+        Class::Mechanic => Outfit::Smith,
     }
 }
 

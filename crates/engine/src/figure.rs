@@ -97,18 +97,35 @@ impl Character {
     }
 }
 
-/// What a person wears. An animal, or a person whose asset lacks the
-/// outfit, is drawn `Bare`.
+/// What a person wears. A body whose asset lacks the outfit is drawn in its
+/// stand-in, so an animal is always `Bare`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Outfit {
     /// The body as it comes, in dyed underwear.
     Bare,
     Peasant,
     Ranger,
+    Guard,
+    Smith,
 }
 
 impl Outfit {
-    pub const ALL: [Outfit; 3] = [Outfit::Bare, Outfit::Peasant, Outfit::Ranger];
+    /// In the order a version 3 asset numbers them.
+    pub const ALL: [Outfit; 5] = [
+        Outfit::Bare,
+        Outfit::Peasant,
+        Outfit::Ranger,
+        Outfit::Guard,
+        Outfit::Smith,
+    ];
+
+    /// What a body is drawn in when its asset lacks this outfit.
+    fn stand_in(self) -> Outfit {
+        match self {
+            Outfit::Guard | Outfit::Smith => Outfit::Peasant,
+            Outfit::Bare | Outfit::Peasant | Outfit::Ranger => Outfit::Bare,
+        }
+    }
 }
 
 /// One figure to draw.
@@ -370,11 +387,22 @@ impl Body {
         outfit == Outfit::Bare || self.worn.iter().any(|(o, _)| *o == outfit)
     }
 
-    /// Its mesh in `outfit`, or `Bare` if it has none.
+    /// The outfit it is drawn in when dressed in `outfit`: that one if the
+    /// asset dresses it so, else the nearest stand-in it does.
+    pub(crate) fn drawn(&self, outfit: Outfit) -> Outfit {
+        let mut o = outfit;
+        while !self.wears(o) {
+            o = o.stand_in();
+        }
+        o
+    }
+
+    /// Its mesh in `outfit`, or in the outfit drawn in its place.
     pub(crate) fn mesh(&self, outfit: Outfit) -> &Mesh {
+        let drawn = self.drawn(outfit);
         self.worn
             .iter()
-            .find(|(o, _)| *o == outfit)
+            .find(|(o, _)| *o == drawn)
             .map_or(&self.bare, |(_, m)| m)
     }
 }
@@ -1379,6 +1407,14 @@ mod tests {
             assert!(b.wears(Outfit::Peasant) && !b.wears(Outfit::Ranger));
             assert!(std::ptr::eq(b.mesh(Outfit::Ranger), b.mesh(Outfit::Bare)));
             assert!(!std::ptr::eq(b.mesh(Outfit::Peasant), b.mesh(Outfit::Bare)));
+            for o in [Outfit::Guard, Outfit::Smith] {
+                assert!(std::ptr::eq(b.mesh(o), b.mesh(Outfit::Peasant)), "{o:?}");
+            }
+        }
+        let bare = Figures::parse(&dressed_as(&[0])).unwrap();
+        for c in Character::HUMANS {
+            let b = bare.body(c);
+            assert!(std::ptr::eq(b.mesh(Outfit::Guard), b.mesh(Outfit::Bare)));
         }
         for c in Character::BEASTS {
             let b = family(c).body(c);
@@ -1395,7 +1431,7 @@ mod tests {
             (&[peasant][..], 0),
             (&[0, 0][..], 1),
             (&[0, ranger, ranger][..], 2),
-            (&[0, 3][..], 1),
+            (&[0, Outfit::ALL.len() as u8][..], 1),
             (&[][..], 0),
         ] {
             assert_eq!(

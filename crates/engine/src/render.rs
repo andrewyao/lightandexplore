@@ -73,7 +73,7 @@ struct Mesh {
 }
 
 /// A character's mesh in each outfit, in `Outfit::ALL` order: one it is
-/// not dressed in shares the `Bare` buffers.
+/// not dressed in shares its stand-in's buffers.
 type Dressed = [Mesh; Outfit::ALL.len()];
 
 /// What a scene pipeline draws: lit surfaces, or a marking that keeps its
@@ -626,13 +626,11 @@ impl Renderer {
                     let m = body.mesh(o);
                     Mesh::new(device, &m.vertices, &m.indices)
                 };
-                let bare = upload(Outfit::Bare);
+                let own = Outfit::ALL.map(|o| body.wears(o).then(|| upload(o)));
                 let dressed = Outfit::ALL.map(|o| {
-                    if o != Outfit::Bare && body.wears(o) {
-                        upload(o)
-                    } else {
-                        bare.clone()
-                    }
+                    own[body.drawn(o) as usize]
+                        .clone()
+                        .expect("a body wears the outfit it is drawn in")
                 });
                 (dressed, albedo_view(device, queue, &body.albedo))
             })
