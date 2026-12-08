@@ -42,6 +42,7 @@ pub fn grade_color(g: Grade) -> [f32; 3] {
         Grade::Fine => [0.3, 0.9, 0.35],
         Grade::Superior => [0.3, 0.6, 1.0],
         Grade::Spirit => [1.0, 0.55, 1.0],
+        Grade::Divine => [1.0, 0.8, 0.25],
     }
 }
 
@@ -721,6 +722,18 @@ pub fn weapon_parts(base: Base) -> Vec<Instance> {
                 shape(Shape::Sphere, Vec3::new(0.426, 0.042, 0.0), Vec3::splat(0.021), 0.0, arc, Material::Glow),
             ]
         }
+        // Interim shapes until the weapon models land.
+        Base::Railgun => vec![
+            block(Vec3::new(0.1, 0.0, 0.0), Vec3::new(0.4, 0.12, 0.09), DARK, Material::Metal),
+            block(Vec3::new(0.62, 0.04, 0.0), Vec3::new(0.7, 0.025, 0.05), STEEL, Material::Metal),
+            block(Vec3::new(0.62, -0.04, 0.0), Vec3::new(0.7, 0.025, 0.05), STEEL, Material::Metal),
+            bar(0.3, 0.95, 0.018, [0.45, 0.9, 1.0], Material::Glow),
+        ],
+        Base::RocketLauncher => vec![
+            along(Vec3::new(-0.2, 0.08, 0.0), Vec3::new(0.65, 0.08, 0.0), 0.16, [0.32, 0.36, 0.26], Material::Metal),
+            along(Vec3::new(0.6, 0.08, 0.0), Vec3::new(0.7, 0.08, 0.0), 0.2, DARK, Material::Metal),
+            block(Vec3::new(0.0, -0.06, 0.0), Vec3::new(0.06, 0.14, 0.05), DARK, Material::Metal),
+        ],
         _ => Vec::new(),
     }
 }
@@ -804,8 +817,24 @@ fn shield(hand: Vec3, ahead: Vec3, right: Vec3, paint: [f32; 3], out: &mut Vec<I
     }
 }
 
+/// An aura near a weapon's tip, in the weapon's frame, brighter as `glow`
+/// nears `MAX_GLOW`. Divine work burns gold, spirit work violet.
+fn weapon_aura(parts: &[Instance], glow: u8) -> Vec<Instance> {
+    if glow == 0 {
+        return Vec::new();
+    }
+    let tip = parts.iter().map(|p| p.model.w_axis.x).fold(0.3, f32::max);
+    let t = f32::from(glow) / f32::from(game::item::MAX_GLOW);
+    let color = if glow >= 5 { [1.0, 0.8, 0.3] } else { [0.85, 0.5, 1.0] };
+    let mut out = vec![shape(Shape::Sphere, Vec3::X * tip, Vec3::splat(0.08 + 0.14 * t), 0.0, color, Material::Glow)];
+    if glow >= 5 {
+        out.push(shape(Shape::Torus, Vec3::X * (tip * 0.6), Vec3::splat(0.1 + 0.12 * t), 0.0, color, Material::Glow));
+    }
+    out
+}
+
 /// What a hero figure holds, swinging if `swing` is some.
-pub fn held(f: &Figure, weapon: Option<Base>, shielded: bool, swing: Option<f32>, out: &mut Vec<Instance>) {
+pub fn held(f: &Figure, weapon: Option<Base>, glow: u8, shielded: bool, swing: Option<f32>, out: &mut Vec<Instance>) {
     if f.pose.fallen > 0.5 {
         return;
     }
@@ -814,6 +843,11 @@ pub fn held(f: &Figure, weapon: Option<Base>, shielded: bool, swing: Option<f32>
     let right = ahead.cross(Vec3::Y);
     if let Some(w) = weapon {
         let hand = if w == Base::Bow { at(Joint::LeftHand) } else { at(Joint::RightHand) };
+        let weapon_parts = |w| {
+            let mut parts = weapon_parts(w);
+            parts.extend(weapon_aura(&parts, glow));
+            parts
+        };
         match (w, swing.zip(swipe(w))) {
             (_, Some((t, s))) => {
                 out.extend(placed(Mat4::from_translation(hand) * Mat4::from_mat3(slash(ahead, right, t)), weapon_parts(w)));
@@ -917,6 +951,15 @@ fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
         ShotLook::Bomb => {
             out.push(shape(Shape::Sphere, at, Vec3::splat(0.35), 0.0, [0.15, 0.15, 0.15], Material::Metal));
             out.push(shape(Shape::Sphere, at + Vec3::Y * 0.22, Vec3::splat(0.1), 0.0, [1.0, 0.6, 0.1], Material::Glow));
+        }
+        ShotLook::Slug => {
+            out.push(rod(at - dir * 2.4, at, [0.05, 0.05], [0.45, 0.9, 1.0], Material::Glow));
+            out.push(rod(at - dir * 0.5, at, [0.1, 0.1], [0.95, 1.0, 1.0], Material::Glow));
+        }
+        ShotLook::Rocket => {
+            out.push(along(at - dir * 0.45, at, 0.14, [0.32, 0.36, 0.26], Material::Metal));
+            let s = 0.22 + (now_s * 30.0 + f.id as f32).sin().abs() * 0.12;
+            out.push(shape(Shape::Blob, at - dir * 0.6, Vec3::splat(s), f.yaw, [1.0, 0.55, 0.12], Material::Glow));
         }
     }
 }
@@ -1032,8 +1075,8 @@ impl Painter {
                         color,
                         pose: gaits.pose(a.id),
                     };
-                    if let Look::Hero { weapon, shield, .. } = a.look {
-                        held(&f, weapon, shield, gaits.swing(a.id), &mut self.instances);
+                    if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {
+                        held(&f, weapon, weapon_glow, shield, gaits.swing(a.id), &mut self.instances);
                     }
                     self.figures.push(f);
                 }

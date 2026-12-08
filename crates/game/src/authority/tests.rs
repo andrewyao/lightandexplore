@@ -1,7 +1,7 @@
 use super::*;
 use crate::actor::Kind;
 use crate::beast::Species;
-use crate::item::Potion;
+use crate::item::{Material, Potion};
 use crate::replica::Replica;
 use crate::wire::NewHero;
 
@@ -379,6 +379,252 @@ fn a_mechanic_forges_in_town_from_materials() {
     assert_eq!(h.pack.items.len(), 1);
     assert_eq!(h.pack.material(crate::item::Material::CloudIron), 0);
     assert!(h.pack.items[0].plausible());
+}
+
+fn total_materials(room: &Room, who: ActorId) -> u32 {
+    room.actors[&who].hero().expect("hero").pack.materials.values().map(|n| u32::from(*n)).sum()
+}
+
+fn give_railgun_materials(room: &mut Room, who: ActorId) {
+    room.with_hero(who, |h| {
+        h.pack.add_material(Material::CloudIron, 12);
+        h.pack.add_material(Material::DarkCrystal, 4);
+        h.pack.add_material(Material::ColdCopper, 6);
+    });
+}
+
+fn forge_railgun(room: &mut Room, conn: u64) {
+    act(
+        room,
+        conn,
+        Action::Forge {
+            base: Base::Railgun,
+            material: Material::CloudIron,
+            timing: [80, 80, 80],
+        },
+    );
+}
+
+#[test]
+fn a_mechanic_forges_a_railgun_from_its_whole_recipe_and_not_without() {
+    let mut room = Room::new(15);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    room.with_hero(a, |h| {
+        h.pack.add_material(Material::CloudIron, 12);
+        h.pack.add_material(Material::ColdCopper, 6);
+    });
+    forge_railgun(&mut room, 1);
+    assert!(room.actors[&a].hero().expect("hero").pack.items.is_empty(), "no dark crystal, no railgun");
+    assert_eq!(total_materials(&room, a), 18, "a refused forge takes nothing");
+
+    room.with_hero(a, |h| h.pack.add_material(Material::DarkCrystal, 4));
+    forge_railgun(&mut room, 1);
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.pack.items.len(), 1);
+    assert_eq!(h.pack.items[0].base, Base::Railgun);
+    assert!(h.pack.items[0].plausible());
+    assert_eq!(total_materials(&room, a), 0, "the whole recipe is spent");
+}
+
+#[test]
+fn a_fighter_cannot_forge_a_railgun_even_with_the_materials() {
+    let mut room = Room::new(16);
+    let b = join(&mut room, 1, "Bo", Class::Fighter);
+    give_railgun_materials(&mut room, b);
+    forge_railgun(&mut room, 1);
+    assert!(room.actors[&b].hero().expect("hero").pack.items.is_empty());
+    assert_eq!(total_materials(&room, b), 22);
+}
+
+/// A mechanic out in the wild holding `weapon`, with stags at `offsets`
+/// from it, all facing along +X. Returns the stags.
+fn range_test(seed: u64, weapon: Base, offsets: &[Vec2]) -> (Room, Vec<ActorId>) {
+    let mut room = Room::new(seed);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    let at = Vec2::new(200.0, 200.0);
+    room.actors.get_mut(&a).expect("hero").body.pos = at;
+    room.with_hero(a, |h| {
+        h.gear.put(Slot::MainHand, Item::plain(weapon, 1));
+        h.refresh();
+    });
+    let stags = offsets
+        .iter()
+        .map(|o| {
+            let s = put_beast(&mut room, Species::Stag, 30, at + *o);
+            room.actors.get_mut(&s).expect("stag").body.pos = at + *o;
+            s
+        })
+        .collect();
+    (room, stags)
+}
+
+/// Fires one shot along +X and lets it land. The stags that were hurt.
+fn fire_once(room: &mut Room, stags: &[ActorId]) -> usize {
+    let full: Vec<u32> = stags.iter().map(|s| room.actors[s].max_hp()).collect();
+    let yaw = crate::geom::yaw_toward(Vec2::new(1.0, 0.0));
+    for t in 0..40 {
+        let input = Input {
+            tick: Tick(t + 1),
+            yaw,
+            attack: t == 0,
+            ..Input::default()
+        };
+        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input))).expect("input");
+        room.tick();
+    }
+    stags
+        .iter()
+        .zip(full)
+        .filter(|(s, hp)| room.actors.get(s).is_none_or(|a| a.hp < *hp))
+        .count()
+}
+
+#[test]
+fn a_railgun_slug_pierces_every_beast_in_its_line_and_a_gun_stops_at_the_first() {
+    let line = [Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0)];
+    let (mut room, stags) = range_test(17, Base::Railgun, &line);
+    assert_eq!(fire_once(&mut room, &stags), 2);
+    let (mut room, stags) = range_test(17, Base::Gun, &line);
+    assert_eq!(fire_once(&mut room, &stags), 1);
+}
+
+#[test]
+fn a_rocket_bursts_over_a_cluster_of_beasts() {
+    let cluster = [Vec2::new(8.0, 0.0), Vec2::new(9.0, 1.5), Vec2::new(9.0, -1.5)];
+    let (mut room, stags) = range_test(18, Base::RocketLauncher, &cluster);
+    assert_eq!(fire_once(&mut room, &stags), 3);
+}
+
+/// How many of `n` perfectly struck black-iron blades come out divine.
+fn divine_forges(room: &mut Room, who: ActorId, n: usize) -> usize {
+    let mut divine = 0;
+    for _ in 0..n {
+        room.with_hero(who, |h| {
+            h.pack.items.clear();
+            h.pack.add_material(Material::BlackIron, 4);
+        });
+        act(
+            room,
+            1,
+            Action::Forge {
+                base: Base::Blade,
+                material: Material::BlackIron,
+                timing: [100, 100, 100],
+            },
+        );
+        let h = room.actors[&who].hero().expect("hero");
+        divine += usize::from(h.pack.items[0].grade == crate::item::Grade::Divine);
+    }
+    divine
+}
+
+#[test]
+fn only_a_deft_and_spirited_mechanic_forges_divine_work() {
+    let mut room = Room::new(19);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    assert_eq!(divine_forges(&mut room, a, 400), 0, "a green smith's perfect strikes are not enough");
+    room.with_hero(a, |h| {
+        h.base.dex = 60;
+        h.base.spi = 60;
+        h.refresh();
+    });
+    assert!(divine_forges(&mut room, a, 400) > 40);
+}
+
+#[test]
+fn beasts_and_chests_never_drop_divine_work() {
+    let mut room = Room::new(20);
+    for _ in 0..20_000 {
+        if let Goods::Item(i) = room.random_item(40, 1.0) {
+            assert_ne!(i.grade, crate::item::Grade::Divine);
+        }
+    }
+}
+
+fn enhance_worn(room: &mut Room, conn: u64) {
+    act(room, conn, Action::Enhance(crate::item::ItemAt::Worn(Slot::MainHand)));
+}
+
+fn attack_of(room: &Room, who: ActorId) -> u32 {
+    room.actors[&who].hero().expect("hero").derived.attack
+}
+
+#[test]
+fn enhancing_raises_attack_and_spends_its_cost() {
+    let mut room = Room::new(21);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    room.with_hero(a, |h| {
+        h.pack.add_material(Material::PigIron, 10);
+        h.pack.gold = 500;
+    });
+    let before = attack_of(&room, a);
+    enhance_worn(&mut room, 1);
+    let h = room.actors[&a].hero().expect("hero");
+    let wrench = h.gear.get(Slot::MainHand).expect("wrench");
+    assert_eq!(wrench.plus, 1);
+    assert!(wrench.name().starts_with("+1 "));
+    assert_eq!(h.pack.material(Material::PigIron), 7);
+    assert_eq!(h.pack.gold, 450);
+    assert!(attack_of(&room, a) > before);
+
+    room.with_hero(a, |h| {
+        h.pack.items.push(Item::plain(Base::Railgun, 1));
+    });
+    act(&mut room, 1, Action::Enhance(crate::item::ItemAt::Pack(0)));
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.pack.items[0].plus, 1, "a weapon in the backpack enhances too");
+}
+
+#[test]
+fn a_non_mechanic_cannot_enhance() {
+    let mut room = Room::new(22);
+    let b = join(&mut room, 1, "Bo", Class::Fighter);
+    room.with_hero(b, |h| {
+        h.pack.add_material(Material::PigIron, 10);
+        h.pack.gold = 500;
+    });
+    enhance_worn(&mut room, 1);
+    let h = room.actors[&b].hero().expect("hero");
+    assert_eq!(h.gear.get(Slot::MainHand).expect("sword").plus, 0);
+    assert_eq!(h.pack.gold, 500);
+}
+
+#[test]
+fn past_plus_five_takes_rare_ore_and_plus_ten_is_the_cap() {
+    let mut room = Room::new(23);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    let common = [Material::PigIron, Material::CloudIron, Material::ColdCopper, Material::RedCopper];
+    room.with_hero(a, |h| {
+        h.gear.get_mut(Slot::MainHand).expect("wrench").plus = 5;
+        for m in common {
+            h.pack.add_material(m, 999);
+        }
+        h.pack.gold = 1_000_000;
+    });
+    enhance_worn(&mut room, 1);
+    let plus = |room: &Room| room.actors[&a].hero().expect("hero").gear.get(Slot::MainHand).expect("wrench").plus;
+    assert_eq!(plus(&room), 5, "common ore cannot lift it to +6");
+
+    room.with_hero(a, |h| {
+        h.pack.add_material(Material::BlackIron, 999);
+        h.pack.add_material(Material::DarkCrystal, 999);
+    });
+    for _ in 0..5 {
+        enhance_worn(&mut room, 1);
+    }
+    assert_eq!(plus(&room), 10);
+    let gold = room.actors[&a].hero().expect("hero").pack.gold;
+    let attack = attack_of(&room, a);
+    enhance_worn(&mut room, 1);
+    assert_eq!(plus(&room), 10, "+10 is the cap");
+    assert_eq!(room.actors[&a].hero().expect("hero").pack.gold, gold, "a refused enhancement is free");
+    assert_eq!(attack_of(&room, a), attack);
+    let worn = room.actors[&a].hero().expect("hero").gear.get(Slot::MainHand).expect("wrench").clone();
+    assert!(worn.plausible());
+    match room.actors[&a].look() {
+        crate::model::Look::Hero { weapon_glow, .. } => assert_eq!(weapon_glow, 5),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

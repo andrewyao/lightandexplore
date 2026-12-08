@@ -129,7 +129,7 @@ struct Stage {
 impl Stage {
     fn draw(off: &mut Offscreen, view: &View, f: Figure, kit: Kit, swing: Option<f32>) -> Vec<u8> {
         let mut instances: Vec<Instance> = Vec::new();
-        held(&f, Some(kit.weapon), kit.shielded, swing, &mut instances);
+        held(&f, Some(kit.weapon), 0, kit.shielded, swing, &mut instances);
         off.render(
             view,
             &SceneDraw {

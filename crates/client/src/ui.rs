@@ -1,7 +1,7 @@
 //! What the HUD says, worked out from a `ViewState` with no DOM, so tests
 //! cover it.
 
-use game::item::{Item, Slot};
+use game::item::{Base, Item, ItemAt, Slot};
 use game::stats::{Class, Derived};
 use game::world::{ChunkKey, PropKind, TOWN_SAFE};
 use game::{ActorId, ActorState, Look, ViewState, Vec2, flag};
@@ -125,6 +125,42 @@ pub fn item_lines(item: &Item) -> Vec<String> {
             format!("{sign}{} {}", a.value, a.stat.name())
         })
         .collect()
+}
+
+/// A base as the anvil lists it: "Railgun (12 mat. + 4 Dark Crystal 玄晶)".
+pub fn recipe_label(b: Base) -> String {
+    let r = b.recipe();
+    let extra: Vec<String> = r.extra.iter().map(|(m, n)| format!("{n} {}", m.name())).collect();
+    if extra.is_empty() {
+        format!("{} ({} mat.)", b.name(), r.bulk)
+    } else {
+        format!("{} ({} mat. + {})", b.name(), r.bulk, extra.join(", "))
+    }
+}
+
+/// Every weapon in hand or backpack, where it is, for the anvil.
+pub fn weapons(sheet: &game::Sheet) -> Vec<(ItemAt, Item)> {
+    let worn = sheet.gear.get(Slot::MainHand).map(|i| (ItemAt::Worn(Slot::MainHand), i.clone()));
+    let carried = sheet.pack.items.iter().enumerate().map(|(i, item)| (ItemAt::Pack(i as u8), item.clone()));
+    worn.into_iter()
+        .chain(carried)
+        .filter(|(_, item)| item.base.is_weapon())
+        .collect()
+}
+
+/// What one more plus does to its own stats: "Attack 34 → 38".
+pub fn enhance_delta(item: &Item) -> String {
+    let next = Item {
+        plus: item.plus + 1,
+        ..item.clone()
+    };
+    item.stats()
+        .iter()
+        .zip(next.stats())
+        .filter(|(a, b)| a.value != b.value)
+        .map(|(a, b)| format!("{} {} → {}", a.stat.name(), a.value, b.value))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub fn item_title(item: &Item) -> String {
@@ -390,6 +426,27 @@ mod tests {
         assert!(wearable(&item, Class::Fighter, 1).is_ok());
         assert!(wearable(&item, Class::Healer, 1).is_err());
         assert!(wearable(&Item::plain(Base::Ring, 20), Class::Healer, 1).is_err());
+    }
+
+    #[test]
+    fn the_anvil_offers_held_and_carried_weapons_and_shows_the_next_plus() {
+        let mut sheet = game::Sheet {
+            class: Class::Mechanic,
+            level: 1,
+            xp: 0,
+            xp_next: 1,
+            points: 0,
+            base: Class::Mechanic.base(),
+            derived: Default::default(),
+            gear: game::item::starter(Class::Mechanic),
+            pack: Default::default(),
+            saved_town: 0,
+        };
+        sheet.pack.items.push(Item::plain(Base::Ring, 1));
+        sheet.pack.items.push(Item::plain(Base::Railgun, 1));
+        let at: Vec<ItemAt> = weapons(&sheet).into_iter().map(|(at, _)| at).collect();
+        assert_eq!(at, vec![ItemAt::Worn(Slot::MainHand), ItemAt::Pack(1)]);
+        assert_eq!(enhance_delta(&Item::plain(Base::Railgun, 1)), "Attack 14 → 16");
     }
 
     #[test]

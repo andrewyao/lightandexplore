@@ -8,10 +8,16 @@ use crate::rng::Rng;
 use crate::stats::Class;
 
 pub const BACKPACK: usize = 30;
-pub const MAX_AFFIXES: usize = 5;
+pub const MAX_AFFIXES: usize = 6;
 pub const MAX_POTIONS: u16 = 20;
 pub const MAX_MATERIAL: u16 = 999;
 pub const MAX_GOLD: u32 = 10_000_000;
+/// The most a weapon can be enhanced.
+pub const MAX_PLUS: u8 = 10;
+/// How much each plus adds to a weapon's own stats, and never less than 1.
+const PER_PLUS: f32 = 0.12;
+/// How brightly the mightiest weapon glows in a hero's hand.
+pub const MAX_GLOW: u8 = 10;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Slot {
@@ -81,6 +87,10 @@ pub enum Base {
     Greaves,
     Ring,
     Amulet,
+    /// Forged by mechanics only: a slow slug through every beast in line.
+    Railgun,
+    /// Forged by mechanics only: a slow rocket that bursts where it lands.
+    RocketLauncher,
 }
 
 /// How a weapon attacks.
@@ -104,7 +114,19 @@ pub enum Reach {
         /// Radians of random spread.
         spread: f32,
         look: ShotLook,
+        impact: Impact,
     },
+}
+
+/// What a shot does when it meets a beast.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Impact {
+    /// Strikes the first beast and stops.
+    Single,
+    /// Strikes every beast along its line.
+    Pierce,
+    /// Bursts over this radius where it ends, striking everything in it.
+    Burst(f32),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -115,10 +137,13 @@ pub enum ShotLook {
     Flame,
     Spark,
     Bomb,
+    /// A railgun's slug.
+    Slug,
+    Rocket,
 }
 
 impl Base {
-    pub const WEAPONS: [Base; 11] = [
+    pub const WEAPONS: [Base; 13] = [
         Base::Sword,
         Base::Axe,
         Base::Blade,
@@ -130,9 +155,11 @@ impl Base {
         Base::Wrench,
         Base::FlameThrower,
         Base::ArcGun,
+        Base::Railgun,
+        Base::RocketLauncher,
     ];
 
-    pub const ALL: [Base; 22] = [
+    pub const ALL: [Base; 24] = [
         Base::Sword,
         Base::Axe,
         Base::Blade,
@@ -155,6 +182,8 @@ impl Base {
         Base::Greaves,
         Base::Ring,
         Base::Amulet,
+        Base::Railgun,
+        Base::RocketLauncher,
     ];
 
     pub fn name(self) -> &'static str {
@@ -181,6 +210,8 @@ impl Base {
             Base::Greaves => "Greaves",
             Base::Ring => "Ring",
             Base::Amulet => "Amulet",
+            Base::Railgun => "Railgun",
+            Base::RocketLauncher => "Rocket Launcher",
         }
     }
 
@@ -216,7 +247,11 @@ impl Base {
             Base::Staff => class == Class::Healer,
             Base::Bow | Base::MachineGun => class == Class::Archer,
             Base::Gun => matches!(class, Class::Archer | Class::Mechanic),
-            Base::Wrench | Base::FlameThrower | Base::ArcGun => class == Class::Mechanic,
+            Base::Wrench
+            | Base::FlameThrower
+            | Base::ArcGun
+            | Base::Railgun
+            | Base::RocketLauncher => class == Class::Mechanic,
             _ => true,
         }
     }
@@ -228,7 +263,7 @@ impl Base {
             power,
             kind: Reach::Melee { range, arc },
         };
-        let shot = |every, power, range, speed, spread, look| Attack {
+        let shot = |every, power, range, speed, spread, look, impact| Attack {
             every,
             power,
             kind: Reach::Shot {
@@ -236,19 +271,23 @@ impl Base {
                 speed,
                 spread,
                 look,
+                impact,
             },
         };
+        use Impact::{Burst, Pierce, Single};
         match self {
             Base::Sword => melee(0.6, 1.0, 2.2, 1.0),
             Base::Axe => melee(0.9, 1.5, 2.3, 1.2),
             Base::Blade => melee(0.5, 0.9, 2.1, 0.9),
             Base::Wrench => melee(0.7, 1.0, 2.0, 0.9),
-            Base::Staff => shot(0.8, 0.8, 16.0, 22.0, 0.02, ShotLook::Bolt),
-            Base::Bow => shot(0.8, 1.1, 26.0, 34.0, 0.01, ShotLook::Arrow),
-            Base::Gun => shot(0.6, 1.0, 22.0, 60.0, 0.03, ShotLook::Bullet),
-            Base::MachineGun => shot(0.15, 0.35, 20.0, 60.0, 0.09, ShotLook::Bullet),
-            Base::FlameThrower => shot(0.12, 0.3, 7.0, 14.0, 0.25, ShotLook::Flame),
-            Base::ArcGun => shot(0.5, 1.3, 18.0, 45.0, 0.0, ShotLook::Spark),
+            Base::Staff => shot(0.8, 0.8, 16.0, 22.0, 0.02, ShotLook::Bolt, Single),
+            Base::Bow => shot(0.8, 1.1, 26.0, 34.0, 0.01, ShotLook::Arrow, Single),
+            Base::Gun => shot(0.6, 1.0, 22.0, 60.0, 0.03, ShotLook::Bullet, Single),
+            Base::MachineGun => shot(0.15, 0.35, 20.0, 60.0, 0.09, ShotLook::Bullet, Single),
+            Base::FlameThrower => shot(0.12, 0.3, 7.0, 14.0, 0.25, ShotLook::Flame, Single),
+            Base::ArcGun => shot(0.5, 1.3, 18.0, 45.0, 0.0, ShotLook::Spark, Single),
+            Base::Railgun => shot(1.6, 3.2, 40.0, 120.0, 0.0, ShotLook::Slug, Pierce),
+            Base::RocketLauncher => shot(1.8, 2.4, 28.0, 22.0, 0.02, ShotLook::Rocket, Burst(3.5)),
             _ => melee(0.7, 0.6, 1.8, 0.8),
         }
     }
@@ -267,6 +306,8 @@ impl Base {
             Base::Wrench => &[(Stat::Attack, 4), (Stat::Defense, 2)],
             Base::FlameThrower => &[(Stat::Attack, 8)],
             Base::ArcGun => &[(Stat::Attack, 10)],
+            Base::Railgun => &[(Stat::Attack, 14)],
+            Base::RocketLauncher => &[(Stat::Attack, 12)],
             Base::Cap => &[(Stat::Defense, 2), (Stat::MaxBlood, 6)],
             Base::Helm => &[(Stat::Defense, 4)],
             Base::Robe => &[(Stat::Defense, 3), (Stat::MaxBlood, 12)],
@@ -280,19 +321,89 @@ impl Base {
         }
     }
 
-    /// What the forge needs: material and how much, and whether only a
-    /// mechanic's forge can make it.
-    pub fn recipe(self) -> (u16, bool) {
+    /// What the forge needs to make it.
+    pub fn recipe(self) -> Recipe {
+        let r = |bulk, extra, mechanic_only| Recipe {
+            bulk,
+            extra,
+            mechanic_only,
+        };
         match self {
-            Base::FlameThrower | Base::ArcGun => (8, true),
-            Base::Plate | Base::MachineGun => (6, false),
-            Base::Ring | Base::Amulet => (3, false),
-            _ => (4, false),
+            Base::Railgun => r(12, &[(Material::DarkCrystal, 4), (Material::ColdCopper, 6)], true),
+            Base::RocketLauncher => r(12, &[(Material::BlackIron, 4), (Material::RedCopper, 6)], true),
+            Base::FlameThrower | Base::ArcGun => r(8, &[], true),
+            Base::Plate | Base::MachineGun => r(6, &[], false),
+            Base::Ring | Base::Amulet => r(3, &[], false),
+            _ => r(4, &[], false),
         }
     }
 }
 
-/// How well an item was made. Forging follows 锻刀武者: crude to spirit.
+/// What forging a base takes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Recipe {
+    /// How much of the smith's chosen material goes in.
+    pub bulk: u16,
+    /// Further materials it always needs, whatever the chosen one.
+    pub extra: &'static [(Material, u16)],
+    /// Only a mechanic can make it, so no merchant sells it.
+    pub mechanic_only: bool,
+}
+
+impl Recipe {
+    /// Everything forging it from `chosen` takes.
+    pub fn cost(&self, chosen: Material) -> Cost {
+        Cost::new(
+            std::iter::once((chosen, self.bulk)).chain(self.extra.iter().copied()),
+            0,
+        )
+    }
+}
+
+/// Materials and gold that some work at the anvil takes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cost {
+    pub materials: BTreeMap<Material, u16>,
+    pub gold: u32,
+}
+
+impl Cost {
+    /// Sums any material named twice.
+    pub fn new(materials: impl IntoIterator<Item = (Material, u16)>, gold: u32) -> Cost {
+        let mut out = BTreeMap::new();
+        for (m, n) in materials {
+            *out.entry(m).or_insert(0u16) += n;
+        }
+        Cost {
+            materials: out,
+            gold,
+        }
+    }
+
+    /// The first material `pack` lacks enough of, else none.
+    pub fn short(&self, pack: &Pack) -> Option<(Material, u16)> {
+        self.materials
+            .iter()
+            .find(|(m, n)| pack.material(**m) < **n)
+            .map(|(m, n)| (*m, *n))
+    }
+
+    /// Each material as "4 Dark Crystal 玄晶", then the gold.
+    pub fn lines(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .materials
+            .iter()
+            .map(|(m, n)| format!("{n} {}", m.name()))
+            .collect();
+        if self.gold > 0 {
+            out.push(format!("{} gold", self.gold));
+        }
+        out
+    }
+}
+
+/// How well an item was made. Forging follows 锻刀武者: crude to spirit,
+/// and past spirit the divine work only a mechanic's anvil turns out.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Grade {
     /// 粗制
@@ -305,15 +416,19 @@ pub enum Grade {
     Superior,
     /// 灵品: carries 灵韵, spirit resonance.
     Spirit,
+    /// 神品: forged, never found. Needs near-perfect strikes, the top
+    /// materials, and a smith of real dexterity and spirit.
+    Divine,
 }
 
 impl Grade {
-    pub const ALL: [Grade; 5] = [
+    pub const ALL: [Grade; 6] = [
         Grade::Crude,
         Grade::Mundane,
         Grade::Fine,
         Grade::Superior,
         Grade::Spirit,
+        Grade::Divine,
     ];
 
     pub fn name(self) -> &'static str {
@@ -323,6 +438,7 @@ impl Grade {
             Grade::Fine => "Fine 良品",
             Grade::Superior => "Superior 上品",
             Grade::Spirit => "Spirit 灵品",
+            Grade::Divine => "Divine 神品",
         }
     }
 
@@ -334,6 +450,7 @@ impl Grade {
             Grade::Fine => 1.25,
             Grade::Superior => 1.5,
             Grade::Spirit => 1.9,
+            Grade::Divine => 2.4,
         }
     }
 
@@ -344,6 +461,16 @@ impl Grade {
             Grade::Fine => 1,
             Grade::Superior => 2,
             Grade::Spirit => 3,
+            Grade::Divine => 4,
+        }
+    }
+
+    /// The range its 灵韵 rolls in, if it carries any.
+    fn resonance(self) -> Option<(f32, f32)> {
+        match self {
+            Grade::Spirit => Some((5.0, 15.0)),
+            Grade::Divine => Some((12.0, 15.0)),
+            _ => None,
         }
     }
 }
@@ -436,6 +563,35 @@ pub struct Item {
     /// Item level: scales the base's own stats and caps its affixes.
     pub level: u8,
     pub affixes: Vec<Affix>,
+    /// Enhancement at a mechanic's anvil, 0 to `MAX_PLUS`. Weapons only.
+    #[serde(default)]
+    pub plus: u8,
+}
+
+/// Where a hero keeps an item: a backpack index, or a worn slot.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemAt {
+    Pack(u8),
+    Worn(Slot),
+}
+
+/// What raising a weapon to `+next` takes. Past +5 it needs the rare ores.
+fn enhance_cost(next: u8) -> Option<Cost> {
+    use Material::{BlackIron, CloudIron, ColdCopper, DarkCrystal, PigIron};
+    let (materials, gold): (&[(Material, u16)], u32) = match next {
+        1 => (&[(PigIron, 3)], 50),
+        2 => (&[(PigIron, 4)], 100),
+        3 => (&[(CloudIron, 4)], 200),
+        4 => (&[(CloudIron, 5)], 350),
+        5 => (&[(CloudIron, 6), (ColdCopper, 2)], 550),
+        6 => (&[(BlackIron, 4)], 800),
+        7 => (&[(BlackIron, 5)], 1200),
+        8 => (&[(BlackIron, 6), (DarkCrystal, 2)], 1800),
+        9 => (&[(BlackIron, 7), (DarkCrystal, 4)], 2700),
+        10 => (&[(BlackIron, 8), (DarkCrystal, 6)], 4000),
+        _ => return None,
+    };
+    Some(Cost::new(materials.iter().copied(), gold))
 }
 
 impl Item {
@@ -445,7 +601,28 @@ impl Item {
             grade: Grade::Mundane,
             level: level.max(1),
             affixes: Vec::new(),
+            plus: 0,
         }
+    }
+
+    /// What its next enhancement takes, or none when it is not a weapon or
+    /// is already at `MAX_PLUS`.
+    pub fn enhancement(&self) -> Option<Cost> {
+        if !self.base.is_weapon() {
+            return None;
+        }
+        enhance_cost(self.plus + 1)
+    }
+
+    /// How mighty it looks in hand: 0 for most, up to `MAX_GLOW` for a
+    /// divine weapon at +10.
+    pub fn glow(&self) -> u8 {
+        let grade = match self.grade {
+            Grade::Divine => 5,
+            Grade::Spirit => 2,
+            _ => 0,
+        };
+        (grade + self.plus / 2).min(MAX_GLOW)
     }
 
     /// Its base stats at its level and grade, then its affixes.
@@ -458,7 +635,11 @@ impl Item {
             .map(|&(stat, v)| {
                 let scaled = match stat {
                     Stat::Speed | Stat::Crit | Stat::Dodge | Stat::Haste => f32::from(v),
-                    _ => f32::from(v) * l * self.grade.scale(),
+                    _ => {
+                        let made = f32::from(v) * l * self.grade.scale();
+                        let plus = f32::from(self.plus);
+                        made + (made * PER_PLUS * plus).max(plus)
+                    }
                 };
                 Affix {
                     stat,
@@ -477,12 +658,15 @@ impl Item {
     }
 
     pub fn name(&self) -> String {
-        format!("{} {}", self.grade.name(), self.base.name())
+        let plus = if self.plus > 0 { format!("+{} ", self.plus) } else { String::new() };
+        format!("{plus}{} {}", self.grade.name(), self.base.name())
     }
 
     /// Whether a saved or sent item could have come from this game.
     pub fn plausible(&self) -> bool {
         self.level >= 1
+            && self.plus <= MAX_PLUS
+            && (self.plus == 0 || self.base.is_weapon())
             && self.affixes.len() <= MAX_AFFIXES
             && self.affixes.iter().all(|a| {
                 let cap = a.stat.cap(self.level);
@@ -493,7 +677,7 @@ impl Item {
                 .iter()
                 .filter(|a| a.stat == Stat::Resonance)
                 .count()
-                <= usize::from(self.grade == Grade::Spirit)
+                <= usize::from(self.grade.resonance().is_some())
     }
 
     /// A random item of `level` and `grade`.
@@ -505,10 +689,10 @@ impl Item {
             let value = (f32::from(cap) * rng.range(0.4, 1.0)).round().max(1.0) as i16;
             affixes.push(Affix { stat, value });
         }
-        if grade == Grade::Spirit {
+        if let Some((lo, hi)) = grade.resonance() {
             affixes.push(Affix {
                 stat: Stat::Resonance,
-                value: (rng.range(5.0, 15.0)).round() as i16,
+                value: rng.range(lo, hi).round() as i16,
             });
         }
         Item {
@@ -516,6 +700,7 @@ impl Item {
             grade,
             level: level.max(1),
             affixes,
+            plus: 0,
         }
     }
 }
@@ -527,6 +712,10 @@ pub struct Equipment(BTreeMap<Slot, Item>);
 impl Equipment {
     pub fn get(&self, s: Slot) -> Option<&Item> {
         self.0.get(&s)
+    }
+
+    pub fn get_mut(&mut self, s: Slot) -> Option<&mut Item> {
+        self.0.get_mut(&s)
     }
 
     pub fn put(&mut self, s: Slot, item: Item) -> Option<Item> {
@@ -726,6 +915,22 @@ impl Pack {
         self.gold = self.gold.saturating_add(n).min(MAX_GOLD);
     }
 
+    pub fn affords(&self, cost: &Cost) -> bool {
+        self.gold >= cost.gold && cost.short(self).is_none()
+    }
+
+    /// Takes `cost` whole, or nothing when it falls short.
+    pub fn pay(&mut self, cost: &Cost) -> bool {
+        if !self.affords(cost) {
+            return false;
+        }
+        self.gold -= cost.gold;
+        for (m, n) in &cost.materials {
+            self.take_material(*m, *n);
+        }
+        true
+    }
+
     /// False when the backpack is full.
     pub fn add_item(&mut self, item: Item) -> bool {
         if self.items.len() >= BACKPACK {
@@ -756,9 +961,13 @@ pub fn starter(class: Class) -> Equipment {
 /// The result of forging `base` from `material` at `level`. `skill` in
 /// [0, 1] is how well the heat, hammer, and quench went with the smith's
 /// dexterity and spirit blended in.
+///
+/// Divine needs `q` of 1.05, out of a best 0.75 + 0.15 + 0.2: so only the
+/// top materials reach it, and only with `skill` above 0.93.
 pub(crate) fn forge(rng: &mut Rng, base: Base, material: Material, level: u8, skill: f32) -> Item {
     let q = skill.clamp(0.0, 1.0) * 0.75 + material.quality() + rng.range(0.0, 0.2);
     let grade = match q {
+        q if q >= 1.05 => Grade::Divine,
         q if q >= 0.92 => Grade::Spirit,
         q if q >= 0.75 => Grade::Superior,
         q if q >= 0.5 => Grade::Fine,
@@ -802,6 +1011,62 @@ mod tests {
             bad += forge(&mut rng, Base::Blade, Material::PigIron, 5, 0.0).grade as u32;
         }
         assert!(good > bad * 2, "{good} vs {bad}");
+    }
+
+    fn divine_share(material: Material, skill: f32) -> f32 {
+        let mut rng = Rng::new(21);
+        let n = 4000;
+        let divine = (0..n)
+            .map(|_| forge(&mut rng, Base::Railgun, material, 30, skill))
+            .inspect(|i| assert!(i.plausible(), "{i:?}"))
+            .filter(|i| i.grade == Grade::Divine)
+            .count();
+        divine as f32 / n as f32
+    }
+
+    #[test]
+    fn divine_comes_only_from_near_perfect_work_with_the_top_materials() {
+        assert_eq!(divine_share(Material::BlackIron, 0.9), 0.0, "sloppy work");
+        assert_eq!(divine_share(Material::CloudIron, 1.0), 0.0, "lesser material");
+        let perfect = divine_share(Material::DarkCrystal, 1.0);
+        assert!((0.18..0.32).contains(&perfect), "{perfect}");
+    }
+
+    #[test]
+    fn a_divine_item_rolls_four_affixes_and_resonance() {
+        let item = Item::roll(&mut Rng::new(5), Base::Railgun, 30, Grade::Divine);
+        assert_eq!(item.affixes.len(), 5);
+        assert_eq!(item.affixes.iter().filter(|a| a.stat == Stat::Resonance).count(), 1);
+        let spirit = Item::roll(&mut Rng::new(5), Base::Railgun, 30, Grade::Spirit);
+        assert!(item.stats()[0].value > spirit.stats()[0].value);
+    }
+
+    #[test]
+    fn enhanced_weapons_stay_plausible_up_to_the_cap_and_no_further() {
+        let mut rng = Rng::new(4);
+        for (i, base) in Base::WEAPONS.into_iter().filter(|b| b.is_weapon()).enumerate() {
+            let m = Material::ALL[i % Material::ALL.len()];
+            let mut item = forge(&mut rng, base, m, 40, 1.0);
+            while item.enhancement().is_some() {
+                item.plus += 1;
+                assert!(item.plausible(), "{item:?}");
+            }
+            assert_eq!(item.plus, MAX_PLUS, "{base:?}");
+            item.plus += 1;
+            assert!(!item.plausible());
+        }
+        let mut ring = Item::plain(Base::Ring, 1);
+        assert_eq!(ring.enhancement(), None);
+        ring.plus = 1;
+        assert!(!ring.plausible(), "only weapons take enhancement");
+    }
+
+    #[test]
+    fn an_enhanced_name_leads_with_its_plus() {
+        let mut item = Item::plain(Base::Railgun, 30);
+        item.grade = Grade::Spirit;
+        item.plus = 7;
+        assert_eq!(item.name(), "+7 Spirit 灵品 Railgun");
     }
 
     #[test]

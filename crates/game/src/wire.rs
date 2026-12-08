@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::geom::Vec2;
-use crate::item::{Base, Material, Potion, Slot};
+use crate::item::{Base, ItemAt, Material, Potion, Slot};
 use crate::model::{
     ActorId, ActorState, Event, FlightView, Input, LootView, Member, PartyView, Sheet, Tick, Vitals,
 };
@@ -97,6 +97,8 @@ pub enum Action {
     },
     /// While downed: give up and go back to town now.
     Respawn,
+    /// Raise a weapon one plus at a town's anvil. Mechanics only.
+    Enhance(ItemAt),
 }
 
 #[derive(Debug, Serialize, Deserialize)]

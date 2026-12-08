@@ -174,6 +174,26 @@ mod tests {
     }
 
     #[test]
+    fn a_save_from_before_enhancement_loads_with_every_item_at_plus_zero() {
+        let mut s = CharacterSave::new(Class::Mechanic, false);
+        s.pack.items.push(Item::plain(Base::ArcGun, 3));
+        let mut json = serde_json::to_value(&s).expect("to json");
+        fn strip(v: &mut serde_json::Value) -> usize {
+            match v {
+                serde_json::Value::Object(o) => {
+                    usize::from(o.remove("plus").is_some()) + o.values_mut().map(strip).sum::<usize>()
+                }
+                serde_json::Value::Array(a) => a.iter_mut().map(strip).sum(),
+                _ => 0,
+            }
+        }
+        assert_eq!(strip(&mut json), 3, "wrench, leather, arc gun");
+        let old: CharacterSave = serde_json::from_value(json).expect("an old save loads");
+        assert_eq!(old, s);
+        assert_eq!(old.sanitized(), Some(s));
+    }
+
+    #[test]
     fn names_are_cleaned() {
         assert_eq!(clean_name("  \u{7}Ann\n "), "Ann");
         assert_eq!(clean_name(""), "Wanderer");

@@ -3,7 +3,7 @@
 
 use crate::beast::Species;
 use crate::geom::Vec2;
-use crate::item::{Equipment, Pack};
+use crate::item::{Equipment, Item, ItemAt, Pack};
 use crate::model::{ActorId, ActorState, Body, Input, Look, flag};
 use crate::physics::BODY_RADIUS;
 use crate::stats::{Attributes, Class, Derived, derive};
@@ -71,6 +71,20 @@ pub(crate) struct Hero {
 impl Hero {
     pub fn refresh(&mut self) {
         self.derived = derive(self.class, self.level, self.base, &self.gear);
+    }
+
+    pub fn item(&self, at: ItemAt) -> Option<&Item> {
+        match at {
+            ItemAt::Pack(i) => self.pack.items.get(usize::from(i)),
+            ItemAt::Worn(s) => self.gear.get(s),
+        }
+    }
+
+    pub fn item_mut(&mut self, at: ItemAt) -> Option<&mut Item> {
+        match at {
+            ItemAt::Pack(i) => self.pack.items.get_mut(usize::from(i)),
+            ItemAt::Worn(s) => self.gear.get_mut(s),
+        }
     }
 }
 
@@ -218,6 +232,7 @@ impl Actor {
                 female: h.female,
                 weapon: h.gear.weapon_kind(),
                 shield: h.gear.shielded(),
+                weapon_glow: h.gear.get(crate::item::Slot::MainHand).map_or(0, Item::glow),
             },
             Kind::Beast(b) => Look::Beast(b.species),
             Kind::Turret(_) => Look::Turret,

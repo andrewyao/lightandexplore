@@ -322,6 +322,7 @@ mod tests {
                 stat: Stat::Dexterity,
                 value: 10,
             }],
+            plus: 0,
         };
         gear.put(Slot::Ring1, ring);
         let bare = derive(Class::Archer, 1, Class::Archer.base(), &Equipment::default());
