@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Downloads the two free Quaternius packs that crates/engine/assets/elves.bin
+# Downloads the three free Quaternius packs that crates/engine/assets/elves.bin
 # is baked from, checks them against pinned hashes, and runs the bake.
 #
 # The packs are "name your own price" on itch.io; this takes the free
 # "No thanks, just take me to the downloads" path, the same requests the
 # page's own buttons make. The Quaternius Asset License forbids
-# redistributing the assets, so the zips stay in target/quaternius (cached
-# across runs) and elves.bin stays gitignored.
+# redistributing the Fantasy Races assets, so the zips stay in
+# target/quaternius (cached across runs) and elves.bin stays gitignored.
 #
 # Needs curl, unzip, and shasum.
 
@@ -21,6 +21,7 @@ UA="Mozilla/5.0 (lightandseek asset fetch)"
 PACKS=(
   "universal-animation-library|Universal Animation Library[Standard].zip|cc73fc4e495b82958207316596317a3f40b9fa38065bde1027937452da537724"
   "characters-fantasy-races|Characters - Fantasy Races Kit[Standard].zip|c9cba9bc0e4ef9a06026c5454eaa9bdce7bccf88211fda843cbe34c1eff67bcd"
+  "modular-character-outfits-fantasy|Modular Character Outfits - Fantasy[Standard].zip|c3468b18871cc8c8f05ab14df7712baf22cb9f389cbd870babf130e595187f70"
 )
 
 sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -79,14 +80,24 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 UAL="Universal Animation Library[Standard]/Unreal-Godot"
 ELF="Characters - Fantasy Races Kit[Standard]/Exports/GLB (Godot-Unreal)"
+OUTFITS="Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Outfits"
 # Whole archives: unzip reads the brackets in member names as a pattern.
 unzip -q -d "$WORK" "$CACHE/Universal Animation Library[Standard].zip"
 unzip -q -d "$WORK" "$CACHE/Characters - Fantasy Races Kit[Standard].zip"
+# Only the glTF outfits and their colour textures, not the FBX exports,
+# the modular parts, or the normal and roughness maps. A leading `*`
+# stands in for the bracketed top directory.
+unzip -q -d "$WORK" "$CACHE/Modular Character Outfits - Fantasy[Standard].zip" \
+  '*/glTF (Godot-Unreal)/Outfits/*_Peasant.*' \
+  '*/glTF (Godot-Unreal)/Outfits/*_Ranger.*' \
+  '*/glTF (Godot-Unreal)/Outfits/T_Peasant_BaseColor.png' \
+  '*/glTF (Godot-Unreal)/Outfits/T_Ranger_BaseColor.png'
 
 echo "==> Baking $OUT"
 (cd "$ROOT" && cargo run --release -p engine --example bake_figures -- \
   "$WORK/$UAL/UAL1_Standard.glb" \
   "$WORK/$UAL/UAL1_Standard_RM.glb" \
+  "$WORK/$OUTFITS" \
   "$WORK/$ELF/Elf_Male.glb" \
   "$WORK/$ELF/Elf_Female.glb" \
   "$OUT")

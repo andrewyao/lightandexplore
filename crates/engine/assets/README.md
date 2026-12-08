@@ -7,33 +7,63 @@ the byte layout of both.
 ## elves.bin (not committed)
 
 The player figures the game ships with: an elf man and an elf woman from
-Quaternius's Characters - Fantasy Races Kit (Standard). Their licence, the
-Quaternius Asset License, lets the game include them, but does not allow
-redistributing the assets themselves. This repository is public, so the
-baked file is gitignored. Bake it locally before you build a release.
+Quaternius's Characters - Fantasy Races Kit (Standard), each bare and in
+the Peasant and Ranger outfits from Quaternius's Modular Character Outfits
+- Fantasy (Standard). The elves' licence, the Quaternius Asset License,
+lets the game include them, but does not allow redistributing the assets
+themselves. The outfits are CC0 1.0 (public domain), but they are baked
+into the same file. This repository is public, so the baked file is
+gitignored. Bake it locally before you build a release.
 `scripts/deploy-web.sh` refuses to deploy without it.
 
-The bake puts each elf's body, hair, and eyes into one mesh over one
-1024 x 1024 texture. The horns in the kit's files are left out. The
-texture's alpha marks the underwear and the hair, which take the player's
-colour.
+It is format version 3. Each elf has three meshes on one skeleton: `Bare`
+(body, hair, and eyes; the kit's horns are left out), `Peasant`, and
+`Ranger`. A dressed mesh is the body with the triangles its garments cover
+cut away, plus the garments. The outfits are modelled around a different
+base body, so the bake moves each garment from that body's bind pose onto
+the elf's, joint by joint. The Ranger's hood is left out, so the elf's
+hair and ears show.
 
-`scripts/fetch-elves.sh` downloads both packs from itch.io (the free
+Each elf has one 2048 x 2048 texture atlas:
+
+| Quarter      | Holds                                                          |
+| ------------ | -------------------------------------------------------------- |
+| top left     | the elf's body (1024 x 768), hair (512 x 256), eyes (256 x 256) |
+| top right    | the Peasant texture, shrunk from 4096 x 4096                   |
+| bottom left  | the Ranger texture, shrunk from 4096 x 4096                    |
+| bottom right | free, for another outfit                                       |
+
+The texture's alpha marks what takes the player's colour: the underwear,
+the hair, the Peasant's linen shirt, and the Ranger's green tunic. Leather,
+belts, buckles, and boots keep their own colours.
+
+`scripts/fetch-elves.sh` downloads the three packs from itch.io (the free
 Standard tiers), checks them against pinned hashes, caches them in
 `target/quaternius`, and runs the bake. By hand, from the repository root,
-with the two Quaternius downloads unzipped:
+with the three Quaternius downloads unzipped:
 
 ```sh
 cargo run --release -p engine --example bake_figures -- \
     "Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb" \
     "Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard_RM.glb" \
+    "Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Outfits" \
     "Characters - Fantasy Races Kit[Standard]/Exports/GLB (Godot-Unreal)/Elf_Male.glb" \
     "Characters - Fantasy Races Kit[Standard]/Exports/GLB (Godot-Unreal)/Elf_Female.glb" \
     crates/engine/assets/elves.bin
 ```
 
 The in-place library file supplies the poses. The root-motion (`_RM`) file
-supplies the distance each locomotion loop travels.
+supplies the distance each locomotion loop travels. The bake reads
+`{Male,Female}_{Peasant,Ranger}.gltf`, their `.bin` buffers, and
+`T_{Peasant,Ranger}_BaseColor.png` from the outfits directory.
+
+To check the figures, render the close-ups. Each outfit gets a front and a
+back image of both elves standing, walking, sprinting, in the air, and
+drawing a bow:
+
+```sh
+cargo run --release -p engine --example scene -- target/scene.png
+```
 
 ## figures.bin
 
@@ -48,7 +78,8 @@ released under CC0 1.0 (public domain), so it is committed.
   They were recovered from the GLBs embedded in the 2026-11-29 morning
   release build. The source files are lost, so this file cannot be baked
   again. It is format version 1, which has no dye mask: the suit is found by
-  colour when the file loads.
+  colour when the file loads. It has no outfits, so a figure in any outfit
+  is drawn in the suit.
 
 ## beasts.bin
 
