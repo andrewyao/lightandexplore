@@ -42,10 +42,13 @@ fetch() {
     | awk -v RS='data-upload_id="' -v t="title=\"$name\"" 'NR > 1 && index($0, t) { sub(/".*/, ""); print; exit }')"
   [[ -n "$upload_id" ]] || { echo "error: no upload named '$name' on $game" >&2; return 1; }
 
-  # Answers with a signed storage URL that expires within a minute.
+  # Answers with a signed storage URL that expires within a minute, as the
+  # top-level "url", first or last: the download lightbox nested beside it
+  # has "url"s of its own.
   url="$(curl -fsS -A "$UA" -b "$jar" -X POST --data-urlencode "csrf_token=$csrf" \
     "$game/file/$upload_id?source=view_game&as_props=1&after_download_lightbox=true" \
-    | sed -n 's/.*"url":"\([^"]*\)".*/\1/p' | sed 's|\\/|/|g')"
+    | sed -n -e 's/^{"url":"\([^"]*\)".*/\1/p' -e 's/.*,"url":"\([^"]*\)"}$/\1/p' \
+    | head -1 | sed 's|\\/|/|g')"
   rm -f "$jar"
   [[ -n "$url" ]] || { echo "error: no file URL for '$name'" >&2; return 1; }
 
