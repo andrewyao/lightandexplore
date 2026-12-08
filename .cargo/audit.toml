@@ -1,0 +1,9 @@
+# Advisories cargo audit should not report. Each is an "unmaintained"
+# notice, not a vulnerability, on a crate we only reach through another.
+[advisories]
+ignore = [
+    # chrono: only through Cloudflare's worker crate, in crates/cloudflare.
+    "RUSTSEC-2026-0543",
+    # paste: a compile-time macro, only through leptos in the client.
+    "RUSTSEC-2024-0436",
+]
