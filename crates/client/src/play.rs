@@ -320,7 +320,7 @@ impl Play {
             None => draw::follow(game::Body::default(), yaw, 0.0),
         };
         let camera = cam.view(aspect);
-        self.painter.paint(&view, &self.gaits, yaw, now);
+        self.painter.paint(&view, &self.gaits, yaw, now, ui::guardian(&view).is_some());
         gpu.draw(&camera, &self.painter.draw((now / 1000.0) as f32));
         self.camera = Some(camera);
     }

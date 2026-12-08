@@ -21,6 +21,8 @@ use crate::gait::{Gaits, character};
 /// Chunks drawn around you, in rings.
 pub const DRAW_RINGS: i32 = 3;
 const EFFECT_MS: f64 = 450.0;
+/// How long the cinematic grade takes to fade fully in or out.
+const DRAMA_MS: f64 = 1500.0;
 
 pub fn ground(p: Vec2) -> Vec3 {
     Vec3::new(p.x, 0.0, p.y)
@@ -83,8 +85,15 @@ fn ease_env(from: Environment, to: Environment, t: f32) -> Environment {
             from.fog[0] + (to.fog[0] - from.fog[0]) * t,
             from.fog[1] + (to.fog[1] - from.fog[1]) * t,
         ],
+        grade: engine::Grade::lerp(&from.grade, &to.grade, t),
         ..to
     }
+}
+
+/// `drama` moved `dt_ms` along its fade toward 1 if `on`, else toward 0.
+fn toward(drama: f32, on: bool, dt_ms: f64) -> f32 {
+    let step = (dt_ms / DRAMA_MS) as f32;
+    if on { (drama + step).min(1.0) } else { (drama - step).max(0.0) }
 }
 
 /// A thin box from `a` to `b`, `across` wide and tall.
@@ -963,6 +972,9 @@ pub struct Painter {
     art: BTreeMap<ChunkKey, ChunkArt>,
     effects: Vec<Effect>,
     env: Option<Environment>,
+    /// How far the cinematic grade has faded in, 0 to 1.
+    drama: f32,
+    painted_ms: Option<f64>,
     pub instances: Vec<Instance>,
     pub models: Vec<Placed>,
     pub figures: Vec<Figure>,
@@ -994,8 +1006,9 @@ impl Painter {
         }
     }
 
-    /// Fills this frame's lists for `view`, seen from a camera at `cam_yaw`.
-    pub fn paint(&mut self, view: &ViewState<'_>, gaits: &Gaits, cam_yaw: f32, now_ms: f64) {
+    /// Fills this frame's lists for `view`, seen from a camera at `cam_yaw`,
+    /// fading the cinematic grade in while `dramatic`.
+    pub fn paint(&mut self, view: &ViewState<'_>, gaits: &Gaits, cam_yaw: f32, now_ms: f64, dramatic: bool) {
         let now_s = (now_ms / 1000.0) as f32;
         self.instances.clear();
         self.models.clear();
@@ -1113,15 +1126,23 @@ impl Painter {
             None => target,
         };
         self.env = Some(env);
+        let dt = self.painted_ms.map_or(0.0, |t| (now_ms - t).max(0.0));
+        self.drama = toward(self.drama, dramatic, dt);
+        self.painted_ms = Some(now_ms);
     }
 
     pub fn draw(&self, seconds: f32) -> SceneDraw<'_> {
+        let env = self.env.unwrap_or_default();
+        let t = self.drama * self.drama * (3.0 - 2.0 * self.drama);
         SceneDraw {
             instances: &self.instances,
             models: &self.models,
             figures: &self.figures,
             wedges: &self.wedges,
-            env: self.env.unwrap_or_default(),
+            env: Environment {
+                grade: engine::Grade::lerp(&env.grade, &engine::Grade::CINEMATIC, t),
+                ..env
+            },
             seconds,
         }
     }
@@ -1156,6 +1177,15 @@ mod tests {
                 .count();
             assert_eq!(art.models.len(), trees);
         }
+    }
+
+    #[test]
+    fn drama_fades_in_over_its_span_and_back_out() {
+        let half = toward(0.0, true, DRAMA_MS / 2.0);
+        assert!((half - 0.5).abs() < 1e-6, "{half}");
+        assert_eq!(toward(half, true, DRAMA_MS), 1.0);
+        assert_eq!(toward(1.0, false, DRAMA_MS * 2.0), 0.0);
+        assert_eq!(toward(0.0, false, 16.0), 0.0);
     }
 
     #[test]
