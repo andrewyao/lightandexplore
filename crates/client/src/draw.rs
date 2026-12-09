@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use engine::figure::{self, Figure, Hands, Joint, Outfit};
+use engine::figure::{self, Figure, Hands, Joint, Outfit, Pose, Sling, Stroke};
 use engine::model::Model;
 use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Terrain, Wedge};
 use game::beast::Species;
@@ -17,7 +17,7 @@ use game::world::{Biome, Chunk, ChunkKey, HEIGHT_SIDE, HEIGHT_STEP, Map, PropKin
 use game::{ActorState, Body, Event, FlightView, Look, LootKind, LootView, Vec2, ViewState, flag};
 use glam::{Mat3, Mat4, Quat, Vec3};
 
-use crate::gait::{Gaits, character};
+use crate::gait::{self, Arrow, Gaits, Hold, character};
 
 /// Chunks drawn around you, in rings.
 pub const DRAW_RINGS: i32 = 3;
@@ -874,52 +874,58 @@ fn swipe(base: Base) -> Option<Swipe> {
     }
 }
 
-/// A melee weapon's frame `t` of the way through a swing: a diagonal cut
-/// from high over the right shoulder down across to the front left, its
-/// edge leading. It pivots on the hand, which keeps the blade out in front
-/// of the body.
-fn slash(ahead: Vec3, right: Vec3, t: f32) -> Mat3 {
-    let from = (Vec3::Y * 0.8 + right * 0.5 - ahead * 0.35).normalize();
-    let to = (Vec3::Y * -0.3 - right * 0.55 + ahead * 0.78).normalize();
-    let axis = from.cross(to).normalize();
-    let eased = t * t * (3.0 - 2.0 * t);
-    let dir = Quat::from_axis_angle(axis, from.angle_between(to) * eased) * from;
-    let motion = axis.cross(dir);
-    Mat3::from_cols(dir, motion.cross(dir), motion)
-}
-
-/// The glowing streaks a swing leaves behind its edge: arcs traced by
-/// points across `s`, the outermost longest and thickest, each tapering to
-/// nothing behind the weapon.
-fn trail(hand: Vec3, ahead: Vec3, right: Vec3, s: Swipe, t: f32, out: &mut Vec<Instance>) {
+/// The glowing streaks a blow leaves behind its edge: arcs traced by
+/// points across `s` as `f`'s stroke carried them, the outermost longest
+/// and thickest, each tapering to nothing behind the weapon.
+fn trail(f: &Figure, s: Swipe, out: &mut Vec<Instance>) {
     const SEGMENTS: usize = 7;
     const SPAN: f32 = 0.3;
+    let Hands::Stroke { kind, t } = f.pose.hands else {
+        return;
+    };
+    let [from, _] = Stroke::CUT;
+    if t <= from {
+        return;
+    }
+    let blade = |t: f32| {
+        let g = Figure {
+            pose: Pose {
+                hands: Hands::Stroke { kind, t: t.max(from) },
+                ..f.pose
+            },
+            ..*f
+        };
+        (joint_at(&g, Joint::RightHand), figure::blade(&g))
+    };
     for (across, reach, thick) in [(0.0, 1.0, 0.045), (0.4, 0.7, 0.028), (0.75, 0.45, 0.018)] {
         let p = s.outer.lerp(s.inner, across);
-        let at = |age: f32| hand + slash(ahead, right, (t - SPAN * reach * age).max(0.0)) * p;
-        for k in 0..SEGMENTS {
-            let (a0, a1) = (k as f32 / SEGMENTS as f32, (k + 1) as f32 / SEGMENTS as f32);
-            let (p0, p1) = (at(a0), at(a1));
-            let d = p1 - p0;
+        let points: Vec<Vec3> = (0..=SEGMENTS)
+            .map(|k| {
+                let (h, m) = blade(t - SPAN * reach * k as f32 / SEGMENTS as f32);
+                h + m * p
+            })
+            .collect();
+        for (k, pair) in points.windows(2).enumerate() {
+            let d = pair[1] - pair[0];
             if d.length() < 1e-3 {
                 break;
             }
-            let w = thick * (1.0 - (a0 + a1) / 2.0);
+            let w = thick * (1.0 - (k as f32 + 0.5) / SEGMENTS as f32);
             let x = d.normalize();
             // Each piece overlaps the next so the arc reads as one stroke.
             let size = Vec3::new(d.length() * 1.6, w, w);
-            out.push(part(Shape::Sphere, (p0 + p1) / 2.0, x, x.any_orthonormal_vector(), size, s.color, Material::Glow));
+            out.push(part(Shape::Sphere, (pair[0] + pair[1]) / 2.0, x, x.any_orthonormal_vector(), size, s.color, Material::Glow));
         }
     }
 }
 
-/// A round shield on the left arm, its face turned a little outward,
+/// A round shield whose back rests at `at`, its face turned to `n`,
 /// painted in the bearer's `paint`.
-fn shield(hand: Vec3, ahead: Vec3, right: Vec3, paint: [f32; 3], out: &mut Vec<Instance>) {
-    let n = (ahead - right * 0.35).normalize();
-    let across = n.cross(Vec3::Y).normalize();
+fn shield(at: Vec3, n: Vec3, paint: [f32; 3], out: &mut Vec<Instance>) {
+    let n = n.normalize();
+    let across = n.cross(Vec3::Y).normalize_or(Vec3::X);
     let up = across.cross(n);
-    let c = hand + n * 0.048 + Vec3::Y * 0.03;
+    let c = at + n * 0.048;
     out.extend([
         part(Shape::Cylinder, c, across, n, Vec3::new(0.384, 0.027, 0.384), [0.48, 0.32, 0.18], Material::Wood),
         part(Shape::Cylinder, c + n * 0.012, across, n, Vec3::new(0.276, 0.006, 0.276), paint, Material::Plain),
@@ -949,48 +955,105 @@ fn weapon_aura(parts: &[Instance], glow: u8) -> Vec<Instance> {
     out
 }
 
-/// What a hero figure holds, swinging if `swing` is some, and the light a
-/// forged blade's cracks throw.
-pub fn held(f: &Figure, weapon: Option<(Base, Grade)>, glow: u8, shielded: bool, swing: Option<f32>, out: &mut Vec<Instance>) -> Option<PointLight> {
+/// Where `j` of `f` is in the world.
+fn joint_at(f: &Figure, j: Joint) -> Vec3 {
+    figure::joint(f, j).map_or(f.feet, |a| a.translation.into())
+}
+
+/// Where `j` of `f` is, and its own frame turned as the body has turned it
+/// from standing: +Z ahead, +X its left.
+fn torso(f: &Figure, j: Joint) -> (Vec3, Mat3) {
+    let rest = Figure {
+        pose: Pose::default(),
+        ..*f
+    };
+    let turned = match (figure::joint(f, j), figure::joint(&rest, j)) {
+        (Some(now), Some(then)) => Mat3::from(now.matrix3) * Mat3::from(then.matrix3).inverse(),
+        _ => Mat3::IDENTITY,
+    };
+    (joint_at(f, j), turned * Mat3::from_rotation_y(f.yaw))
+}
+
+/// The frame at `at` whose +X lies along `x` and whose +Y lies as near
+/// `y` as it can.
+fn framed(at: Vec3, x: Vec3, y: Vec3) -> Mat4 {
+    let x = x.normalize();
+    let y = y.reject_from_normalized(x).normalize();
+    Mat4::from_translation(at) * Mat4::from_mat3(Mat3::from_cols(x, y, x.cross(y)))
+}
+
+/// Where `base` rides when it is not in hand, in the frame of the joint it
+/// hangs from: its grip, the way it points from there, and the way its
+/// flats or its top face.
+fn slung(base: Base) -> (Joint, Vec3, Vec3, Vec3) {
+    let out_back = -Vec3::Z;
+    match gait::sling(base) {
+        // Limbs across the back from over the left shoulder, outside the
+        // quiver.
+        Sling::LeftShoulder => (Joint::Chest, Vec3::new(0.0, 0.0, -0.15), Vec3::new(-1.0, 0.5, 0.0), Vec3::new(0.5, 1.0, 0.0)),
+        Sling::Hip => (Joint::Hips, Vec3::new(-0.12, 0.0, 0.02), Vec3::new(0.0, -1.0, 0.2), Vec3::new(-1.0, 0.0, 0.0)),
+        // Hilt up behind the right shoulder, blade down to the left hip.
+        Sling::RightShoulder if !base.ranged() => (Joint::Chest, Vec3::new(-0.08, 0.15, -0.13), Vec3::new(0.45, -1.0, 0.0), out_back),
+        // Muzzle or head up behind the right shoulder.
+        Sling::RightShoulder => (Joint::Chest, Vec3::new(0.02, -0.02, -0.12), Vec3::new(-0.45, 1.0, 0.0), out_back),
+    }
+}
+
+/// A quiver on the right of the back, fletchings showing over the
+/// shoulder.
+fn quiver(f: &Figure, out: &mut Vec<Instance>) {
+    let (chest, turn) = torso(f, Joint::Chest);
+    let p = |v: Vec3| chest + turn * v;
+    let (bottom, top) = (p(Vec3::new(0.02, -0.3, -0.07)), p(Vec3::new(-0.06, 0.13, -0.09)));
+    out.push(along(bottom, top, 0.06, LEATHER, Material::Fabric));
+    out.push(along(top - (top - bottom) * 0.04, top, 0.066, GOLD, Material::Metal));
+    let up = (top - bottom).normalize();
+    for k in 0..3 {
+        let off = turn * Vec3::new(0.014 * (k as f32 - 1.0), 0.0, 0.01 * (k % 2) as f32);
+        out.extend(arrow(top + up * (0.06 + 0.012 * k as f32) + off, -up));
+    }
+}
+
+/// What a hero figure holds and how, as `hold` says, and the light a forged
+/// blade's cracks throw.
+pub fn held(f: &Figure, weapon: Option<(Base, Grade)>, glow: u8, shielded: bool, hold: Hold, out: &mut Vec<Instance>) -> Option<PointLight> {
     if f.pose.fallen > 0.5 {
         return None;
     }
-    let at = |j: Joint| figure::joint(f, j).map_or(f.feet, |a| a.translation.into());
+    let (chest, turn) = torso(f, Joint::Chest);
     let ahead = engine::facing(f.yaw);
     let right = ahead.cross(Vec3::Y);
-    if shielded {
-        shield(at(Joint::LeftHand), ahead, right, f.color, out);
+    if shielded && hold.drawn {
+        shield(joint_at(f, Joint::LeftHand) + Vec3::Y * 0.03, ahead - right * 0.35, f.color, out);
+    } else if shielded {
+        shield(chest + turn * Vec3::new(0.0, -0.02, -0.09), turn * -Vec3::Z, f.color, out);
     }
     let (w, grade) = weapon?;
-    let hand = if w == Base::Bow { at(Joint::LeftHand) } else { at(Joint::RightHand) };
-    let place = match (w, swing.zip(swipe(w))) {
-        (_, Some((t, s))) => {
-            trail(hand, ahead, right, s, t, out);
-            Mat4::from_translation(hand) * Mat4::from_mat3(slash(ahead, right, t))
+    if w == Base::Bow {
+        quiver(f, out);
+    }
+    let place = match (w, swipe(w)) {
+        _ if !hold.drawn => {
+            let (j, at, x, y) = slung(w);
+            let (from, turn) = torso(f, j);
+            framed(from + turn * at, turn * x, turn * y)
         }
         (Base::Bow, _) => {
-            let place = aimed(hand, ahead);
-            let draw = match f.pose.hands {
-                Hands::Bow { pull, .. } => pull.clamp(0.0, 1.0),
-                _ => 0.0,
-            };
-            let rest = Vec3::new(-0.054, 0.0, 0.0);
-            let pulled = place.inverse().transform_point3(at(Joint::RightHand));
-            let nock = (draw > 0.0).then(|| rest.lerp(pulled, draw));
-            out.extend(placed(place, bow(nock)));
-            if let Some(n) = nock.filter(|_| draw > 0.5) {
-                out.extend(placed(place, arrow(n).to_vec()));
-            }
+            bow_in_hand(f, hold.arrow, out);
             return None;
         }
+        (_, Some(s)) => {
+            trail(f, s, out);
+            Mat4::from_translation(joint_at(f, Joint::RightHand)) * Mat4::from_mat3(figure::blade(f))
+        }
         (Base::Staff, _) => {
-            let lean = if swing.is_some() { 0.6 } else { 0.12 };
-            aimed(hand, Vec3::Y + ahead * lean + right * 0.06)
+            let lean = if hold.swing.is_some() { 0.6 } else { 0.12 };
+            aimed(joint_at(f, Joint::RightHand), Vec3::Y + ahead * lean + right * 0.06)
         }
         // A gun fires from the hip and is carried muzzle up, which from
         // the camera behind shows its length rather than its end.
-        _ if w.ranged() && swing.is_some() => aimed(hand, ahead),
-        _ => aimed(hand, ahead * 0.35 + Vec3::Y * 0.9 + right * 0.15),
+        _ if hold.swing.is_some() => aimed(joint_at(f, Joint::RightHand), ahead),
+        _ => aimed(joint_at(f, Joint::RightHand), ahead * 0.35 + Vec3::Y * 0.9 + right * 0.15),
     };
     let mut parts = weapon_parts(w, grade);
     parts.extend(weapon_aura(&parts, glow));
@@ -1004,11 +1067,34 @@ pub fn held(f: &Figure, weapon: Option<(Base, Grade)>, glow: u8, shielded: bool,
     })
 }
 
-/// An arrow nocked at `nock` in a bow's frame, resting on the grip.
-fn arrow(nock: Vec3) -> [Instance; 4] {
-    let d = (Vec3::new(0.012, 0.018, 0.0) - nock).normalize();
+/// A bow in the left hand, its string bent to the string hand while an
+/// arrow is on it, and the arrow wherever `arrow` has it.
+fn bow_in_hand(f: &Figure, arrow_at: Arrow, out: &mut Vec<Instance>) {
+    let place = aimed(joint_at(f, Joint::LeftHand), engine::facing(f.yaw));
+    let string_hand = joint_at(f, Joint::RightHand);
+    let pulled = place.inverse().transform_point3(string_hand);
+    let nock = (arrow_at == Arrow::Nocked).then_some(pulled);
+    out.extend(placed(place, bow(nock)));
+    match arrow_at {
+        Arrow::None => {}
+        Arrow::Nocked => {
+            let grip = place.transform_point3(Vec3::new(0.012, 0.018, 0.0));
+            out.extend(arrow(string_hand, grip - string_hand));
+        }
+        Arrow::Fetched(t) => {
+            let (_, turn) = torso(f, Joint::Chest);
+            let drawn = turn * Vec3::new(0.15, -1.0, 0.1);
+            let to_bow = joint_at(f, Joint::LeftHand) - string_hand;
+            out.extend(arrow(string_hand, drawn.lerp(to_bow.normalize_or(drawn), t)));
+        }
+    }
+}
+
+/// An arrow from its nock at `nock`, pointing along `dir`.
+fn arrow(nock: Vec3, dir: Vec3) -> [Instance; 4] {
+    let d = dir.normalize_or(Vec3::Z);
     let head = nock + d * 0.492;
-    let up = d.cross(Vec3::Z).normalize();
+    let up = d.cross(d.any_orthonormal_vector()).normalize();
     let fletch = |side: Vec3| part(Shape::Prism, nock + d * 0.042, side, -d, Vec3::new(0.003, 0.054, 0.027), [0.85, 0.15, 0.1], Material::Fabric);
     [
         along(nock, head, 0.0072, [0.7, 0.55, 0.35], Material::Wood),
@@ -1229,7 +1315,7 @@ impl Painter {
                         pose: gaits.pose(a.id),
                     };
                     if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {
-                        self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.swing(a.id), &mut self.instances));
+                        self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.hold(a.id), &mut self.instances));
                     }
                     self.figures.push(f);
                 }
@@ -1447,13 +1533,43 @@ mod tests {
             color: [1.0; 3],
             pose: figure::Pose::default(),
         };
-        let light = |w: Option<(Base, Grade)>| held(&hero, w, 0, false, None, &mut Vec::new());
+        let light = |w: Option<(Base, Grade)>| held(&hero, w, 0, false, Hold::READY, &mut Vec::new());
         assert!(light(Some((Base::Sword, Grade::Fine))).is_none());
         assert!(light(Some((Base::Gun, Grade::Spirit))).is_none());
         assert!(light(None).is_none());
         let lit = light(Some((Base::Sword, Grade::Spirit))).expect("a forged sword glows");
         let hand = figure::joint(&hero, Joint::RightHand).expect("a hand").translation;
         assert!(lit.pos.distance(hand.into()) < 0.6, "{:?} from {hand:?}", lit.pos);
+    }
+
+    #[test]
+    fn a_slung_weapon_rides_on_the_back_and_a_drawn_one_in_the_hand() {
+        for yaw in [0.0, 2.0] {
+            let hero = Figure {
+                character: figure::Character::Woman,
+                outfit: Outfit::Peasant,
+                feet: Vec3::new(3.0, 1.0, -2.0),
+                yaw,
+                color: [1.0; 3],
+                pose: figure::Pose::default(),
+            };
+            let chest = Vec3::from(figure::joint(&hero, Joint::Chest).expect("a chest").translation);
+            let right = Vec3::from(figure::joint(&hero, Joint::RightHand).expect("a hand").translation);
+            for b in [Base::Sword, Base::Axe, Base::Gun, Base::Staff] {
+                let parts = |hold: Hold| {
+                    let mut parts = Vec::new();
+                    held(&hero, Some((b, Grade::Mundane)), 0, false, hold, &mut parts);
+                    parts.iter().map(|p| p.model.w_axis.truncate()).collect::<Vec<Vec3>>()
+                };
+                let to_hand = |at: &[Vec3]| at.iter().map(|p| p.distance(right)).fold(f32::INFINITY, f32::min);
+                let (slung, drawn) = (parts(Hold { drawn: false, ..Hold::READY }), parts(Hold::READY));
+                let middle = slung.iter().sum::<Vec3>() / slung.len() as f32;
+                let behind = (middle - chest).dot(engine::facing(yaw));
+                assert!(behind < -0.05, "{b:?} slung {behind} ahead of the chest");
+                assert!(to_hand(&drawn) < 0.06, "{b:?} drawn, {} off the hand", to_hand(&drawn));
+                assert!(to_hand(&slung) > 0.15, "{b:?} slung, {} off the hand", to_hand(&slung));
+            }
+        }
     }
 
     #[test]

@@ -11,17 +11,24 @@
 //! - `run.png`: mid-stride, the same view.
 //! - `follow.png`: standing, from the game's follow camera in a 1280 x 720
 //!   window, cropped to the hero and doubled so its pixels show.
-//! - `swing.png`: a row per melee weapon through its swing, close up, and
-//!   in the last two columns running, from the follow camera.
+//! - `sheathed.png`: each weapon carried, slung or at the hip, from behind
+//!   standing and then running.
+//! - `swing.png`: a row per stroke with a sword, then one per other melee
+//!   weapon, through the blow close up, and in the last two columns
+//!   running, from the follow camera.
 //! - `fire.png`: each ranged weapon shooting on the run, close up, then
 //!   from the follow camera.
-//! - `bow.png`: drawing the bow, from the side, then from the follow camera.
+//! - `bow.png`: a shot's whole cycle, from the side and below it from
+//!   behind: loosed, back to the quiver, the arrow out, nocked, drawn,
+//!   held, eased to a ready; last, fetching and drawn from the follow
+//!   camera.
 
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 use std::path::PathBuf;
 
 use client::draw::{class_color, follow, held};
-use engine::figure::{Character, Figure, Hands, Outfit, Pose};
+use client::gait::{Arrow, Hold, shooting};
+use engine::figure::{Character, Figure, Hands, Outfit, Pose, Stroke};
 use engine::{Environment, Instance, Offscreen, SceneDraw, View, write_png};
 use game::item::{Base, Grade};
 use game::stats::Class;
@@ -111,10 +118,6 @@ const KITS: [Kit; 11] = [
     kit(Base::ArcGun),
 ];
 
-fn at_draw(pull: f32) -> Hands {
-    Hands::Bow { raise: 1.0, pull, fetch: 0.0 }
-}
-
 fn hero(i: usize, kit: Kit, pose: Pose) -> Figure {
     let class = Class::ALL.into_iter().find(|c| kit.weapon.usable_by(*c)).unwrap_or(Class::Fighter);
     Figure {
@@ -137,9 +140,9 @@ struct Stage {
 }
 
 impl Stage {
-    fn draw(&mut self, window: bool, view: &View, f: Figure, kit: Kit, swing: Option<f32>) -> Vec<u8> {
+    fn draw(&mut self, window: bool, view: &View, f: Figure, kit: Kit, hold: Hold) -> Vec<u8> {
         let mut instances: Vec<Instance> = Vec::new();
-        let light = held(&f, Some((kit.weapon, self.make)), 0, kit.shielded, swing, &mut instances);
+        let light = held(&f, Some((kit.weapon, self.make)), 0, kit.shielded, hold, &mut instances);
         let off = if window { &mut self.window } else { &mut self.close };
         off.render(
             view,
@@ -157,12 +160,12 @@ impl Stage {
 
     /// From `turn` radians round to the figure's left of straight ahead of
     /// it, a little above its chest.
-    fn close(&mut self, f: Figure, kit: Kit, swing: Option<f32>, turn: f32) -> Shot {
+    fn close(&mut self, f: Figure, kit: Kit, hold: Hold, turn: f32) -> Shot {
         let target = f.feet + Vec3::Y * 0.6;
         let eye = target + Vec3::new(1.05 * turn.sin(), 0.2, 1.05 * turn.cos());
         let view = View::look(eye, target, self.close.aspect());
         Shot {
-            rgba: self.draw(false, &view, f, kit, swing),
+            rgba: self.draw(false, &view, f, kit, hold),
             size: TILE,
             from: [0, 0],
             zoom: 1,
@@ -170,14 +173,14 @@ impl Stage {
     }
 
     /// From where the game's camera sits behind the hero, cropped to it.
-    fn follow(&mut self, f: Figure, kit: Kit, swing: Option<f32>) -> Shot {
+    fn follow(&mut self, f: Figure, kit: Kit, hold: Hold) -> Shot {
         let body = Body {
             pos: Vec2::new(f.feet.x, f.feet.z),
             yaw: f.yaw,
             ..Body::default()
         };
         let view = follow(body, f.feet.y, f.yaw, 0.0).view(self.window.aspect());
-        let rgba = self.draw(true, &view, f, kit, swing);
+        let rgba = self.draw(true, &view, f, kit, hold);
         let [x, y] = view.project(f.feet + Vec3::Y * 0.55, WINDOW).expect("hero ahead of the eye");
         let [w, h] = TILE.map(|t| t / ZOOM);
         Shot {
@@ -209,50 +212,81 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let rows = KITS.len().div_ceil(PER_ROW);
 
+    let ready = Hold::READY;
     let mut idle = Sheet::new(PER_ROW, rows);
     let mut run = Sheet::new(PER_ROW, rows);
     let mut behind = Sheet::new(PER_ROW, rows);
     for (i, &kit) in KITS.iter().enumerate() {
-        idle.put(i, &stage.close(hero(i, kit, Pose::default()), kit, None, -0.45));
-        run.put(i, &stage.close(hero(i, kit, running), kit, None, -0.45));
-        behind.put(i, &stage.follow(hero(i, kit, Pose::default()), kit, None));
+        idle.put(i, &stage.close(hero(i, kit, Pose::default()), kit, ready, -0.45));
+        run.put(i, &stage.close(hero(i, kit, running), kit, ready, -0.45));
+        behind.put(i, &stage.follow(hero(i, kit, Pose::default()), kit, ready));
     }
     idle.write(dir.join("idle.png"))?;
     run.write(dir.join("run.png"))?;
     behind.write(dir.join("follow.png"))?;
 
-    let melee: Vec<(usize, Kit)> = KITS.iter().copied().enumerate().filter(|(_, k)| !k.weapon.ranged() && !k.shielded).collect();
-    let phases = [0.1, 0.3, 0.5, 0.7, 0.9];
-    let from_behind = [0.4, 0.7];
+    let slung = Hold { drawn: false, ..ready };
+    let mut sheathed = Sheet::new(PER_ROW, 2 * rows);
+    for (i, &kit) in KITS.iter().enumerate() {
+        let (row, col) = (i / PER_ROW, i % PER_ROW);
+        sheathed.put(2 * row * PER_ROW + col, &stage.close(hero(i, kit, Pose::default()), kit, slung, PI - 0.6));
+        sheathed.put((2 * row + 1) * PER_ROW + col, &stage.close(hero(i, kit, running), kit, slung, PI - 0.6));
+    }
+    sheathed.write(dir.join("sheathed.png"))?;
+
+    let sword = (0, KITS[0]);
+    let others = KITS.iter().copied().enumerate().skip(1).filter(|(_, k)| !k.weapon.ranged() && !k.shielded);
+    let rows: Vec<(usize, Kit, Stroke)> = Stroke::ALL
+        .iter()
+        .map(|&s| (sword.0, sword.1, s))
+        .chain(others.zip(Stroke::ALL.iter().cycle()).map(|((i, k), &s)| (i, k, s)))
+        .collect();
+    let phases = [0.15, 0.3, 0.45, 0.6, 0.75];
+    let from_behind = [0.4, 0.6];
     let cols = phases.len() + from_behind.len();
-    let mut swing = Sheet::new(cols, melee.len());
-    for (row, &(i, kit)) in melee.iter().enumerate() {
+    let mut swing = Sheet::new(cols, rows.len());
+    for (row, &(i, kit, kind)) in rows.iter().enumerate() {
+        let striking = |t: f32, gait: Pose| Pose {
+            hands: Hands::Stroke { kind, t },
+            ..gait
+        };
+        let hold = |t: f32| Hold { swing: Some(t), ..ready };
         for (col, &t) in phases.iter().enumerate() {
-            swing.put(row * cols + col, &stage.close(hero(i, kit, Pose::default()), kit, Some(t), -0.3));
+            swing.put(row * cols + col, &stage.close(hero(i, kit, striking(t, Pose::default())), kit, hold(t), -0.3));
         }
         for (col, &t) in from_behind.iter().enumerate() {
-            swing.put(row * cols + phases.len() + col, &stage.follow(hero(i, kit, running), kit, Some(t)));
+            swing.put(row * cols + phases.len() + col, &stage.follow(hero(i, kit, striking(t, running)), kit, hold(t)));
         }
     }
     swing.write(dir.join("swing.png"))?;
 
     let ranged: Vec<(usize, Kit)> = KITS.iter().copied().enumerate().filter(|(_, k)| k.weapon.ranged()).collect();
     let mut fire = Sheet::new(ranged.len(), 2);
+    let firing = Hold { swing: Some(0.5), ..ready };
     for (col, &(i, kit)) in ranged.iter().enumerate() {
-        fire.put(col, &stage.close(hero(i, kit, running), kit, Some(0.5), -0.45));
-        fire.put(ranged.len() + col, &stage.follow(hero(i, kit, running), kit, Some(0.5)));
+        fire.put(col, &stage.close(hero(i, kit, running), kit, firing, -0.45));
+        fire.put(ranged.len() + col, &stage.follow(hero(i, kit, running), kit, firing));
     }
     fire.write(dir.join("fire.png"))?;
 
     let (i, bow) = (5, KITS[5]);
-    let aims = [0.0, 0.5, 1.0];
-    let mut drawn = Sheet::new(aims.len() + 1, 1);
-    for (col, &aim) in aims.iter().enumerate() {
-        let f = hero(i, bow, Pose { hands: at_draw(aim), ..Pose::default() });
-        drawn.put(col, &stage.close(f, bow, None, -FRAC_PI_2));
+    let shot = |ms: f64, gait: Pose| {
+        let (hands, arrow) = shooting(ms, false);
+        (hero(i, bow, Pose { hands, ..gait }), Hold { arrow, ..ready })
+    };
+    let cycle = [50.0, 160.0, 250.0, 330.0, 470.0, 650.0, 1000.0, 2500.0];
+    let cols = cycle.len() + 1;
+    let mut drawn = Sheet::new(cols, 2);
+    for (col, &ms) in cycle.iter().enumerate() {
+        let (f, hold) = shot(ms, Pose::default());
+        drawn.put(col, &stage.close(f, bow, hold, -FRAC_PI_2));
+        drawn.put(cols + col, &stage.close(f, bow, hold, PI - 0.6));
     }
-    let f = hero(i, bow, Pose { hands: at_draw(1.0), ..Pose::default() });
-    drawn.put(aims.len(), &stage.follow(f, bow, None));
+    for (row, ms) in [330.0, 1000.0].into_iter().enumerate() {
+        let (f, hold) = shot(ms, running);
+        drawn.put(row * cols + cycle.len(), &stage.follow(f, bow, hold));
+    }
     drawn.write(dir.join("bow.png"))?;
+    assert!(matches!(shot(330.0, running).1.arrow, Arrow::Fetched(_)), "an arrow on its way from the quiver");
     Ok(())
 }

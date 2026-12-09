@@ -335,13 +335,15 @@ fn smooth(x: f32) -> f32 {
 /// leads, the second across its flats.
 pub fn blade(figure: &Figure) -> Mat3 {
     let carried = CARRIED.normalize();
-    let ahead = Vec3::Z.reject_from_normalized(carried).normalize();
+    // Held, the edge leads to the right, so the camera behind sees the
+    // flat.
+    let rightward = Vec3::NEG_X.reject_from_normalized(carried).normalize();
     let (dir, edge) = match figure.pose.hands {
         Hands::Stroke { kind, t } => {
             let (weight, k, edge) = kind.at(t.clamp(0.0, 1.0));
-            (carried.lerp(k.blade, weight).normalize(), ahead.lerp(edge, weight))
+            (carried.lerp(k.blade, weight).normalize(), rightward.lerp(edge, weight))
         }
-        _ => (carried, ahead),
+        _ => (carried, rightward),
     };
     let edge = edge
         .reject_from_normalized(dir)
