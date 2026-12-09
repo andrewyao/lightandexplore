@@ -19,6 +19,10 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 
 use crate::gait::{self, Arrow, Gaits, Hold, character};
 
+mod loot;
+
+pub use loot::{loot_parts, lying};
+
 /// Chunks drawn around you, in rings.
 pub const DRAW_RINGS: i32 = 3;
 const EFFECT_MS: f64 = 450.0;
@@ -924,19 +928,25 @@ fn trail(f: &Figure, s: Swipe, out: &mut Vec<Instance>) {
 fn shield(at: Vec3, n: Vec3, paint: [f32; 3], out: &mut Vec<Instance>) {
     let n = n.normalize();
     let across = n.cross(Vec3::Y).normalize_or(Vec3::X);
+    out.extend(round_shield(at + n * 0.048, across, n, paint));
+}
+
+/// A round shield centred on `c`, its face toward `n`, painted in `paint`.
+/// `across` is any unit direction in its face.
+fn round_shield(c: Vec3, across: Vec3, n: Vec3, paint: [f32; 3]) -> Vec<Instance> {
     let up = across.cross(n);
-    let c = at + n * 0.048;
-    out.extend([
+    let mut parts = vec![
         part(Shape::Cylinder, c, across, n, Vec3::new(0.384, 0.027, 0.384), [0.48, 0.32, 0.18], Material::Wood),
         part(Shape::Cylinder, c + n * 0.012, across, n, Vec3::new(0.276, 0.006, 0.276), paint, Material::Plain),
         part(Shape::Ring, c, across, n, Vec3::new(0.396, 0.39, 0.396), IRON, Material::Metal),
         part(Shape::Sphere, c + n * 0.015, across, n, Vec3::new(0.102, 0.066, 0.102), STEEL, Material::Metal),
-    ]);
+    ];
     for k in 0..4 {
         let a = (k as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
         let at = c + n * 0.0144 + (across * a.cos() + up * a.sin()) * 0.165;
-        out.push(shape(Shape::Sphere, at, Vec3::splat(0.018), 0.0, BRASS, Material::Metal));
+        parts.push(shape(Shape::Sphere, at, Vec3::splat(0.018), 0.0, BRASS, Material::Metal));
     }
+    parts
 }
 
 /// An aura near a weapon's tip, in the weapon's frame, brighter as `glow`
@@ -1175,34 +1185,6 @@ fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
     }
 }
 
-fn loot(map: &Map, l: &LootView, now_s: f32, out: &mut Vec<Instance>) {
-    let bob = (now_s * 3.0 + l.id as f32).sin() * 0.08;
-    let floor = ground(map, l.pos);
-    let at = floor + Vec3::Y * (0.35 + bob);
-    let spin = now_s * 1.5 + l.id as f32;
-    match l.kind {
-        LootKind::Gold => out.push(shape(Shape::Cylinder, at, Vec3::new(0.3, 0.06, 0.3), spin, [1.0, 0.82, 0.25], Material::Glow)),
-        LootKind::Potion(p) => {
-            let c = match p {
-                Potion::Health => [1.0, 0.2, 0.2],
-                Potion::Blood => [0.3, 0.45, 1.0],
-                Potion::Revive => [1.0, 0.75, 0.2],
-                Potion::Leap => [0.4, 1.0, 0.85],
-            };
-            out.push(shape(Shape::Sphere, at, Vec3::splat(0.28), 0.0, c, Material::Glow));
-            out.push(shape(Shape::Cylinder, at + Vec3::Y * 0.18, Vec3::new(0.1, 0.12, 0.1), 0.0, [0.8, 0.8, 0.8], Material::Plain));
-        }
-        LootKind::Material(_) => out.push(shape(Shape::Blob, at, Vec3::splat(0.35), spin, [0.6, 0.48, 0.32], Material::Stone)),
-        LootKind::Item(_, g) => {
-            let c = grade_color(g);
-            out.push(shape(Shape::Box, at, Vec3::new(0.45, 0.2, 0.3), spin, c, Material::Glow));
-            if g >= Grade::Fine {
-                out.push(along(floor, floor + Vec3::Y * 3.0, 0.05, c, Material::Glow));
-            }
-        }
-    }
-}
-
 /// A short-lived visual: a burst, a heal, a level up.
 #[derive(Copy, Clone, Debug)]
 struct Effect {
@@ -1368,7 +1350,7 @@ impl Painter {
             flight(f, &mut self.instances, now_s);
         }
         for l in view.loot {
-            loot(view.map, l, now_s, &mut self.instances);
+            loot::loot(view.map, l, now_s, &mut self.instances);
         }
         self.effects.retain(|e| now_ms - e.born_ms < EFFECT_MS * 2.0);
         for e in &self.effects {
