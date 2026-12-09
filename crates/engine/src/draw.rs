@@ -76,6 +76,9 @@ pub enum Material {
     Stone,
     /// Dark forged metal split by cracks that glow like lava.
     Ember,
+    /// The land: grass, or snow where its colour is pale, turning to rock
+    /// where it is steep.
+    Terrain,
 }
 
 impl Material {
@@ -320,6 +323,44 @@ pub struct PointLight {
 
 /// The most point lights a frame draws: those nearest the eye.
 pub const MAX_LIGHTS: usize = 4;
+
+/// A patch of land for `Renderer::set_terrain`: `side` by `side` heights,
+/// `step` metres apart, the first at `origin` on the ground plane (x, z).
+/// `heights` runs row by row along z, with one more ring of samples around
+/// the patch, `side + 2` to a row: the land just past its edges, so its
+/// slope there matches its neighbours'.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Terrain {
+    pub origin: Vec2,
+    pub step: f32,
+    pub side: usize,
+    pub heights: Vec<f32>,
+    pub color: [f32; 3],
+}
+
+impl Terrain {
+    /// The height at sample `(x, z)`, from -1 to `side` along each.
+    pub(crate) fn at(&self, x: isize, z: isize) -> f32 {
+        let ring = self.side as isize + 2;
+        self.heights[((z + 1) * ring + x + 1) as usize]
+    }
+
+    /// The height at `p` on the ground plane, bilinear between samples, if
+    /// the patch covers it.
+    pub(crate) fn height(&self, p: Vec2) -> Option<f32> {
+        let g = (p - self.origin) / self.step;
+        let last = (self.side - 1) as f32;
+        if !(0.0..=last).contains(&g.x) || !(0.0..=last).contains(&g.y) {
+            return None;
+        }
+        let (x, z) = (g.x.floor().min(last - 1.0), g.y.floor().min(last - 1.0));
+        let (fx, fz) = (g.x - x, g.y - z);
+        let (x, z) = (x as isize, z as isize);
+        let top = self.at(x, z) + (self.at(x + 1, z) - self.at(x, z)) * fx;
+        let bot = self.at(x, z + 1) + (self.at(x + 1, z + 1) - self.at(x, z + 1)) * fx;
+        Some(top + (bot - top) * fz)
+    }
+}
 
 /// Everything one frame draws besides the ground plane.
 #[derive(Copy, Clone, Debug)]

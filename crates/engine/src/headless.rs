@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::camera::View;
-use crate::draw::SceneDraw;
+use crate::draw::{SceneDraw, Terrain};
 use crate::post::hdr_supported;
 use crate::render::{Output, Renderer};
 use crate::{InitError, limits};
@@ -80,6 +80,16 @@ impl Offscreen {
     /// See `Renderer::set_bloom`.
     pub fn set_bloom(&mut self, on: bool) {
         self.renderer.set_bloom(on);
+    }
+
+    /// See `Renderer::set_terrain`.
+    pub fn set_terrain(&mut self, id: u64, terrain: &Terrain) {
+        self.renderer.set_terrain(&self.device, id, terrain);
+    }
+
+    /// See `Renderer::drop_terrain`.
+    pub fn drop_terrain(&mut self, id: u64) {
+        self.renderer.drop_terrain(id);
     }
 
     pub fn size(&self) -> [u32; 2] {

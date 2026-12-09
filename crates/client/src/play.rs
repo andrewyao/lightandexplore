@@ -378,11 +378,17 @@ impl Play {
             .update(view.me.iter().chain(view.others.iter()), now);
         let yaw = self.controls.intent().1;
         let cam = match view.me {
-            Some(me) => draw::follow(me.body, yaw, self.controls.look()),
-            None => draw::follow(game::Body::default(), yaw, 0.0),
+            Some(me) => draw::follow(view.map, me.body, yaw, self.controls.look()),
+            None => draw::follow(view.map, game::Body::default(), yaw, 0.0),
         };
         let camera = cam.view(aspect);
         self.painter.paint(&view, &self.gaits, yaw, now, ui::guardian(&view).is_some());
+        for (id, land) in self.painter.land() {
+            match land {
+                Some(t) => gpu.set_terrain(id, &t),
+                None => gpu.drop_terrain(id),
+            }
+        }
         gpu.draw(&camera, &self.painter.draw((now / 1000.0) as f32));
         self.camera = Some(camera);
     }
@@ -652,7 +658,7 @@ impl Play {
             let Some(a) = ui::floater_anchor(view, f) else { continue };
             let t = (now - f.born_ms) / FLOAT_MS;
             let tall = if matches!(a.look, Look::Beast(_)) { 1.6 } else { 2.2 };
-            let head = draw::ground(a.body.pos) + glam::Vec3::Y * (tall + t as f32 * 1.2);
+            let head = draw::ground(view.map, a.body.pos) + glam::Vec3::Y * (tall + t as f32 * 1.2);
             if let Some([x, y]) = cam.project(head, size) {
                 out.push(FloatView {
                     x: f64::from(x) / dpr + f64::from(f.dx),

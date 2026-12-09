@@ -7,7 +7,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::Vec3;
 
-use crate::draw::Shape;
+use crate::draw::{Shape, Terrain};
 
 /// Position, then normal.
 pub type Vertex = [f32; 6];
@@ -266,6 +266,42 @@ fn cube() -> MeshData {
                 vertices.push([p[0], p[1], p[2], n[0], n[1], n[2]]);
             }
             indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+    }
+    MeshData { vertices, indices }
+}
+
+/// The land's surface in world space. Each cell is four triangles around
+/// its centre, so the surface leans along neither diagonal.
+pub fn terrain(t: &Terrain) -> MeshData {
+    let n = t.side as isize;
+    let (o, s) = (t.origin, t.step);
+    let up = |dx: f32, dz: f32| Vec3::new(-dx, 1.0, -dz).normalize();
+    let vertex = |p: Vec3, n: Vec3| [p.x, p.y, p.z, n.x, n.y, n.z];
+    let mut vertices = Vec::with_capacity(t.side * t.side + (t.side - 1) * (t.side - 1));
+    for z in 0..n {
+        for x in 0..n {
+            let dx = (t.at(x + 1, z) - t.at(x - 1, z)) / (2.0 * s);
+            let dz = (t.at(x, z + 1) - t.at(x, z - 1)) / (2.0 * s);
+            let p = Vec3::new(o.x + x as f32 * s, t.at(x, z), o.y + z as f32 * s);
+            vertices.push(vertex(p, up(dx, dz)));
+        }
+    }
+    let corner = |x: isize, z: isize| (z * n + x) as u16;
+    let mut indices = Vec::with_capacity((t.side - 1) * (t.side - 1) * 12);
+    for z in 0..n - 1 {
+        for x in 0..n - 1 {
+            let (a, b, c, d) = (t.at(x, z), t.at(x + 1, z), t.at(x + 1, z + 1), t.at(x, z + 1));
+            let mid = Vec3::new(
+                o.x + (x as f32 + 0.5) * s,
+                (a + b + c + d) / 4.0,
+                o.y + (z as f32 + 0.5) * s,
+            );
+            let slope = up((b - a + c - d) / (2.0 * s), (d - a + c - b) / (2.0 * s));
+            let m = vertices.len() as u16;
+            vertices.push(vertex(mid, slope));
+            let [a, b, c, d] = [corner(x, z), corner(x + 1, z), corner(x + 1, z + 1), corner(x, z + 1)];
+            indices.extend_from_slice(&[a, m, b, b, m, c, c, m, d, d, m, a]);
         }
     }
     MeshData { vertices, indices }

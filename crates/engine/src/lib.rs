@@ -28,7 +28,7 @@ pub use headless::{Offscreen, TARGET_FORMAT, write_png};
 pub use camera::{FollowCamera, OrbitCamera, View};
 pub use draw::{
     AVATAR_HEIGHT, Environment, FogCut, Grade, Instance, MAX_LIGHTS, Material, PointLight, SceneDraw,
-    Shape, Wedge, facing,
+    Shape, Terrain, Wedge, facing,
 };
 pub use model::{Model, Placed};
 pub use post::hdr_supported;
@@ -132,6 +132,16 @@ impl Gpu {
     /// See `Renderer::set_bloom`.
     pub fn set_bloom(&mut self, on: bool) {
         self.renderer.set_bloom(on);
+    }
+
+    /// See `Renderer::set_terrain`.
+    pub fn set_terrain(&mut self, id: u64, terrain: &Terrain) {
+        self.renderer.set_terrain(&self.device, id, terrain);
+    }
+
+    /// See `Renderer::drop_terrain`.
+    pub fn drop_terrain(&mut self, id: u64) {
+        self.renderer.drop_terrain(id);
     }
 
     /// Width over height, for a camera's `view`.

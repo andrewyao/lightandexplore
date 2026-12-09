@@ -4,13 +4,15 @@
 //! HDR target, and `post` blooms and tone maps it onto the output. Draws
 //! into any texture view.
 
+use std::collections::BTreeMap;
+
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use glam::{Mat4, Vec3};
 
 use crate::camera::View;
-use crate::draw::{MAX_LIGHTS, PointLight, SceneDraw, Shape};
+use crate::draw::{MAX_LIGHTS, Material, PointLight, SceneDraw, Shape, Terrain};
 use crate::figure::{self, Character, Figure, JOINTS, Outfit, SkinVertex};
 use crate::mesh;
 use crate::model::{self, Model, ModelVertex};
@@ -72,6 +74,19 @@ struct Mesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+}
+
+/// A patch of land on the GPU, drawn as one instance of its own mesh.
+#[derive(Debug)]
+struct Land {
+    mesh: Mesh,
+    instance: wgpu::Buffer,
+    /// Kept to read the ground's height under the eye.
+    terrain: Terrain,
+    center: Vec3,
+    reach: f32,
+    /// Whether this frame's fog leaves any of it, or its shadow, in view.
+    shown: bool,
 }
 
 /// A character's mesh in each outfit, in `Outfit::ALL` order: one it is
@@ -156,6 +171,7 @@ pub struct Renderer {
     staging: Vec<GpuInstance>,
     /// This frame's figures that fog leaves visible.
     figures: Vec<Figure>,
+    terrain: BTreeMap<u64, Land>,
     depth: Option<(wgpu::TextureView, [u32; 2])>,
 }
 
@@ -734,6 +750,7 @@ impl Renderer {
             wedges: vertex_buffer(device, "wedges", 256),
             staging: Vec::new(),
             figures: Vec::new(),
+            terrain: BTreeMap::new(),
             depth: None,
         }
     }
@@ -744,6 +761,40 @@ impl Renderer {
         if let Some(post) = &mut self.post {
             post.bloom = on;
         }
+    }
+
+    /// Lays down land under every frame until `drop_terrain(id)`, in place
+    /// of any already set as `id`.
+    pub fn set_terrain(&mut self, device: &wgpu::Device, id: u64, terrain: &Terrain) {
+        assert!(terrain.side >= 2, "a patch needs two samples to a side");
+        assert_eq!(terrain.heights.len(), (terrain.side + 2).pow(2), "heights hold a ring around the patch");
+        let data = mesh::terrain(terrain);
+        let mut instance = [0.0; 20];
+        instance[..16].copy_from_slice(&Mat4::IDENTITY.to_cols_array());
+        instance[16..].copy_from_slice(&linear4(terrain.color, Material::Terrain.id()));
+        let (lo, hi) = data
+            .vertices
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v[1]), hi.max(v[1])));
+        let half = terrain.step * (terrain.side - 1) as f32 / 2.0;
+        let land = Land {
+            mesh: Mesh::new(device, &data.vertices, &data.indices),
+            instance: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("terrain"),
+                contents: bytemuck::cast_slice(&instance),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            terrain: terrain.clone(),
+            center: Vec3::new(terrain.origin.x + half, (lo + hi) / 2.0, terrain.origin.y + half),
+            reach: half * std::f32::consts::SQRT_2 + (hi - lo) / 2.0,
+            shown: true,
+        };
+        self.terrain.insert(id, land);
+    }
+
+    /// Takes away the land `set_terrain` laid down as `id`.
+    pub fn drop_terrain(&mut self, id: u64) {
+        self.terrain.remove(&id);
     }
 
     /// Records one frame of `scene` as `view` sees it into `encoder`.
@@ -758,7 +809,13 @@ impl Renderer {
     ) {
         let env = &scene.env;
         let sky = env.sky.map(to_linear);
-        let suns = CASCADES.map(|half| sun_view_proj(view, env.sun, half));
+        let under = glam::Vec2::new(view.eye.x, view.eye.z);
+        let ground = self
+            .terrain
+            .values()
+            .find_map(|l| l.terrain.height(under))
+            .unwrap_or(0.0);
+        let suns = CASCADES.map(|half| sun_view_proj(view, env.sun, half, ground));
         for (i, m) in suns.iter().enumerate() {
             queue.write_buffer(
                 &self.cascades,
@@ -791,6 +848,9 @@ impl Renderer {
 
         // What fog hides, shadow and all, is left out of both passes.
         let cut = env.fog_cut(view.eye);
+        for land in self.terrain.values_mut() {
+            land.shown = !cut.hides(land.center, land.reach);
+        }
         // Grouped by shape, so each shape draws as one run from offset zero:
         // WebGL2 cannot start an instanced draw past the first instance.
         self.staging.clear();
@@ -895,6 +955,7 @@ impl Renderer {
             casters.set_bind_group(0, &self.globals_group, &[]);
             casters.set_bind_group(1, &self.cascade_group, &[offset]);
             casters.set_pipeline(&self.shadow);
+            self.draw_terrain(&mut casters);
             self.draw_instances(&mut casters, &runs);
             casters.set_pipeline(&self.model_shadow);
             self.draw_models(&mut casters, &model_runs);
@@ -956,6 +1017,7 @@ impl Renderer {
         pass.draw(0..6, 0..1);
 
         pass.set_pipeline(&self.solid);
+        self.draw_terrain(&mut pass);
         self.draw_instances(&mut pass, &runs);
         pass.set_pipeline(&self.model);
         self.draw_models(&mut pass, &model_runs);
@@ -1009,6 +1071,16 @@ impl Renderer {
                 pass.draw_indexed(0..mesh.count, 0, 0..n);
             }
             start += u64::from(n);
+        }
+    }
+
+    /// The land that fog leaves in view, through the instance pipelines.
+    fn draw_terrain(&self, pass: &mut wgpu::RenderPass<'_>) {
+        for land in self.terrain.values().filter(|l| l.shown) {
+            pass.set_vertex_buffer(0, land.mesh.vertices.slice(..));
+            pass.set_vertex_buffer(1, land.instance.slice(..));
+            pass.set_index_buffer(land.mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..land.mesh.count, 0, 0..1);
         }
     }
 
@@ -1271,15 +1343,16 @@ const LEAN: f32 = 0.66;
 /// Where a shadow map `half` metres to a side is centred: on the ground
 /// the camera looks at, or further ahead, by up to `LEAN` of `half`, the
 /// more level the camera looks; but never further from the eye than
-/// `half`, so the ground under the eye is always covered.
-fn shadow_focus(view: &View, half: f32) -> Vec3 {
+/// `half`, so the ground under the eye is always covered. The ground lies
+/// level at height `ground`, as it does under the eye.
+fn shadow_focus(view: &View, half: f32, ground: f32) -> Vec3 {
     let eye = view.eye;
     let ahead = view.view.inverse().transform_vector3(Vec3::NEG_Z);
-    let flat = Vec3::new(eye.x, 0.0, eye.z);
+    let flat = Vec3::new(eye.x, ground, eye.z);
     let level = Vec3::new(ahead.x, 0.0, ahead.z);
     // How far across the ground the view ray runs before landing on it.
     let landing = if ahead.y < -1e-3 {
-        level.length() * (eye.y / -ahead.y).max(0.0)
+        level.length() * ((eye.y - ground) / -ahead.y).max(0.0)
     } else {
         f32::INFINITY
     };
@@ -1292,7 +1365,7 @@ fn shadow_focus(view: &View, half: f32) -> Vec3 {
 /// orientation never changes for a given sun, and its centre snaps to whole
 /// texels, so a moving camera slides the map without making shadow edges
 /// crawl.
-fn sun_view_proj(view: &View, sun: Vec3, half: f32) -> Mat4 {
+fn sun_view_proj(view: &View, sun: Vec3, half: f32, ground: f32) -> Mat4 {
     let toward = sun.normalize_or(Vec3::Y);
     let up = if toward.y.abs() > 0.99 {
         Vec3::Z
@@ -1300,7 +1373,7 @@ fn sun_view_proj(view: &View, sun: Vec3, half: f32) -> Mat4 {
         Vec3::Y
     };
     let light = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, -toward, up);
-    let c = light.transform_point3(shadow_focus(view, half));
+    let c = light.transform_point3(shadow_focus(view, half, ground));
     let texel = 2.0 * half / SHADOW_RES as f32;
     let (x, y) = ((c.x / texel).round() * texel, (c.y / texel).round() * texel);
     let proj = glam::camera::rh::proj::directx::orthographic(
@@ -1399,7 +1472,7 @@ mod tests {
     const SUN: Vec3 = Vec3::new(0.45, 1.0, 0.3);
 
     fn clip(view: &View, half: f32, p: Vec3) -> Vec3 {
-        let c = sun_view_proj(view, SUN, half) * p.extend(1.0);
+        let c = sun_view_proj(view, SUN, half, 0.0) * p.extend(1.0);
         c.xyz() / c.w
     }
 
@@ -1515,6 +1588,7 @@ mod tests {
             (Material::Bark, "BARK"),
             (Material::Stone, "STONE"),
             (Material::Ember, "EMBER"),
+            (Material::Terrain, "TERRAIN"),
         ] {
             let want = format!("const {name}: u32 = {}u;", m.id());
             assert!(source.contains(&want), "shader.wgsl lacks `{want}`");

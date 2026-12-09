@@ -323,6 +323,19 @@ impl Chunk {
     pub fn sample(&self, x: usize, z: usize) -> f32 {
         self.heights[z * HEIGHT_SIDE + x]
     }
+
+    /// The ground's height at `p`, bilinear between samples, with `p` held
+    /// to this chunk's square.
+    pub fn height(&self, p: Vec2) -> f32 {
+        let last = (HEIGHT_SIDE - 1) as f32;
+        let g = ((p - self.key.origin()) * (1.0 / HEIGHT_STEP)).clamp(Vec2::ZERO, Vec2::new(last, last));
+        let (x, z) = (g.x.floor().min(last - 1.0), g.y.floor().min(last - 1.0));
+        let (fx, fz) = (g.x - x, g.y - z);
+        let (x, z) = (x as usize, z as usize);
+        let top = self.sample(x, z) + (self.sample(x + 1, z) - self.sample(x, z)) * fx;
+        let bot = self.sample(x, z + 1) + (self.sample(x + 1, z + 1) - self.sample(x, z + 1)) * fx;
+        top + (bot - top) * fz
+    }
 }
 
 /// The road from town to town.
@@ -523,16 +536,7 @@ impl Map {
 
     /// The ground's height at `p`, if its chunk is built.
     pub fn height(&self, p: Vec2) -> Option<f32> {
-        let key = ChunkKey::of(p);
-        let c = self.chunks.get(&key)?;
-        let last = (HEIGHT_SIDE - 2) as f32;
-        let g = (p - key.origin()) * (1.0 / HEIGHT_STEP);
-        let (x, z) = (g.x.floor().clamp(0.0, last), g.y.floor().clamp(0.0, last));
-        let (fx, fz) = (g.x - x, g.y - z);
-        let (x, z) = (x as usize, z as usize);
-        let top = c.sample(x, z) + (c.sample(x + 1, z) - c.sample(x, z)) * fx;
-        let bot = c.sample(x, z + 1) + (c.sample(x + 1, z + 1) - c.sample(x, z + 1)) * fx;
-        Some(top + (bot - top) * fz)
+        Some(self.chunks.get(&ChunkKey::of(p))?.height(p))
     }
 
     /// The prop at `index` in `key`'s chunk.

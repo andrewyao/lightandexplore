@@ -2,17 +2,18 @@
 //! actor as a figure with what it holds, health bars, shots, loot, and
 //! passing effects.
 //!
-//! `game::Vec2(x, y)` is world `(x, 0, y)`; both crates put yaw 0 on +Z.
+//! `game::Vec2(x, y)` is world `(x, height, y)`, the height the map's land
+//! has there; both crates put yaw 0 on +Z.
 
 use std::collections::BTreeMap;
 
 use engine::figure::{self, Figure, Joint, Outfit};
 use engine::model::Model;
-use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Wedge};
+use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Terrain, Wedge};
 use game::beast::Species;
 use game::item::{Base, Grade, Potion, ShotLook};
 use game::stats::Class;
-use game::world::{Biome, Chunk, ChunkKey, Map, PropKind, ROAD_WIDTH};
+use game::world::{Biome, Chunk, ChunkKey, HEIGHT_SIDE, HEIGHT_STEP, Map, PropKind, ROAD_WIDTH};
 use game::{ActorState, Body, Event, FlightView, Look, LootKind, LootView, Vec2, ViewState, flag};
 use glam::{Mat3, Mat4, Quat, Vec3};
 
@@ -24,8 +25,9 @@ const EFFECT_MS: f64 = 450.0;
 /// How long the cinematic grade takes to fade fully in or out.
 const DRAMA_MS: f64 = 1500.0;
 
-pub fn ground(p: Vec2) -> Vec3 {
-    Vec3::new(p.x, 0.0, p.y)
+/// Where `p` lies on the land: at height 0 until its chunk arrives.
+pub fn ground(map: &Map, p: Vec2) -> Vec3 {
+    Vec3::new(p.x, map.height(p).unwrap_or(0.0), p.y)
 }
 
 pub fn class_color(class: Class) -> [f32; 3] {
@@ -191,6 +193,52 @@ fn biome_tile(b: Biome) -> [f32; 3] {
     environment(b).ground
 }
 
+/// The id a chunk's land goes by on the GPU.
+fn land_id(k: ChunkKey) -> u64 {
+    (u64::from(k.x as u32) << 32) | u64::from(k.z as u32)
+}
+
+/// `c`'s land, ringed by its neighbours' samples where they have arrived,
+/// else by its own edge.
+fn chunk_land(map: &Map, c: &Chunk) -> Terrain {
+    let side = HEIGHT_SIDE as isize;
+    let o = c.key.origin();
+    let mut heights = Vec::with_capacity((HEIGHT_SIDE + 2).pow(2));
+    for z in -1..=side {
+        for x in -1..=side {
+            let own = || c.sample(x.clamp(0, side - 1) as usize, z.clamp(0, side - 1) as usize);
+            let inside = (0..side).contains(&x) && (0..side).contains(&z);
+            let p = o + Vec2::new(x as f32, z as f32) * HEIGHT_STEP;
+            heights.push(if inside { own() } else { map.height(p).unwrap_or_else(own) });
+        }
+    }
+    Terrain {
+        origin: glam::Vec2::new(o.x, o.y),
+        step: HEIGHT_STEP,
+        side: HEIGHT_SIDE,
+        heights,
+        color: biome_tile(c.biome),
+    }
+}
+
+/// Where along `a` to `b`, from 0 to 1, the segment runs inside `bounds`.
+fn clip(a: Vec2, b: Vec2, bounds: game::Aabb2) -> Option<(f32, f32)> {
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    let d = b - a;
+    for (from, step, min, max) in [(a.x, d.x, bounds.min.x, bounds.max.x), (a.y, d.y, bounds.min.y, bounds.max.y)] {
+        if step.abs() < 1e-6 {
+            if from < min || from > max {
+                return None;
+            }
+            continue;
+        }
+        let (t0, t1) = ((min - from) / step, (max - from) / step);
+        lo = lo.max(t0.min(t1));
+        hi = hi.min(t0.max(t1));
+    }
+    (lo < hi).then_some((lo, hi))
+}
+
 /// What never changes in a chunk, built once when it arrives.
 #[derive(Clone, Debug, Default)]
 struct ChunkArt {
@@ -200,38 +248,30 @@ struct ChunkArt {
 
 fn chunk_art(c: &Chunk) -> ChunkArt {
     let mut art = ChunkArt::default();
-    let o = c.key.origin();
-    let half = game::world::CHUNK / 2.0;
-    art.instances.push(shape(
-        Shape::Box,
-        Vec3::new(o.x + half, 0.005, o.y + half),
-        Vec3::new(game::world::CHUNK, 0.01, game::world::CHUNK),
-        0.0,
-        biome_tile(c.biome),
-        if c.biome == Biome::Snow {
-            Material::Plain
-        } else {
-            Material::Grass
-        },
-    ));
+    // The chunk's own land, so what lies on its far edges stands on it
+    // before the next chunk arrives.
+    let ground = |p: Vec2| Vec3::new(p.x, c.height(p), p.y);
+    let bounds = c.key.bounds();
+    let lift = Vec3::Y * 0.03;
+    let road = [0.52, 0.42, 0.3];
     for r in &c.roads {
-        let (a, b) = (ground(r.a), ground(r.b));
-        let lift = Vec3::Y * 0.03;
-        art.instances.push(rod(
-            a + lift,
-            b + lift,
-            [ROAD_WIDTH, 0.02],
-            [0.52, 0.42, 0.3],
-            Material::Concrete,
-        ));
-        art.instances.push(shape(
-            Shape::Cylinder,
-            a + lift,
-            Vec3::new(ROAD_WIDTH, 0.02, ROAD_WIDTH),
-            0.0,
-            [0.52, 0.42, 0.3],
-            Material::Concrete,
-        ));
+        // In pieces a height step long, so the road follows the land.
+        let Some((t0, t1)) = clip(r.a, r.b, bounds) else { continue };
+        let pieces = (r.a.distance(r.b) * (t1 - t0) / HEIGHT_STEP).ceil().max(1.0) as usize;
+        let at = |i: usize| ground(r.a.lerp(r.b, t0 + (t1 - t0) * i as f32 / pieces as f32)) + lift;
+        for i in 0..pieces {
+            art.instances.push(rod(at(i), at(i + 1), [ROAD_WIDTH, 0.02], road, Material::Concrete));
+        }
+        if bounds.contains(r.a) {
+            art.instances.push(shape(
+                Shape::Cylinder,
+                ground(r.a) + lift,
+                Vec3::new(ROAD_WIDTH, 0.02, ROAD_WIDTH),
+                0.0,
+                road,
+                Material::Concrete,
+            ));
+        }
     }
     for p in &c.props {
         let at = ground(p.pos);
@@ -442,7 +482,7 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
 /// Props whose look changes: gates open, chests empty, ore runs out.
 fn live_props(map: &Map, c: &Chunk, opened: &std::collections::BTreeSet<(ChunkKey, u16)>, now_s: f32, out: &mut Vec<Instance>) {
     for (i, p) in c.props.iter().enumerate() {
-        let at = ground(p.pos);
+        let at = ground(map, p.pos);
         let used = opened.contains(&(c.key, i as u16));
         match p.kind {
             PropKind::Gate { town } => {
@@ -984,8 +1024,8 @@ fn height(look: Look) -> f32 {
 }
 
 /// A health bar over `a`, turned to face the camera at `cam_yaw`.
-fn bar(a: &ActorState, ally: bool, cam_yaw: f32, out: &mut Vec<Instance>) {
-    let top = ground(a.body.pos) + Vec3::Y * (height(a.look) + 0.25);
+fn bar(map: &Map, a: &ActorState, ally: bool, cam_yaw: f32, out: &mut Vec<Instance>) {
+    let top = ground(map, a.body.pos) + Vec3::Y * (height(a.look) + 0.25);
     let w = if matches!(a.look, Look::Beast(Species::Guardian)) { 2.0 } else { 1.0 };
     let frac = f32::from(a.hp.min(100)) / 100.0;
     let side = Quat::from_rotation_y(cam_yaw) * Vec3::X;
@@ -1010,8 +1050,8 @@ fn bar(a: &ActorState, ally: bool, cam_yaw: f32, out: &mut Vec<Instance>) {
     }
 }
 
-fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
-    let at = ground(f.pos) + Vec3::Y * 1.25;
+fn flight(map: &Map, f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
+    let at = ground(map, f.pos) + Vec3::Y * 1.25;
     let dir = engine::facing(f.yaw);
     match f.look {
         ShotLook::Arrow => {
@@ -1041,9 +1081,10 @@ fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
     }
 }
 
-fn loot(l: &LootView, now_s: f32, out: &mut Vec<Instance>) {
+fn loot(map: &Map, l: &LootView, now_s: f32, out: &mut Vec<Instance>) {
     let bob = (now_s * 3.0 + l.id as f32).sin() * 0.08;
-    let at = ground(l.pos) + Vec3::Y * (0.35 + bob);
+    let floor = ground(map, l.pos);
+    let at = floor + Vec3::Y * (0.35 + bob);
     let spin = now_s * 1.5 + l.id as f32;
     match l.kind {
         LootKind::Gold => out.push(shape(Shape::Cylinder, at, Vec3::new(0.3, 0.06, 0.3), spin, [1.0, 0.82, 0.25], Material::Glow)),
@@ -1061,7 +1102,7 @@ fn loot(l: &LootView, now_s: f32, out: &mut Vec<Instance>) {
             let c = grade_color(g);
             out.push(shape(Shape::Box, at, Vec3::new(0.45, 0.2, 0.3), spin, c, Material::Glow));
             if g >= Grade::Fine {
-                out.push(along(ground(l.pos), ground(l.pos) + Vec3::Y * 3.0, 0.05, c, Material::Glow));
+                out.push(along(floor, floor + Vec3::Y * 3.0, 0.05, c, Material::Glow));
             }
         }
     }
@@ -1081,6 +1122,8 @@ struct Effect {
 #[derive(Debug, Default)]
 pub struct Painter {
     art: BTreeMap<ChunkKey, ChunkArt>,
+    /// Land laid down (`Some`) or taken up (`None`) since `land` last ran.
+    land: Vec<(u64, Option<Terrain>)>,
     effects: Vec<Effect>,
     env: Option<Environment>,
     /// How far the cinematic grade has faded in, 0 to 1.
@@ -1098,16 +1141,16 @@ impl Painter {
     pub fn events(&mut self, view: &ViewState<'_>, events: &[Event], now_ms: f64) {
         for e in events {
             let fx = match *e {
-                Event::Burst { at, radius } => Some((ground(at), radius, [1.0, 0.5, 0.1, 0.55], false)),
+                Event::Burst { at, radius } => Some((ground(view.map, at), radius, [1.0, 0.5, 0.1, 0.55], false)),
                 Event::Healed { target, .. } => view
                     .actor(target)
-                    .map(|a| (ground(a.body.pos), 1.0, [0.3, 1.0, 0.45, 0.5], true)),
+                    .map(|a| (ground(view.map, a.body.pos), 1.0, [0.3, 1.0, 0.45, 0.5], true)),
                 Event::LevelUp { who, .. } => view
                     .actor(who)
-                    .map(|a| (ground(a.body.pos), 1.6, [1.0, 0.85, 0.2, 0.6], true)),
+                    .map(|a| (ground(view.map, a.body.pos), 1.6, [1.0, 0.85, 0.2, 0.6], true)),
                 Event::Revived { who } | Event::Respawned { who } => view
                     .actor(who)
-                    .map(|a| (ground(a.body.pos), 1.4, [1.0, 1.0, 0.8, 0.5], true)),
+                    .map(|a| (ground(view.map, a.body.pos), 1.4, [1.0, 1.0, 0.8, 0.5], true)),
                 _ => None,
             };
             if let Some((at, radius, color, rise)) = fx
@@ -1129,10 +1172,28 @@ impl Painter {
         self.lights.clear();
         let here = view.me.map_or(ChunkKey::new(0, 0), |m| ChunkKey::of(m.body.pos));
 
-        self.art.retain(|k, _| view.map.get(*k).is_some());
+        let drawn = |k: ChunkKey| view.map.get(k).is_some() && k.ring(here) <= DRAW_RINGS as u32;
+        let changes = &mut self.land;
+        self.art.retain(|k, _| {
+            let keep = drawn(*k);
+            if !keep {
+                changes.push((land_id(*k), None));
+            }
+            keep
+        });
         for c in view.map.chunks() {
-            if c.key.ring(here) > DRAW_RINGS as u32 {
+            if !drawn(c.key) {
                 continue;
+            }
+            if !self.art.contains_key(&c.key) {
+                self.land.push((land_id(c.key), Some(chunk_land(view.map, c))));
+                // Neighbours already laid down took this chunk's edge from
+                // their own: give them its samples now.
+                for k in [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| ChunkKey::new(c.key.x + dx, c.key.z + dz)) {
+                    if let (true, Some(n)) = (self.art.contains_key(&k), view.map.get(k)) {
+                        self.land.push((land_id(k), Some(chunk_land(view.map, n))));
+                    }
+                }
             }
             let art = self.art.entry(c.key).or_insert_with(|| chunk_art(c));
             self.instances.extend_from_slice(&art.instances);
@@ -1142,7 +1203,7 @@ impl Painter {
 
         let party: Vec<game::ActorId> = view.party.map(|p| p.members.clone()).unwrap_or_default();
         for a in view.me.iter().chain(view.others.iter()) {
-            let feet = ground(a.body.pos);
+            let feet = ground(view.map, a.body.pos);
             let ally = !a.is_beast();
             match character(a.look) {
                 Some(ch) => {
@@ -1205,14 +1266,14 @@ impl Painter {
             }
             let show_bar = a.hp < 100 || matches!(a.look, Look::Beast(Species::Guardian)) || party.contains(&a.id);
             if show_bar && !a.downed() && view.me.is_none_or(|m| m.id != a.id) {
-                bar(a, ally, cam_yaw, &mut self.instances);
+                bar(view.map, a, ally, cam_yaw, &mut self.instances);
             }
         }
         for f in &view.flights {
-            flight(f, &mut self.instances, now_s);
+            flight(view.map, f, &mut self.instances, now_s);
         }
         for l in view.loot {
-            loot(l, now_s, &mut self.instances);
+            loot(view.map, l, now_s, &mut self.instances);
         }
         self.effects.retain(|e| now_ms - e.born_ms < EFFECT_MS * 2.0);
         for e in &self.effects {
@@ -1244,6 +1305,12 @@ impl Painter {
         self.painted_ms = Some(now_ms);
     }
 
+    /// The land laid down or taken up since last asked, for the GPU to
+    /// follow before it draws.
+    pub fn land(&mut self) -> impl Iterator<Item = (u64, Option<Terrain>)> + '_ {
+        self.land.drain(..)
+    }
+
     pub fn draw(&self, seconds: f32) -> SceneDraw<'_> {
         let env = self.env.unwrap_or_default();
         let t = self.drama * self.drama * (3.0 - 2.0 * self.drama);
@@ -1263,33 +1330,70 @@ impl Painter {
 }
 
 /// Third person, behind and above your hero, looking along `yaw`.
-pub fn follow(body: Body, yaw: f32, look: f32) -> FollowCamera {
+pub fn follow(map: &Map, body: Body, yaw: f32, look: f32) -> FollowCamera {
     FollowCamera {
         pitch: 0.42,
         distance: 6.5,
         look,
-        ..FollowCamera::new(ground(body.pos), yaw)
+        ..FollowCamera::new(ground(map, body.pos), yaw)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game::world::generate;
+
+    fn built(seed: u64, rings: i32) -> Map {
+        let mut map = Map::new(seed);
+        for k in ChunkKey::new(0, 0).around(rings) {
+            map.ensure(k);
+        }
+        map
+    }
 
     #[test]
-    fn every_kind_of_chunk_builds_art_with_a_ground_tile() {
-        let map = Map::new(4);
+    fn every_kind_of_chunk_builds_art_standing_on_its_land() {
+        let map = built(4, 3);
+        let mut roads = 0;
         for k in ChunkKey::new(0, 0).around(3) {
-            let c = generate(4, k, &map.route);
-            let art = chunk_art(&c);
-            assert!(!art.instances.is_empty());
+            let c = map.get(k).expect("built");
+            let art = chunk_art(c);
             let trees = c
                 .props
                 .iter()
                 .filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Rock(_) | PropKind::Bush | PropKind::FlowerBush))
                 .count();
             assert_eq!(art.models.len(), trees);
+            for m in &art.models {
+                let land = map.height(Vec2::new(m.at.x, m.at.z)).expect("built");
+                assert_eq!(m.at.y, land, "{:?} stands on the land", m.model);
+            }
+            for i in art.instances.iter().filter(|i| i.material == Material::Concrete) {
+                let mid = i.model.w_axis.truncate();
+                let land = map.height(Vec2::new(mid.x, mid.z)).expect("built");
+                assert!((mid.y - land - 0.03).abs() < 0.05, "road at {mid} over land at {land}");
+                roads += 1;
+            }
+        }
+        assert!(roads > 10, "{roads} pieces of road");
+    }
+
+    #[test]
+    fn land_is_ringed_by_its_neighbours_samples_or_its_own_edge() {
+        let map = built(6, 1);
+        let ring = HEIGHT_SIDE + 2;
+        let c = map.get(ChunkKey::new(0, 0)).expect("built");
+        let east = map.get(ChunkKey::new(1, 0)).expect("built");
+        let land = chunk_land(&map, c);
+        for z in 0..HEIGHT_SIDE {
+            assert_eq!(land.heights[(z + 1) * ring + HEIGHT_SIDE + 1], east.sample(1, z));
+            assert_eq!(land.heights[(z + 1) * ring + 1], c.sample(0, z));
+        }
+        let edge = map.get(ChunkKey::new(1, 1)).expect("built");
+        let alone = chunk_land(&map, edge);
+        for z in 0..HEIGHT_SIDE {
+            let last = HEIGHT_SIDE - 1;
+            assert_eq!(alone.heights[(z + 1) * ring + HEIGHT_SIDE + 1], edge.sample(last, z), "nothing east yet");
         }
     }
 

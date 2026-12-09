@@ -312,6 +312,9 @@ const GLOW: u32 = 12u;
 const BARK: u32 = 13u;
 const STONE: u32 = 14u;
 const EMBER: u32 = 15u;
+const TERRAIN: u32 = 16u;
+// Bare rock on the land's steep faces, linear.
+const ROCK: vec3<f32> = vec3<f32>(0.2, 0.17, 0.14);
 // An ember crack's light at its edge and at its core, before its pulse.
 const EMBER_EDGE: vec3<f32> = vec3<f32>(2.2, 0.45, 0.04);
 const EMBER_CORE: vec3<f32> = vec3<f32>(4.0, 2.2, 0.6);
@@ -560,6 +563,20 @@ fn surface(id: u32, c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, fw: f32, detail: f
     return array<vec3<f32>, 2>(mix(c, albedo, detail), bumped);
 }
 
+// The land: grass over `c`, or `c` as it is where it is pale as snow,
+// giving way to rock as the true normal's `up` falls from level.
+fn terrain(c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, fw: f32, detail: f32, up: f32) -> array<vec3<f32>, 2> {
+    let pale = smoothstep(0.35, 0.6, dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let grass = surface(GRASS, c, p, n, fw, detail);
+    let flat = array<vec3<f32>, 2>(mix(grass[0], c, pale), normalize(mix(grass[1], n, pale)));
+    let steep = 1.0 - smoothstep(0.6, 0.8, up);
+    if steep <= 0.0 {
+        return flat;
+    }
+    let rock = surface(STONE, ROCK, p, n, fw, detail);
+    return array<vec3<f32>, 2>(mix(flat[0], rock[0], steep), normalize(mix(flat[1], rock[1], steep)));
+}
+
 // The sky seen along unit `dir`: hazy and pale at the horizon, deeper
 // overhead, with a glow around the sun. `disc` adds the sun itself.
 fn sky_along(dir: vec3<f32>, disc: f32) -> vec3<f32> {
@@ -664,7 +681,11 @@ fn shade(in: Lit, base: vec3<f32>, ao: f32, rim: f32) -> vec4<f32> {
         albedo = mix(base, vec3<f32>(0.3, 0.24, 0.2), 0.6) * 0.25;
     }
     var n = geo;
-    if in.material != PLAIN {
+    if in.material == TERRAIN {
+        let s = terrain(albedo, in.local, local_n, footprint, detail, geo.y);
+        albedo = s[0];
+        n = normalize(rot * s[1]);
+    } else if in.material != PLAIN {
         let s = surface(in.material, albedo, in.local, local_n, footprint, detail);
         albedo = s[0];
         n = normalize(rot * s[1]);
@@ -708,7 +729,9 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_lit(in: Lit) -> @location(0) vec4<f32> {
-    return shade(in, in.color, contact(in.world.y), 0.0);
+    // The land is the ground `contact` measures from, not something on it.
+    let ao = select(contact(in.world.y), 1.0, in.material == TERRAIN);
+    return shade(in, in.color, ao, 0.0);
 }
 
 // The typical linear luminance of a dyed texel: texels this bright take the

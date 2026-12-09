@@ -4,7 +4,7 @@ use std::f32::consts::{FRAC_PI_6, PI};
 
 use engine::{
     Environment, Grade, Instance, Material, Model, Offscreen, OrbitCamera, Placed, SceneDraw,
-    Shape, View, Wedge,
+    Shape, Terrain, View, Wedge,
 };
 use glam::Vec3;
 
@@ -614,4 +614,75 @@ fn ground_seen_between_a_trees_leaves_is_sunlit_from_where_the_sun_is() {
         shaded * 100 < leaves,
         "{shaded} pixels of ground seen between the needles are shaded, {ground} lit"
     );
+}
+
+/// A ridge running along z, its top at x = 0: a sheer face down to the
+/// west, a long slope down to the east, land a metre up either side.
+fn ridge() -> Terrain {
+    let side = 41;
+    let origin = glam::Vec2::new(-20.0, -20.0);
+    let mut heights = Vec::new();
+    for _z in -1..=side as i32 {
+        for x in -1..=side as i32 {
+            let x = origin.x + x as f32;
+            heights.push(if x < 0.0 {
+                (16.0 + 4.0 * x).max(1.0)
+            } else {
+                (16.0 - 1.6 * x).max(1.0)
+            });
+        }
+    }
+    Terrain {
+        origin,
+        step: 1.0,
+        side,
+        heights,
+        color: [0.3, 0.45, 0.2],
+    }
+}
+
+#[test]
+fn a_ridge_is_lit_on_the_side_toward_the_sun_and_shadows_the_land_behind_it() {
+    let mut off = Offscreen::new(SIZE).unwrap();
+    off.set_bloom(false);
+    let mut cam = OrbitCamera::new(Vec3::new(0.0, 4.0, 0.0));
+    cam.yaw = 0.0;
+    cam.pitch = 1.35;
+    cam.distance = 40.0;
+    let view = cam.view(off.aspect());
+    let lum = |c: [u8; 3]| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+    let flat = Terrain {
+        heights: vec![1.0; 43 * 43],
+        ..ridge()
+    };
+
+    off.set_terrain(7, &flat);
+    let bare = render(&mut off, &view, &[], &[]);
+    off.set_terrain(7, &ridge());
+    let with = render(&mut off, &view, &[], &[]);
+    if let Some(dir) = std::env::var_os("LIGHTSEEK_DUMP") {
+        engine::write_png(&std::path::Path::new(&dir).join("ridge.png"), SIZE, &with).unwrap();
+    }
+
+    // The default sun, (0.45, 1, 0.3), stands to the east.
+    let east = pixel(&with, &view, Vec3::new(5.0, 8.0, 0.0));
+    let west = pixel(&with, &view, Vec3::new(-2.0, 8.0, 0.0));
+    assert!(lum(east) * 2 > lum(west) * 3, "east slope {east:?}, west face {west:?}");
+    // The top, 15 m over the land, throws its shadow 6.75 m west: past the
+    // face's foot.
+    let behind = Vec3::new(-5.5, 1.0, 0.0);
+    let (dark, lit) = (pixel(&with, &view, behind), pixel(&bare, &view, behind));
+    assert!(
+        lum(dark) * 10 < lum(lit) * 8,
+        "the ridge shades the land west of it: {dark:?} vs {lit:?}"
+    );
+    // Past the shadow's end, and away east, the land is lit alike.
+    for open in [Vec3::new(-9.5, 1.0, 0.0), Vec3::new(14.0, 1.0, 0.0)] {
+        assert_eq!(pixel(&with, &view, open), pixel(&bare, &view, open), "{open}");
+    }
+
+    off.drop_terrain(7);
+    let gone = render(&mut off, &view, &[], &[]);
+    let east_gone = pixel(&gone, &view, Vec3::new(5.0, 8.0, 0.0));
+    assert_ne!(east_gone, east, "dropped land is no longer drawn");
 }
