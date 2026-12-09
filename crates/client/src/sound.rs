@@ -257,7 +257,7 @@ pub(crate) mod tests {
             look: Look::Beast(species),
             body: Body {
                 pos: Vec2::new(x, 0.0),
-                yaw: 0.0,
+                ..Body::default()
             },
             hp: 100,
             level: 1,

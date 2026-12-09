@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::physics::Gait;
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Species {
     Wolf,
@@ -33,6 +35,7 @@ pub struct Spec {
     pub timid: bool,
     /// Body radius.
     pub radius: f32,
+    pub gait: Gait,
 }
 
 impl Species {
@@ -48,6 +51,7 @@ impl Species {
                 every: 1.1,
                 xp: 12,
                 timid: false,
+                gait: Gait::Walk,
                 radius: 0.5,
             },
             Species::Fox => Spec {
@@ -60,6 +64,7 @@ impl Species {
                 every: 0.8,
                 xp: 7,
                 timid: false,
+                gait: Gait::Walk,
                 radius: 0.35,
             },
             Species::Stag => Spec {
@@ -72,6 +77,7 @@ impl Species {
                 every: 1.6,
                 xp: 20,
                 timid: false,
+                gait: Gait::Walk,
                 radius: 0.7,
             },
             Species::Deer => Spec {
@@ -84,6 +90,7 @@ impl Species {
                 every: 1.5,
                 xp: 5,
                 timid: true,
+                gait: Gait::Walk,
                 radius: 0.6,
             },
             Species::DireWolf => Spec {
@@ -96,6 +103,7 @@ impl Species {
                 every: 1.0,
                 xp: 40,
                 timid: false,
+                gait: Gait::Walk,
                 radius: 0.6,
             },
             Species::Guardian => Spec {
@@ -108,6 +116,7 @@ impl Species {
                 every: 1.3,
                 xp: 150,
                 timid: false,
+                gait: Gait::Walk,
                 radius: 0.9,
             },
         }

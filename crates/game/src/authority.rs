@@ -12,7 +12,7 @@ use crate::geom::{Vec2, facing};
 use crate::item::{Base, Item, Potion, Slot};
 use crate::model::{
     ActorId, Body, ConnId, Event, FlightView, Input, LootKind, LootView, Member, PartyView,
-    Sheet, TICK_HZ, Tick, Vitals,
+    Sheet, TICK_HZ, Tick, Vitals, flag,
 };
 use crate::rng::Rng;
 use crate::rooms::{Stage, Summary};
@@ -391,7 +391,10 @@ impl Room {
             id,
             Actor {
                 id,
-                body: Body { pos, yaw: a },
+                body: Body {
+                    yaw: a,
+                    ..Body::default()
+                },
                 hp,
                 blood,
                 status: Status::Alive,
@@ -400,12 +403,14 @@ impl Room {
                 guard_until: 0,
                 haste_until: 0,
                 bless_until: 0,
+                leap_until: 0,
                 hurt_at: 0,
                 pulse: 0,
                 input: Input::default(),
                 kind: Kind::Hero(Box::new(hero)),
             },
         );
+        self.place(id, pos);
         id
     }
 
@@ -435,11 +440,9 @@ impl Room {
             ..Default::default()
         };
         let id = self.spawn_hero(&save, 0, false, None, home);
-        if let Some(a) = self.actors.get_mut(&id) {
-            a.body.pos = at;
-            if let Some(h) = a.hero_mut() {
-                h.name = name;
-            }
+        self.place(id, at);
+        if let Some(h) = self.actors.get_mut(&id).and_then(|a| a.hero_mut()) {
+            h.name = name;
         }
         id
     }
@@ -704,8 +707,19 @@ impl Room {
         let from = target.body.pos;
         let behind = from - facing(target.body.yaw) * 2.0;
         let to = crate::physics::slide(from, behind, crate::physics::BODY_RADIUS, self.map());
+        self.place(id, to);
+    }
+
+    /// Stands `id` on the ground at `pos`.
+    pub(crate) fn place(&mut self, id: ActorId, pos: Vec2) {
+        let z = self
+            .map
+            .as_mut()
+            .map_or(0.0, |m| m.ensure(ChunkKey::of(pos)).height(pos));
         if let Some(a) = self.actors.get_mut(&id) {
-            a.body.pos = to;
+            a.body.pos = pos;
+            a.body.z = z;
+            a.body.vz = 0.0;
         }
     }
 
@@ -1103,7 +1117,6 @@ impl Room {
             a.status = Status::Alive;
             a.hp = a.max_hp();
             a.blood = a.max_blood();
-            a.body.pos = pos;
             if let Some(h) = a.hero_mut()
                 && human
             {
@@ -1111,6 +1124,7 @@ impl Room {
                 h.pack.gold -= lost;
             }
         }
+        self.place(who, pos);
         self.events.push((pos, Event::Respawned { who }));
         if human {
             self.note(who, format!("You wake in town {}. You lost {lost} gold.", town + 1));
@@ -1120,8 +1134,8 @@ impl Room {
                     a.status = Status::Alive;
                     a.hp = a.max_hp();
                     a.blood = a.max_blood();
-                    a.body.pos = pos + Vec2::new(1.5, 0.0);
                 }
+                self.place(c, pos + Vec2::new(1.5, 0.0));
             }
         }
     }
@@ -1217,7 +1231,7 @@ impl Room {
         self.think_beasts();
         self.run_turrets();
         self.fly();
-        self.fall();
+        self.down_the_fallen();
         self.recover();
         self.pick_up();
         self.visit_towns();
@@ -1267,20 +1281,46 @@ impl Room {
                 None => {
                     a.input.mv = Vec2::ZERO;
                     a.input.skill = 0;
+                    a.input.jump = false;
                 }
             }
         }
     }
 
+    /// Walks, climbs, and drops every hero; a long fall costs health.
     fn move_heroes(&mut self) {
+        use crate::physics::{FALL_HURT, Motion, SAFE_FALL, step};
         let map = self.map.as_ref().expect("checked in tick");
+        let now = self.now;
         for a in self.actors.values_mut() {
             let Some(h) = a.hero() else { continue };
+            let motion = Motion::hero(crate::stats::BASE_SPEED * h.derived.speed, a.leap_until > now);
             if !a.alive() {
+                // The downed still drop to the ground, unhurt.
+                let still = Input {
+                    yaw: a.body.yaw,
+                    ..Input::default()
+                };
+                a.body = step(a.body, &still, motion, map).0;
                 continue;
             }
-            let speed = crate::stats::BASE_SPEED * h.derived.speed;
-            a.body = crate::physics::step(a.body, &a.input, speed, map);
+            let (body, landed) = step(a.body, &a.input, motion, map);
+            a.body = body;
+            let Some(fell) = landed.filter(|h| *h > SAFE_FALL) else {
+                continue;
+            };
+            let amount = ((fell - SAFE_FALL) * FALL_HURT * a.max_hp() as f32).round().max(1.0) as u32;
+            a.hp = a.hp.saturating_sub(amount);
+            a.hurt_at = now;
+            a.pulse |= flag::HURT;
+            self.events.push((
+                body.pos,
+                Event::Hit {
+                    target: a.id,
+                    amount,
+                    crit: false,
+                },
+            ));
         }
     }
 
@@ -1579,8 +1619,8 @@ impl Room {
         let mut a = Actor {
             id,
             body: Body {
-                pos,
                 yaw: self.rng.range(0.0, std::f32::consts::TAU),
+                ..Body::default()
             },
             hp: 1,
             blood: 0,
@@ -1590,6 +1630,7 @@ impl Room {
             guard_until: 0,
             haste_until: 0,
             bless_until: 0,
+            leap_until: 0,
             hurt_at: 0,
             pulse: 0,
             input: Input::default(),
@@ -1606,6 +1647,7 @@ impl Room {
         };
         a.hp = a.max_hp();
         self.actors.insert(id, a);
+        self.place(id, pos);
         id
     }
 
@@ -1705,6 +1747,9 @@ impl Room {
                 tenths(a.skill_ready[2]),
             ],
             blessed: (a.bless_until.saturating_sub(now) / TICK_HZ).min(u32::from(u16::MAX)) as u16,
+            leap: (a.leap_until.saturating_sub(now) * 10)
+                .div_ceil(TICK_HZ)
+                .min(u32::from(u16::MAX)) as u16,
             downed: match a.status {
                 Status::Downed { until } => Some((until.saturating_sub(now) / TICK_HZ).min(255) as u8),
                 Status::Alive => None,

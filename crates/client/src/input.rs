@@ -1,6 +1,6 @@
 //! What the player wants each tick: W/S walk forward and back, A/D (or the
-//! arrow keys, or the mouse) turn, Q/E strafe, the left button attacks, and
-//! 1 to 3 use skills. A fixed 50 ms clock says how many ticks are due.
+//! arrow keys, or the mouse) turn, Q/E strafe, Space jumps, the left button
+//! attacks, and 1 to 3 use skills. A fixed 50 ms clock says how many ticks are due.
 //!
 //! `mv.x` is forward and `mv.y` strafe-right, as `game::Input` reads them.
 
@@ -60,6 +60,8 @@ pub struct Controls {
     attack_queued: bool,
     /// A skill key pressed and not yet sent.
     skill: u8,
+    /// Space pressed and not yet sent.
+    jump_queued: bool,
     stick: Option<Vec2>,
     spun_ms: Option<f64>,
     script: Option<Script>,
@@ -74,6 +76,7 @@ impl Controls {
         self.held = [false; 6];
         self.attack_held = false;
         self.attack_queued = false;
+        self.jump_queued = false;
         self.stick = None;
     }
 
@@ -90,6 +93,15 @@ impl Controls {
         let a = self.attack_held || self.attack_queued;
         self.attack_queued = false;
         a
+    }
+
+    pub fn jump(&mut self) {
+        self.jump_queued = true;
+    }
+
+    /// Whether this tick jumps. Consumes the press.
+    pub fn take_jump(&mut self) -> bool {
+        std::mem::take(&mut self.jump_queued)
     }
 
     /// Skill `n`, 1 to 3, goes out with the next tick.
@@ -240,6 +252,15 @@ mod tests {
         c.attack(true);
         assert!(c.take_attack());
         assert!(c.take_attack());
+    }
+
+    #[test]
+    fn a_jump_goes_out_once_per_press_and_never_attacks() {
+        let mut c = Controls::default();
+        c.jump();
+        assert!(!c.take_attack());
+        assert!(c.take_jump());
+        assert!(!c.take_jump());
     }
 
     #[test]

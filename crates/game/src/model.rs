@@ -26,6 +26,12 @@ pub struct Body {
     pub pos: Vec2,
     #[serde(deserialize_with = "finite")]
     pub yaw: f32,
+    /// Height of the feet.
+    #[serde(deserialize_with = "finite")]
+    pub z: f32,
+    /// Rising speed, metres per second; 0 on the ground.
+    #[serde(deserialize_with = "finite")]
+    pub vz: f32,
 }
 
 /// One tick of a player's intent.
@@ -40,6 +46,8 @@ pub struct Input {
     pub attack: bool,
     /// 1 to 3 uses that skill this tick; 0 none.
     pub skill: u8,
+    /// Jump, if standing.
+    pub jump: bool,
 }
 
 impl Input {
@@ -245,4 +253,6 @@ pub struct Vitals {
     pub blessed: u16,
     /// Seconds until you go back to town, while downed.
     pub downed: Option<u8>,
+    /// Tenths of a second left on a leap draught.
+    pub leap: u16,
 }

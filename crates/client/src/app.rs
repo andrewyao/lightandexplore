@@ -102,7 +102,9 @@ fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
     }
     if code == "Space" {
         e.prevent_default();
-        sv.with_value(|sh| sh.borrow_mut().controls.attack(down));
+        if down && !e.repeat() {
+            sv.with_value(|sh| sh.borrow_mut().controls.jump());
+        }
         return;
     }
     if !down || e.repeat() {
@@ -1148,7 +1150,8 @@ fn Help(ui: Ui) -> impl IntoView {
         <Pane ui title="How to play".into()>
             <ul class="plain help">
                 <li><b>"W/S"</b>" walk, "<b>"A/D"</b>" or "<b>"←/→"</b>" turn, "<b>"Q/E"</b>" step sideways. Click the world to steer with the mouse (Esc frees it)."</li>
-                <li><b>"Click / Space"</b>" attack. "<b>"1 2 3"</b>" skills, paid in blood, which refills over time."</li>
+                <li><b>"Space"</b>" jump. Ground too steep to walk is climbed, slowly. A fall from higher than 4 m hurts, and a long one can down you."</li>
+                <li><b>"Click"</b>" attack. "<b>"1 2 3"</b>" skills, paid in blood, which refills over time."</li>
                 <li><b>"Z X C"</b>" drink health, blood, revive. A revive draught saves the nearest fallen ally."</li>
                 <li><b>"U"</b>" undo your last equip, unequip, discard, sale, purchase, spent point, or health or blood draught, until anything else changes your gear or purse."</li>
                 <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, and wandering heroes who may join you."</li>

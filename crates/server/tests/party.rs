@@ -84,7 +84,7 @@ async fn until(clients: &mut [&mut Client], secs: u64, done: impl Fn(&[&mut Clie
         tokio::time::sleep(Duration::from_millis(50)).await;
         for c in clients.iter_mut() {
             c.drain().await;
-            if let Some(f) = c.rep.input(Vec2::ZERO, 0.0, false, 0) {
+            if let Some(f) = c.rep.input(Vec2::ZERO, 0.0, false, 0, false) {
                 c.send(&f).await;
             }
         }

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engine::figure::{Character, Pose, cycles_per_metre};
 use game::beast::Species;
+use game::world::Map;
 use game::{ActorId, ActorState, Look, Vec2};
 
 const MAX_GAP_MS: f64 = 100.0;
@@ -14,6 +15,8 @@ const SMOOTH_MS: f64 = 100.0;
 const FALL_MS: f64 = 450.0;
 /// How long a swing's lunge lasts.
 const SWING_MS: f64 = 260.0;
+/// Feet this far over the land is a full leap pose.
+const AIR_FULL: f32 = 0.6;
 
 /// The body a figure wears, or `None` for a turret, which is drawn in shapes.
 pub fn character(look: Look) -> Option<Character> {
@@ -37,6 +40,7 @@ struct Gait {
     phase: f32,
     clock: f32,
     fall: f32,
+    air: f32,
     swung_ms: f64,
 }
 
@@ -50,6 +54,7 @@ impl Gait {
             phase: 0.0,
             clock: 0.0,
             fall: 0.0,
+            air: 0.0,
             swung_ms: f64::NEG_INFINITY,
         }
     }
@@ -94,7 +99,7 @@ pub struct Gaits {
 }
 
 impl Gaits {
-    pub fn update<'a>(&mut self, actors: impl Iterator<Item = &'a ActorState>, now_ms: f64) {
+    pub fn update<'a>(&mut self, actors: impl Iterator<Item = &'a ActorState>, map: &Map, now_ms: f64) {
         self.at_ms = now_ms;
         let mut seen = BTreeSet::new();
         for a in actors {
@@ -108,6 +113,8 @@ impl Gaits {
                 ..Gait::at(a.body.pos, now_ms)
             });
             g.step(ch, a.body.pos, fallen, now_ms);
+            let land = map.height(a.body.pos).unwrap_or(a.body.z);
+            g.air = ((a.body.z - land) / AIR_FULL).clamp(0.0, 1.0);
             if a.flags & game::flag::SWING != 0 && now_ms - g.swung_ms > SWING_MS {
                 g.swung_ms = now_ms;
             }
@@ -119,7 +126,7 @@ impl Gaits {
         self.walks.get(&id).map_or_else(Pose::default, |g| Pose {
             phase: g.phase,
             speed: g.speed,
-            air: 0.0,
+            air: g.air,
             clock: g.clock,
             aim: 0.0,
             fallen: g.fall * g.fall,

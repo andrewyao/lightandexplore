@@ -16,7 +16,7 @@ use crate::model::{
     ActorId, ActorState, Body, Event, FlightView, Input, LootView, Member, PartyView, Sheet,
     TICK_HZ, Tick, Vitals,
 };
-use crate::physics;
+use crate::physics::{self, Motion};
 use crate::save::{CharacterSave, WorldSave};
 use crate::stats::BASE_SPEED;
 use crate::wire::{self, Action, ClientMsg, Frame, NewHero, ServerMsg, WireError};
@@ -288,18 +288,16 @@ impl Replica {
             .find(|a| a.id == self.you)
     }
 
-    fn speed(&self) -> Option<f32> {
-        let me = self.me_state()?;
-        if me.downed() {
-            return None;
-        }
+    /// How your hero moves, as the room reckons it.
+    fn motion(&self) -> Motion {
         let s = self.sheet.as_ref().map_or(1.0, |s| s.derived.speed);
-        Some(BASE_SPEED * s)
+        let leaping = self.vitals.is_some_and(|v| v.leap > 0);
+        Motion::hero(BASE_SPEED * s, leaping)
     }
 
     /// One client tick of intent. Moves the prediction and returns the
     /// frame to send, or `None` while you have no hero.
-    pub fn input(&mut self, mv: Vec2, yaw: f32, attack: bool, skill: u8) -> Option<Frame> {
+    pub fn input(&mut self, mv: Vec2, yaw: f32, attack: bool, skill: u8, jump: bool) -> Option<Frame> {
         let body = self.predicted?;
         let input = Input {
             tick: Tick(self.next_input),
@@ -307,13 +305,14 @@ impl Replica {
             yaw,
             attack,
             skill,
+            jump,
         }
         .clamped();
         self.next_input += 1;
-        self.predicted = Some(match self.speed() {
-            Some(speed) => physics::step(body, &input, speed, &self.map),
-            None => body,
-        });
+        let up = self.me_state().is_some_and(|me| !me.downed());
+        if up {
+            self.predicted = Some(physics::step(body, &input, self.motion(), &self.map).0);
+        }
         if self.pending.len() == MAX_PENDING {
             self.pending.pop_front();
         }
@@ -331,9 +330,9 @@ impl Replica {
         };
         let mut body = server.body;
         if !server.downed() {
-            let s = self.sheet.as_ref().map_or(1.0, |s| s.derived.speed);
+            let motion = self.motion();
             for input in &self.pending {
-                body = physics::step(body, input, BASE_SPEED * s, &self.map);
+                body = physics::step(body, input, motion, &self.map).0;
             }
         }
         self.predicted = Some(body);
@@ -447,5 +446,7 @@ fn lerp(a: Body, b: Body, t: f32) -> Body {
     Body {
         pos: a.pos.lerp(b.pos, t),
         yaw: a.yaw + turn * t,
+        z: a.z + (b.z - a.z) * t,
+        vz: b.vz,
     }
 }

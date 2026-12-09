@@ -4,6 +4,7 @@
 //! - `input(fwd, strafe, yaw, attack)` steers in place of the keyboard and
 //!   mouse until `release()`.
 //! - `skill(n)` uses skill 1 to 3 on the next tick.
+//! - `jump()` jumps on the next tick.
 //! - `act(json)` sends an `Action`, written as serde JSON, e.g.
 //!   `'"Ask"'` or `'{"Drink":"Health"}'`.
 //! - `interact()` is F; `leave()` leaves for the home page.
@@ -63,6 +64,11 @@ pub fn install(sh: &Shared) {
     let s = sh.clone();
     let c = Closure::<dyn Fn(f64)>::new(move |n: f64| s.borrow_mut().controls.skill(n as u8));
     set(&hook, "skill", c.as_ref());
+    c.forget();
+
+    let s = sh.clone();
+    let c = Closure::<dyn Fn()>::new(move || s.borrow_mut().controls.jump());
+    set(&hook, "jump", c.as_ref());
     c.forget();
 
     let s = sh.clone();

@@ -209,6 +209,8 @@ pub struct Play {
     toasts: Vec<Toast>,
     floaters: Vec<Floater>,
     camera: Option<engine::View>,
+    /// The camera's eased height, and when it was.
+    eye: Option<(f32, f64)>,
     hud_at: f64,
     banners: u32,
     banner_until: f64,
@@ -236,6 +238,7 @@ impl Play {
             toasts: Vec::new(),
             floaters: Vec::new(),
             camera: None,
+            eye: None,
             hud_at: f64::NEG_INFINITY,
             banners: 0,
             banner_until: 0.0,
@@ -357,7 +360,8 @@ impl Play {
             let (mv, yaw) = self.controls.intent();
             let attack = self.controls.take_attack();
             let skill = self.controls.take_skill();
-            if let Some(f) = r.input(mv, yaw, attack, skill) {
+            let jump = self.controls.take_jump();
+            if let Some(f) = r.input(mv, yaw, attack, skill, jump) {
                 self.session.send(&f);
             }
         }
@@ -375,11 +379,15 @@ impl Play {
             return;
         };
         self.gaits
-            .update(view.me.iter().chain(view.others.iter()), now);
+            .update(view.me.iter().chain(view.others.iter()), view.map, now);
         let yaw = self.controls.intent().1;
         let cam = match view.me {
-            Some(me) => draw::follow(view.map, me.body, yaw, self.controls.look()),
-            None => draw::follow(view.map, game::Body::default(), yaw, 0.0),
+            Some(me) => {
+                let eye = draw::ease_eye(self.eye.map(|e| e.0), me.body.z, self.eye.map_or(0.0, |e| now - e.1));
+                self.eye = Some((eye, now));
+                draw::follow(me.body, eye, yaw, self.controls.look())
+            }
+            None => draw::follow(game::Body::default(), 0.0, yaw, 0.0),
         };
         let camera = cam.view(aspect);
         self.painter.paint(&view, &self.gaits, yaw, now, ui::guardian(&view).is_some());
@@ -658,7 +666,7 @@ impl Play {
             let Some(a) = ui::floater_anchor(view, f) else { continue };
             let t = (now - f.born_ms) / FLOAT_MS;
             let tall = if matches!(a.look, Look::Beast(_)) { 1.6 } else { 2.2 };
-            let head = draw::ground(view.map, a.body.pos) + glam::Vec3::Y * (tall + t as f32 * 1.2);
+            let head = draw::feet(a.body) + glam::Vec3::Y * (tall + t as f32 * 1.2);
             if let Some([x, y]) = cam.project(head, size) {
                 out.push(FloatView {
                     x: f64::from(x) / dpr + f64::from(f.dx),

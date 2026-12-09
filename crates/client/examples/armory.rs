@@ -170,8 +170,9 @@ impl Stage {
         let body = Body {
             pos: Vec2::new(f.feet.x, f.feet.z),
             yaw: f.yaw,
+            ..Body::default()
         };
-        let view = follow(&game::world::Map::new(0), body, f.yaw, 0.0).view(self.window.aspect());
+        let view = follow(body, f.feet.y, f.yaw, 0.0).view(self.window.aspect());
         let rgba = self.draw(true, &view, f, kit, swing);
         let [x, y] = view.project(f.feet + Vec3::Y * 0.55, WINDOW).expect("hero ahead of the eye");
         let [w, h] = TILE.map(|t| t / ZOOM);

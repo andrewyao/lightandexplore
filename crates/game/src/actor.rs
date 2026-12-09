@@ -30,6 +30,8 @@ pub(crate) struct Actor {
     pub guard_until: u32,
     pub haste_until: u32,
     pub bless_until: u32,
+    /// A leap draught lifts its jumps until this tick.
+    pub leap_until: u32,
     /// The last tick it took damage.
     pub hurt_at: u32,
     /// `flag::HURT` and `flag::SWING`, for this tick only.
@@ -92,6 +94,7 @@ impl Hero {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Brain {
     pub last_pos: Vec2,
+    pub last_z: f32,
     pub stuck: u32,
     pub sidestep_until: u32,
     pub side: f32,

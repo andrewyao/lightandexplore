@@ -29,6 +29,9 @@ pub struct Probe {
 pub struct Me {
     pub x: f32,
     pub z: f32,
+    /// Feet height, and the land's under them.
+    pub y: f32,
+    pub land: Option<f32>,
     pub hp: u32,
     pub max_hp: u32,
     pub blood: u32,
@@ -56,6 +59,8 @@ pub fn probe(view: Option<&ViewState<'_>>, yaw: f32, gpu: &str) -> Probe {
         Me {
             x: m.body.pos.x,
             z: m.body.pos.y,
+            y: m.body.z,
+            land: v.map.height(m.body.pos),
             hp: vit.hp,
             max_hp: vit.max_hp,
             blood: vit.blood,

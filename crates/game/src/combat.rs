@@ -6,6 +6,7 @@ use crate::beast::Species;
 use crate::geom::{Vec2, facing, yaw_toward};
 use crate::item::{Impact, Material, Potion, Reach, ShotLook};
 use crate::model::{ActorId, Body, Event, Input, TICK_HZ, flag};
+use crate::physics::Motion;
 use crate::stats::Skill;
 
 /// Damage after defense, before a floor of 1.
@@ -353,23 +354,22 @@ impl Room {
             }
             Skill::Charge => {
                 let map = self.map.as_ref().expect("a room with heroes has a map");
-                let mut pos = body.pos;
+                let mut end = body;
                 let input = Input {
                     mv: Vec2::new(1.0, 0.0),
                     yaw: body.yaw,
                     ..Input::default()
                 };
                 for _ in 0..8 {
-                    let next = crate::physics::step(Body { pos, yaw: body.yaw }, &input, 20.0, map);
-                    pos = next.pos;
-                    if !self.beasts_near(pos, 1.6).is_empty() {
+                    end = crate::physics::step(end, &input, Motion::walk(20.0), map).0;
+                    if !self.beasts_near(end.pos, 1.6).is_empty() {
                         break;
                     }
                 }
                 if let Some(a) = self.actors.get_mut(&id) {
-                    a.body.pos = pos;
+                    a.body = end;
                 }
-                self.melee(striker, Body { pos, yaw: body.yaw }, 2.4, 1.2, 1.8);
+                self.melee(striker, end, 2.4, 1.2, 1.8);
                 true
             }
             Skill::Mend => {
@@ -447,7 +447,10 @@ impl Room {
                     tid,
                     Actor {
                         id: tid,
-                        body: Body { pos, yaw: body.yaw },
+                        body: Body {
+                            yaw: body.yaw,
+                            ..Body::default()
+                        },
                         hp: 200,
                         blood: 0,
                         status: Status::Alive,
@@ -456,6 +459,7 @@ impl Room {
                         guard_until: 0,
                         haste_until: 0,
                         bless_until: 0,
+                        leap_until: 0,
                         hurt_at: 0,
                         pulse: 0,
                         input: Input::default(),
@@ -467,6 +471,7 @@ impl Room {
                         }),
                     },
                 );
+                self.place(tid, pos);
                 true
             }
             Skill::Bomb => {
@@ -595,13 +600,15 @@ impl Room {
 
     /// Heroes that were felled since last tick stay down; checked here so a
     /// hero dropped by any path is downed the same way.
-    pub(crate) fn fall(&mut self) {
+    pub(crate) fn down_the_fallen(&mut self) {
         let now = self.now;
         for a in self.actors.values_mut() {
             if a.hero().is_some() && a.alive() && a.hp == 0 {
                 a.status = Status::Downed {
                     until: now + DOWNED_TICKS,
                 };
+                a.guard_until = 0;
+                self.events.push((a.body.pos, Event::Downed { who: a.id }));
             }
         }
     }

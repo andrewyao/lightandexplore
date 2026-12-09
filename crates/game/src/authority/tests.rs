@@ -82,8 +82,8 @@ fn walking_far_keeps_the_room_and_its_beasts_bounded() {
     let a = join(&mut room, 1, "Ann", Class::Fighter);
     let dir = Vec2::new(0.6, 0.8);
     for i in 0..60 {
+        room.place(a, dir * (i as f32 * CHUNK_STEP));
         if let Some(x) = room.actors.get_mut(&a) {
-            x.body.pos = dir * (i as f32 * CHUNK_STEP);
             x.hp = x.max_hp();
             x.status = Status::Alive;
         }
@@ -128,7 +128,7 @@ fn a_downed_hero_goes_back_to_its_saved_town_poorer() {
     let a = join(&mut room, 1, "Ann", Class::Archer);
     room.tick();
     let far = Vec2::new(200.0, 200.0);
-    room.actors.get_mut(&a).expect("hero").body.pos = far;
+    room.place(a, far);
     let gold = room.actors[&a].hero().expect("hero").pack.gold;
     let s = crate::actor::Striker {
         by: ActorId(999),
@@ -151,7 +151,7 @@ fn a_revive_potion_brings_back_an_ally() {
     let a = join(&mut room, 1, "Ann", Class::Healer);
     let b = join(&mut room, 2, "Bo", Class::Fighter);
     let pa = room.actors[&a].body.pos;
-    room.actors.get_mut(&b).expect("b").body.pos = pa + Vec2::new(1.0, 0.0);
+    room.place(b, pa + Vec2::new(1.0, 0.0));
     room.actors.get_mut(&b).expect("b").status = Status::Downed { until: room.now + 100 };
     room.actors.get_mut(&b).expect("b").hp = 0;
     act(&mut room, 1, Action::Drink(Potion::Revive));
@@ -168,7 +168,7 @@ fn the_guardian_keeps_town_two_shut_until_it_falls() {
     let a = join(&mut room, 1, "Ann", Class::Fighter);
     let lair = room.map().route.lair(1).expect("lair");
     let town = room.map().route.towns[1];
-    room.actors.get_mut(&a).expect("a").body.pos = lair + Vec2::new(3.0, 3.0);
+    room.place(a, lair + Vec2::new(3.0, 3.0));
     ticks(&mut room, 2);
     let guardian = room
         .actors
@@ -177,7 +177,7 @@ fn the_guardian_keeps_town_two_shut_until_it_falls() {
         .map(|x| x.id)
         .expect("the guardian woke");
     // Standing at the town's centre does not save while its gate is shut.
-    room.actors.get_mut(&a).expect("a").body.pos = town;
+    room.place(a, town);
     ticks(&mut room, 2);
     assert_eq!(room.actors[&a].hero().expect("hero").saved_town, 0);
     let s = room.actors[&a].striker(room.now);
@@ -269,14 +269,14 @@ fn a_bot_hero_joins_for_its_fee_and_follows() {
         .expect("town 1's tavern has bots");
     let fee = recruit_fee(room.actors[&bot].level(), 1);
     let bp = room.actors[&bot].body.pos;
-    room.actors.get_mut(&a).expect("a").body.pos = bp + Vec2::new(1.0, 0.0);
+    room.place(a, bp + Vec2::new(1.0, 0.0));
     room.with_hero(a, |h| h.pack.gold = fee + 5);
     act(&mut room, 1, Action::Recruit(bot));
     assert_eq!(room.actors[&bot].hero().expect("bot").owner, Some(a));
     assert_eq!(room.actors[&a].hero().expect("a").pack.gold, 5);
     assert_eq!(room.party_heroes(a), vec![a, bot]);
     // Walk away; the companion follows.
-    room.actors.get_mut(&a).expect("a").body.pos = bp + Vec2::new(20.0, 0.0);
+    room.place(a, bp + Vec2::new(20.0, 0.0));
     ticks(&mut room, 100);
     assert!(room.actors[&bot].body.pos.distance(room.actors[&a].body.pos) < 6.0);
     // It is in the next save.
@@ -343,7 +343,7 @@ fn a_mechanic_gathers_ore_but_a_fighter_cannot() {
         found.expect("an ore vein somewhere near")
     };
     for who in [a, b] {
-        room.actors.get_mut(&who).expect("hero").body.pos = pos + Vec2::new(1.0, 0.0);
+        room.place(who, pos + Vec2::new(1.0, 0.0));
     }
     act(&mut room, 2, Action::Use { chunk: key, prop: index });
     let total = |room: &Room, who: ActorId| -> u32 {
@@ -442,7 +442,7 @@ fn range_test(seed: u64, weapon: Base, offsets: &[Vec2]) -> (Room, Vec<ActorId>)
     let mut room = Room::new(seed);
     let a = join(&mut room, 1, "Ann", Class::Mechanic);
     let at = Vec2::new(200.0, 200.0);
-    room.actors.get_mut(&a).expect("hero").body.pos = at;
+    room.place(a, at);
     room.with_hero(a, |h| {
         h.gear.put(Slot::MainHand, Item::plain(weapon, 1));
         h.refresh();
@@ -451,7 +451,7 @@ fn range_test(seed: u64, weapon: Base, offsets: &[Vec2]) -> (Room, Vec<ActorId>)
         .iter()
         .map(|o| {
             let s = put_beast(&mut room, Species::Stag, 30, at + *o);
-            room.actors.get_mut(&s).expect("stag").body.pos = at + *o;
+            room.place(s, at + *o);
             s
         })
         .collect();
@@ -627,49 +627,158 @@ fn past_plus_five_takes_rare_ore_and_plus_ten_is_the_cap() {
     }
 }
 
-#[test]
-fn the_replica_predicts_the_rooms_walk_exactly() {
-    let mut room = Room::new(15);
-    let step = room.join(ConnId(1), &hello("Ann", Class::Archer)).expect("joins");
-    let mut frames: Vec<Vec<u8>> = step
-        .send
-        .iter()
-        .filter(|(to, _)| *to == To::One(ConnId(1)) || *to == To::All)
-        .map(|(_, f)| f.as_bytes().to_vec())
-        .collect();
-    let mut replica = Replica::new(&frames.remove(0)).expect("welcome");
-    for f in frames {
-        replica.receive(&f, 0.0).expect("frame");
-    }
-    let mut now = 0.0;
-    let deliver = |room: &mut Room, replica: &mut Replica, now: f64| {
-        let step = room.tick();
-        for (to, f) in step.send {
-            if to == To::One(ConnId(1)) || to == To::All {
-                replica.receive(f.as_bytes(), now).expect("frame");
+/// The top of a drop of more than 6 m within one height step, nearest
+/// the first town, and the way down it.
+fn find_cliff(map: &Map) -> (Vec2, Vec2) {
+    use crate::world::{HEIGHT_STEP, height_at};
+    let h = |p: Vec2| height_at(map.seed, &map.route, p);
+    let downs = [Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0)];
+    for r in 1..2000 {
+        for i in -r..r {
+            for (x, z) in [(i, -r), (r, i), (-i, r), (-r, -i)] {
+                let p = Vec2::new(x as f32, z as f32) * (2.0 * HEIGHT_STEP);
+                for d in downs {
+                    if h(p) - h(p + d * HEIGHT_STEP) > 6.0 {
+                        return (p, d);
+                    }
+                }
             }
         }
-    };
-    for _ in 0..30 {
-        now += 50.0;
-        deliver(&mut room, &mut replica, now);
     }
-    for i in 0..60 {
-        now += 50.0;
-        let yaw = (i as f32) * 0.05;
-        if let Some(f) = replica.input(Vec2::new(1.0, 0.0), yaw, false, 0) {
-            room.frame(ConnId(1), f.as_bytes()).expect("input");
+    panic!("no cliff in the world");
+}
+
+/// The room and a replica of it, one tick at a time.
+struct Mirror {
+    room: Room,
+    replica: Replica,
+    now: f64,
+}
+
+impl Mirror {
+    fn new(seed: u64) -> Mirror {
+        let mut room = Room::new(seed);
+        let step = room.join(ConnId(1), &hello("Ann", Class::Archer)).expect("joins");
+        let mut frames: Vec<Vec<u8>> = step
+            .send
+            .iter()
+            .filter(|(to, _)| *to == To::One(ConnId(1)) || *to == To::All)
+            .map(|(_, f)| f.as_bytes().to_vec())
+            .collect();
+        let mut replica = Replica::new(&frames.remove(0)).expect("welcome");
+        for f in frames {
+            replica.receive(&f, 0.0).expect("frame");
         }
-        deliver(&mut room, &mut replica, now);
-        let me = replica.view(now).me.expect("me");
-        let server = room.actors[&replica.you()].body;
-        assert!(
-            me.body.pos.distance(server.pos) < 1e-4,
-            "tick {i}: predicted {:?} vs room {:?}",
-            me.body,
-            server
-        );
+        Mirror { room, replica, now: 0.0 }
     }
+
+    fn deliver(&mut self) {
+        self.now += 50.0;
+        let step = self.room.tick();
+        for (to, f) in step.send {
+            if to == To::One(ConnId(1)) || to == To::All {
+                self.replica.receive(f.as_bytes(), self.now).expect("frame");
+            }
+        }
+    }
+
+    /// Settles, then walks `n` ticks along `yaw` turning by `turn` and
+    /// jumping when `jump` says. Each input reaches the room `LAG` ticks
+    /// after the replica predicted it, and the room must end up where the
+    /// replica said it would. Returns the lowest and highest the room's
+    /// hero stood, and the fastest it rose or fell.
+    fn walk(&mut self, yaw: f32, turn: f32, n: u32, jump: impl Fn(u32) -> bool) -> (f32, f32, f32) {
+        const LAG: usize = 3;
+        for _ in 0..40 {
+            self.deliver();
+        }
+        let you = self.replica.you();
+        let (mut low, mut high, mut fastest) = (f32::INFINITY, f32::NEG_INFINITY, 0.0f32);
+        let mut flying = VecDeque::new();
+        for i in 0..n + LAG as u32 {
+            if i < n {
+                let yaw = yaw + turn * i as f32;
+                let f = self.replica.input(Vec2::new(1.0, 0.0), yaw, false, 0, jump(i)).expect("a hero");
+                flying.push_back((f, self.replica.view(self.now).me.expect("me").body));
+            }
+            let mut predicted = None;
+            if flying.len() > LAG || i >= n {
+                let (f, me) = flying.pop_front().expect("in flight");
+                self.room.frame(ConnId(1), f.as_bytes()).expect("input");
+                predicted = Some(me);
+            }
+            self.deliver();
+            let server = self.room.actors[&you].body;
+            if let Some(me) = predicted {
+                assert!(
+                    me.pos.distance(server.pos) < 1e-4 && (me.z - server.z).abs() < 1e-4,
+                    "tick {i}: predicted {me:?} vs room {server:?}"
+                );
+            }
+            low = low.min(server.z);
+            high = high.max(server.z);
+            fastest = fastest.max(server.vz.abs());
+        }
+        (low, high, fastest)
+    }
+}
+
+#[test]
+fn the_replica_predicts_the_rooms_walk_climb_jump_and_fall_exactly() {
+    let mut m = Mirror::new(15);
+    m.walk(0.0, 0.05, 60, |_| false);
+
+    let (top, down) = find_cliff(m.room.map());
+    let you = m.replica.you();
+    let up = crate::geom::yaw_toward(-down);
+    m.room.place(you, top + down * 8.0);
+    let (low, high, _) = m.walk(up, 0.0, 80, |_| false);
+    assert!(high - low > 2.0, "climbed from {low} to {high}");
+
+    let (_, _, fastest) = m.walk(up, 0.0, 40, |i| i % 15 == 0);
+    assert!(fastest > 5.0, "jumped");
+
+    m.room.place(you, top - down * 3.0);
+    let (low, high, fastest) = m.walk(crate::geom::yaw_toward(down), 0.0, 60, |_| false);
+    assert!(high - low > 6.0 && fastest > 8.0, "fell from {high} to {low} at {fastest}");
+}
+
+/// Lifts `who`, whole, `h` metres over where it stands and ticks until
+/// it lands; returns the events of that tick.
+fn drop_from(room: &mut Room, who: ActorId, h: f32) -> Vec<Event> {
+    let x = room.actors.get_mut(&who).expect("hero");
+    x.hp = x.max_hp();
+    x.body.z += h;
+    for _ in 0..80 {
+        room.tick();
+        if room.actors[&who].body.vz == 0.0 {
+            return room.events.iter().map(|e| e.1).collect();
+        }
+    }
+    panic!("never landed");
+}
+
+#[test]
+fn a_long_fall_hurts_and_a_longer_one_downs() {
+    let mut room = Room::new(19);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    let full = room.actors[&a].max_hp();
+    let hit = |events: &[Event]| events.iter().any(|e| matches!(e, Event::Hit { target, .. } if *target == a));
+
+    let events = drop_from(&mut room, a, 3.0);
+    assert_eq!(room.actors[&a].hp, full, "3 m is safe");
+    assert!(!hit(&events));
+
+    let events = drop_from(&mut room, a, 10.0);
+    let hp = room.actors[&a].hp;
+    assert!(hp < full * 2 / 3 && hp > 0, "10 m hurts: {hp} of {full}");
+    assert!(room.actors[&a].alive());
+    assert!(hit(&events));
+
+    let events = drop_from(&mut room, a, 14.0);
+    assert!(!room.actors[&a].alive(), "14 m downs");
+    assert!(events.iter().any(|e| matches!(e, Event::Downed { who } if *who == a)));
 }
 
 #[test]
@@ -695,8 +804,7 @@ fn walk(room: &mut Room, conn: u64, tick: u32) {
         tick: Tick(tick),
         mv: Vec2::new(1.0, 0.0),
         yaw: 0.0,
-        attack: false,
-        skill: 0,
+        ..Input::default()
     };
     room.frame(ConnId(conn), &wire::encode(&ClientMsg::Input(input)))
         .expect("a valid input");
@@ -753,7 +861,7 @@ fn a_player_joins_another_player_far_away() {
     let b = join(&mut room, 2, "Bo", Class::Archer);
     room.tick();
     let far = Vec2::new(300.0, -250.0);
-    room.actors.get_mut(&a).expect("hero").body.pos = far;
+    room.place(a, far);
     act(&mut room, 2, Action::Join(a));
     assert!(room.actors[&b].body.pos.distance(far) < 3.0);
     ticks(&mut room, 40);
@@ -766,7 +874,7 @@ fn a_player_cannot_join_themselves_the_downed_or_the_away() {
     let a = join(&mut room, 1, "Ann", Class::Fighter);
     let b = join(&mut room, 2, "Bo", Class::Archer);
     room.tick();
-    room.actors.get_mut(&a).expect("hero").body.pos = Vec2::new(300.0, -250.0);
+    room.place(a, Vec2::new(300.0, -250.0));
     let home = room.actors[&b].body.pos;
 
     act(&mut room, 2, Action::Join(b));
@@ -846,7 +954,7 @@ fn an_accepted_player_travels_to_the_host() {
     let c = join(&mut room, 3, "Cy", Class::Healer);
     room.tick();
     let far = Vec2::new(300.0, -250.0);
-    room.actors.get_mut(&host).expect("hero").body.pos = far;
+    room.place(host, far);
 
     act(&mut room, 2, Action::Ask);
     act(&mut room, 1, Action::Decide { who: b, accept: true });

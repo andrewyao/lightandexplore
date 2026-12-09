@@ -65,10 +65,7 @@ impl Room {
         if let Some(lead) = leader
             && lead.pos.distance(body.pos) > TELEPORT
         {
-            let to = lead.pos - facing(lead.yaw) * 2.0;
-            if let Some(a) = self.actors.get_mut(&id) {
-                a.body.pos = to;
-            }
+            self.place(id, lead.pos - facing(lead.yaw) * 2.0);
             return idle;
         }
 
@@ -174,12 +171,14 @@ impl Room {
         };
         let b = &mut h.brain;
         let trying = input.mv.length() > 0.5;
-        if trying && body.pos.distance(b.last_pos) < 0.05 {
+        // Climbing counts as getting somewhere, though it barely moves along the ground.
+        if trying && body.pos.distance(b.last_pos) + (body.z - b.last_z).abs() < 0.05 {
             b.stuck += 1;
         } else {
             b.stuck = 0;
         }
         b.last_pos = body.pos;
+        b.last_z = body.z;
         if b.stuck > 6 {
             b.stuck = 0;
             b.sidestep_until = now + TICK_HZ;
@@ -285,8 +284,8 @@ impl Room {
             if to.length() > 0.2 {
                 let yaw = yaw_toward(to);
                 let step = (speed / TICK_HZ as f32).min(to.length());
-                let pos = crate::physics::slide(body.pos, body.pos + facing(yaw) * step, a.radius(), map);
-                a.body = Body { pos, yaw };
+                let to = body.pos + facing(yaw) * step;
+                a.body = crate::physics::prowl(Body { yaw, ..body }, to, a.radius(), spec.gait, map);
             }
         }
         if let Some(t) = bite {

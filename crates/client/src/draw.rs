@@ -30,6 +30,11 @@ pub fn ground(map: &Map, p: Vec2) -> Vec3 {
     Vec3::new(p.x, map.height(p).unwrap_or(0.0), p.y)
 }
 
+/// Where an actor's feet are, in the air or on the land.
+pub fn feet(b: Body) -> Vec3 {
+    Vec3::new(b.pos.x, b.z, b.pos.y)
+}
+
 pub fn class_color(class: Class) -> [f32; 3] {
     match class {
         Class::Fighter => [0.72, 0.2, 0.14],
@@ -1024,8 +1029,8 @@ fn height(look: Look) -> f32 {
 }
 
 /// A health bar over `a`, turned to face the camera at `cam_yaw`.
-fn bar(map: &Map, a: &ActorState, ally: bool, cam_yaw: f32, out: &mut Vec<Instance>) {
-    let top = ground(map, a.body.pos) + Vec3::Y * (height(a.look) + 0.25);
+fn bar(a: &ActorState, ally: bool, cam_yaw: f32, out: &mut Vec<Instance>) {
+    let top = feet(a.body) + Vec3::Y * (height(a.look) + 0.25);
     let w = if matches!(a.look, Look::Beast(Species::Guardian)) { 2.0 } else { 1.0 };
     let frac = f32::from(a.hp.min(100)) / 100.0;
     let side = Quat::from_rotation_y(cam_yaw) * Vec3::X;
@@ -1144,13 +1149,13 @@ impl Painter {
                 Event::Burst { at, radius } => Some((ground(view.map, at), radius, [1.0, 0.5, 0.1, 0.55], false)),
                 Event::Healed { target, .. } => view
                     .actor(target)
-                    .map(|a| (ground(view.map, a.body.pos), 1.0, [0.3, 1.0, 0.45, 0.5], true)),
+                    .map(|a| (feet(a.body), 1.0, [0.3, 1.0, 0.45, 0.5], true)),
                 Event::LevelUp { who, .. } => view
                     .actor(who)
-                    .map(|a| (ground(view.map, a.body.pos), 1.6, [1.0, 0.85, 0.2, 0.6], true)),
+                    .map(|a| (feet(a.body), 1.6, [1.0, 0.85, 0.2, 0.6], true)),
                 Event::Revived { who } | Event::Respawned { who } => view
                     .actor(who)
-                    .map(|a| (ground(view.map, a.body.pos), 1.4, [1.0, 1.0, 0.8, 0.5], true)),
+                    .map(|a| (feet(a.body), 1.4, [1.0, 1.0, 0.8, 0.5], true)),
                 _ => None,
             };
             if let Some((at, radius, color, rise)) = fx
@@ -1203,7 +1208,7 @@ impl Painter {
 
         let party: Vec<game::ActorId> = view.party.map(|p| p.members.clone()).unwrap_or_default();
         for a in view.me.iter().chain(view.others.iter()) {
-            let feet = ground(view.map, a.body.pos);
+            let feet = feet(a.body);
             let ally = !a.is_beast();
             match character(a.look) {
                 Some(ch) => {
@@ -1266,7 +1271,7 @@ impl Painter {
             }
             let show_bar = a.hp < 100 || matches!(a.look, Look::Beast(Species::Guardian)) || party.contains(&a.id);
             if show_bar && !a.downed() && view.me.is_none_or(|m| m.id != a.id) {
-                bar(view.map, a, ally, cam_yaw, &mut self.instances);
+                bar(a, ally, cam_yaw, &mut self.instances);
             }
         }
         for f in &view.flights {
@@ -1329,13 +1334,23 @@ impl Painter {
     }
 }
 
-/// Third person, behind and above your hero, looking along `yaw`.
-pub fn follow(map: &Map, body: Body, yaw: f32, look: f32) -> FollowCamera {
+/// Third person, behind and above your hero, looking along `yaw`, at
+/// `eye_z`: its feet's height, eased so a jump does not jolt the view.
+pub fn follow(body: Body, eye_z: f32, yaw: f32, look: f32) -> FollowCamera {
     FollowCamera {
         pitch: 0.42,
         distance: 6.5,
         look,
-        ..FollowCamera::new(ground(map, body.pos), yaw)
+        ..FollowCamera::new(Vec3::new(body.pos.x, eye_z, body.pos.y), yaw)
+    }
+}
+
+/// The camera's height `dt_ms` on from `eye`, chasing `z`.
+pub fn ease_eye(eye: Option<f32>, z: f32, dt_ms: f64) -> f32 {
+    match eye {
+        // Far off is a respawn or a long fall's end: no long glide there.
+        Some(e) if (z - e).abs() < 8.0 => e + (z - e) * (1.0 - (-dt_ms / 180.0).exp()) as f32,
+        _ => z,
     }
 }
 
