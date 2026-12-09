@@ -41,7 +41,12 @@ fn css(c: [f32; 3]) -> String {
 fn typing_into(e: &KeyboardEvent) -> bool {
     e.target()
         .and_then(|t| t.dyn_into::<Element>().ok())
-        .is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT"))
+        .is_some_and(|el| match el.tag_name().as_str() {
+            // A focused switch takes no typing, so the game keeps its keys.
+            "INPUT" => el.get_attribute("type").as_deref() != Some("checkbox"),
+            "TEXTAREA" | "SELECT" => true,
+            _ => false,
+        })
 }
 
 fn pointer_locked() -> bool {
@@ -70,15 +75,24 @@ fn toggle(ui: Ui, panel: Panel) {
 }
 
 /// The panels you can open from anywhere, in tab order: icon, title, key.
-const TABS: [(Panel, &str, &str, &str); 3] = [
+const TABS: [(Panel, &str, &str, &str); 4] = [
     (Panel::Inventory, icons::BAG, "Hero and gear", "I"),
     (Panel::Party, icons::PARTY, "Party", "P"),
     (Panel::Help, icons::HELP, "How to play", "H"),
+    (Panel::Options, icons::SOUND, "Sound and music", "O"),
 ];
+
+/// Audio may only start from a gesture, so every key and press wakes it.
+fn wake(sv: Sv) {
+    sv.with_value(|sh| sh.borrow_mut().audio.wake());
+}
 
 fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
     if typing_into(e) {
         return;
+    }
+    if down {
+        wake(sv);
     }
     let code = e.code();
     if let Some(k) = Key::of_code(&code) {
@@ -108,6 +122,12 @@ fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
         "KeyI" | "KeyB" => toggle(ui, Panel::Inventory),
         "KeyP" => toggle(ui, Panel::Party),
         "KeyH" | "Slash" => toggle(ui, Panel::Help),
+        "KeyO" => toggle(ui, Panel::Options),
+        "KeyM" => sv.with_value(|sh| {
+            let mut p = sh.borrow_mut();
+            let on = !p.audio.music_on();
+            p.set_music(on);
+        }),
         "Escape" => ui.panel.set(Panel::None),
         _ => {}
     }
@@ -383,10 +403,12 @@ fn RoomView(room: String) -> impl IntoView {
     let blur = window_event_listener(ev::blur, move |_| {
         sv.with_value(|sh| sh.borrow_mut().controls.release_keys());
     });
+    let press = window_event_listener(ev::pointerdown, move |_| wake(sv));
     on_cleanup(move || {
         keys.remove();
         keys_up.remove();
         blur.remove();
+        press.remove();
     });
 
     let lock = move |_: MouseEvent| {
@@ -619,6 +641,7 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
             Panel::Shop => view! { <Shop sv ui/> }.into_any(),
             Panel::Forge => view! { <Forge sv ui/> }.into_any(),
             Panel::Help => view! { <Help ui/> }.into_any(),
+            Panel::Options => view! { <Options sv ui/> }.into_any(),
         }}
     }
 }
@@ -1114,11 +1137,49 @@ fn Help(ui: Ui) -> impl IntoView {
                 <li><b>"Click / Space"</b>" attack. "<b>"1 2 3"</b>" skills, paid in blood, which refills over time."</li>
                 <li><b>"Z X C"</b>" drink health, blood, revive. A revive draught saves the nearest fallen ally."</li>
                 <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, and wandering heroes who may join you."</li>
-                <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"Esc"</b>" close."</li>
+                <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"O"</b>" sound and music, "<b>"M"</b>" music on or off, "<b>"Esc"</b>" close."</li>
                 <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there."</li>
                 <li>"Fall and an ally can revive you within 20 s. Otherwise you wake in your last town, a little poorer."</li>
                 <li>"Mechanics mine ore and chop wood, then forge at a town anvil: heat, hammer, quench. Time each strike. Rare ore makes railguns and rocket launchers, and the anvil enhances any weapon up to +10."</li>
             </ul>
+        </Pane>
+    }
+}
+
+/// One labelled on/off switch.
+#[component]
+fn Switch(
+    label: &'static str,
+    note: &'static str,
+    testid: &'static str,
+    on: Signal<bool>,
+    set: impl Fn(bool) + 'static,
+) -> impl IntoView {
+    view! {
+        <label class="switch" data-testid=testid>
+            <span class="switch-text">
+                <b>{label}</b>
+                <span class="note">{note}</span>
+            </span>
+            <input type="checkbox" role="switch" prop:checked=move || on.get()
+                on:change=move |e| set(event_target_checked(&e))/>
+            <span class="track" aria-hidden="true"><span class="knob"></span></span>
+        </label>
+    }
+}
+
+#[component]
+fn Options(sv: Sv, ui: Ui) -> impl IntoView {
+    view! {
+        <Pane ui title="Sound and music".into()>
+            <div class="switches">
+                <Switch label="Sound effects" note="Blows, spells, level-ups, and gates."
+                    testid="sound-switch" on=ui.sound.into()
+                    set=move |on| sv.with_value(|sh| sh.borrow_mut().set_sound(on))/>
+                <Switch label="Music" note="Grows more intense as enemies close in. M toggles it."
+                    testid="music-switch" on=ui.music.into()
+                    set=move |on| sv.with_value(|sh| sh.borrow_mut().set_music(on))/>
+            </div>
         </Pane>
     }
 }

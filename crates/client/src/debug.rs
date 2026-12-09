@@ -7,6 +7,8 @@
 //! - `act(json)` sends an `Action`, written as serde JSON, e.g.
 //!   `'"Ask"'` or `'{"Drink":"Health"}'`.
 //! - `interact()` is F; `leave()` leaves for the home page.
+//! - `audio()` the music's mood, the last cues heard, and whether sound and
+//!   music are on, as JSON.
 
 use client::input::Script;
 use client::probe;
@@ -79,6 +81,20 @@ pub fn install(sh: &Shared) {
     let s = sh.clone();
     let c = Closure::<dyn Fn()>::new(move || s.borrow_mut().interact());
     set(&hook, "interact", c.as_ref());
+    c.forget();
+
+    let s = sh.clone();
+    let c = Closure::<dyn Fn() -> JsValue>::new(move || {
+        let p = s.borrow();
+        let json = serde_json::json!({
+            "mood": p.audio.mood().map(|m| m.name()),
+            "heard": p.audio.heard(),
+            "sound": p.audio.sound_on(),
+            "music": p.audio.music_on(),
+        });
+        JSON::parse(&json.to_string()).unwrap_or(JsValue::NULL)
+    });
+    set(&hook, "audio", c.as_ref());
     c.forget();
 
     let s = sh.clone();

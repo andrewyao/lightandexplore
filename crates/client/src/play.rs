@@ -12,6 +12,8 @@ use std::time::Duration;
 use client::draw::{self, Painter};
 use client::gait::Gaits;
 use client::input::{Controls, Ticker};
+use client::music::{Intensity, Mood};
+use client::sound;
 use client::ui::{self, Floater, Interact, Minimap};
 use game::item::Potion;
 use game::stats::Class;
@@ -19,6 +21,7 @@ use game::{Action, ActorId, Event, Look, Replica, Sheet, ViewState, flag};
 use leptos::prelude::*;
 use web_sys::HtmlCanvasElement;
 
+use crate::audio::Audio;
 use crate::collab::{Got, Session, Socket};
 
 pub type Shared = Rc<RefCell<Play>>;
@@ -52,6 +55,7 @@ pub enum Panel {
     Shop,
     Forge,
     Help,
+    Options,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +150,9 @@ pub struct Ui {
     pub system: RwSignal<Option<(u32, ui::SystemPanel)>>,
     /// Counts hits taken, so the edge flash replays on each.
     pub hurt: RwSignal<u32>,
+    /// Whether sound effects and music play, as `Audio` keeps them.
+    pub sound: RwSignal<bool>,
+    pub music: RwSignal<bool>,
 }
 
 impl Ui {
@@ -164,6 +171,8 @@ impl Ui {
             banner: RwSignal::new(None),
             system: RwSignal::new(None),
             hurt: RwSignal::new(0),
+            sound: RwSignal::new(crate::store::sound_on()),
+            music: RwSignal::new(crate::store::music_on()),
         }
     }
 }
@@ -197,6 +206,8 @@ pub struct Play {
     voice: ui::SystemVoice,
     systems: u32,
     system_until: f64,
+    pub audio: Audio,
+    intensity: Intensity,
 }
 
 impl Play {
@@ -222,6 +233,8 @@ impl Play {
             voice: ui::SystemVoice::default(),
             systems: 0,
             system_until: 0.0,
+            audio: Audio::new(),
+            intensity: Intensity::default(),
         }
     }
 
@@ -266,6 +279,9 @@ impl Play {
             && let Some(r) = self.session.replica()
         {
             let view = r.view(now);
+            for cue in events.iter().filter_map(|e| sound::event(&view, e)) {
+                self.audio.play(cue);
+            }
             self.painter.events(&view, &events, now);
             self.floaters.extend(ui::floaters(&view, &events, now));
             let lines: Vec<String> = events
@@ -292,7 +308,29 @@ impl Play {
             self.floaters.drain(..extra);
         }
         self.pump(now);
+        self.score(now);
         true
+    }
+
+    /// Keeps the music scheduled in the mood of the moment. Called on
+    /// frames from the socket as well as on draws, so a background tab whose
+    /// draws are throttled keeps its music.
+    fn score(&mut self, now: f64) {
+        let Some(raw) = self.session.replica().map(|r| Mood::of(&r.view(now))) else {
+            return;
+        };
+        let mood = self.intensity.settle(raw, now);
+        self.audio.music(mood);
+    }
+
+    pub fn set_sound(&mut self, on: bool) {
+        self.audio.set_sound(on);
+        self.ui.sound.set(on);
+    }
+
+    pub fn set_music(&mut self, on: bool) {
+        self.audio.set_music(on);
+        self.ui.music.set(on);
     }
 
     /// Sends every input tick that is due.
@@ -320,6 +358,7 @@ impl Play {
     fn frame(&mut self, now: f64) {
         self.controls.spin(now);
         self.pump(now);
+        self.score(now);
         self.fit_canvas();
         let Some(gpu) = &mut self.gpu else { return };
         let aspect = gpu.aspect();

@@ -4,7 +4,9 @@
 pub mod draw;
 pub mod gait;
 pub mod input;
+pub mod music;
 pub mod probe;
 pub mod rooms;
+pub mod sound;
 pub mod ui;
 pub mod icons;

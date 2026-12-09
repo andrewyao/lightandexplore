@@ -77,6 +77,7 @@ pub fn base(b: Base) -> &'static str {
 pub const BAG: &str = "M6 8h12l1 13H5zM9 8V6a3 3 0 0 1 6 0v2";
 pub const PARTY: &str = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20c0-4 3-6 6-6s6 2 6 6M16 11a3 3 0 1 0 0-6M17 14c2 1 4 3 4 6";
 pub const HELP: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01";
+pub const SOUND: &str = "M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11";
 pub const GOLD: &str = "M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 8v8M10 10h3a1 1 0 0 1 0 2h-2a1 1 0 0 0 0 2h3";
 
 #[cfg(test)]
@@ -102,7 +103,7 @@ mod tests {
         for s in Slot::ALL {
             assert!(well_formed(slot(s)), "{s:?}");
         }
-        for d in [BAG, PARTY, HELP, GOLD, potion(Potion::Health)] {
+        for d in [BAG, PARTY, HELP, SOUND, GOLD, potion(Potion::Health)] {
             assert!(well_formed(d));
         }
     }

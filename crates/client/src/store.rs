@@ -1,11 +1,13 @@
 //! What this browser keeps between visits, in `localStorage`: your name,
-//! your heroes by name, and each room's world.
+//! your heroes by name, each room's world, and whether sound and music play.
 
 use game::save::{CharacterSave, WorldSave};
 use game::stats::Class;
 
 const NAME: &str = "lightandexplore.name";
 const CLASS: &str = "lightandexplore.class";
+const SOUND: &str = "lightandexplore.sound";
+const MUSIC: &str = "lightandexplore.music";
 
 /// Moves what the game kept under its old name, `lightexplore`, to the
 /// current keys, in both storages. Run once at start, before anything reads.
@@ -52,6 +54,31 @@ fn remove(key: &str) {
     if let Some(s) = local() {
         let _ = s.remove_item(key);
     }
+}
+
+/// A switch that is on until turned off.
+fn on(key: &str) -> bool {
+    get(key).is_none_or(|v| v != "off")
+}
+
+fn set_on(key: &str, on: bool) {
+    put(key, if on { "on" } else { "off" });
+}
+
+pub fn sound_on() -> bool {
+    on(SOUND)
+}
+
+pub fn set_sound_on(on: bool) {
+    set_on(SOUND, on);
+}
+
+pub fn music_on() -> bool {
+    on(MUSIC)
+}
+
+pub fn set_music_on(on: bool) {
+    set_on(MUSIC, on);
 }
 
 pub fn name() -> String {
