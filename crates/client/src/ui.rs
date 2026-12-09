@@ -535,6 +535,7 @@ mod tests {
             gear: game::item::starter(Class::Mechanic),
             pack: Default::default(),
             saved_town: 0,
+            undo: None,
         };
         sheet.pack.items.push(Item::plain(Base::Ring, 1));
         sheet.pack.items.push(Item::plain(Base::Railgun, 1));

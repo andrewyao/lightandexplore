@@ -99,6 +99,11 @@ pub enum Action {
     Respawn,
     /// Raise a weapon one plus at a town's anvil. Mechanics only.
     Enhance(ItemAt),
+    /// Go to another player, wherever they are in the world.
+    Join(ActorId),
+    /// Take back the last equip, unequip, discard, sale, purchase, spent
+    /// point, or health or blood draught, if nothing has changed since.
+    Undo,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

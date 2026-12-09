@@ -228,6 +228,8 @@ pub struct Sheet {
     pub gear: Equipment,
     pub pack: Pack,
     pub saved_town: u16,
+    /// What undo would take back, while it still can.
+    pub undo: Option<String>,
 }
 
 /// Your hero's pools and timers, every tick.

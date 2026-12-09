@@ -91,6 +91,15 @@ pub struct MemberView {
     pub you: bool,
 }
 
+/// A player in the room, from the roster.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerView {
+    pub id: ActorId,
+    pub label: String,
+    /// Another player you could go to now.
+    pub joinable: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hud {
     pub hp: u32,
@@ -114,7 +123,7 @@ pub struct Hud {
     pub in_host_party: bool,
     pub party: Vec<MemberView>,
     pub requests: Vec<(ActorId, String)>,
-    pub players: Vec<String>,
+    pub players: Vec<PlayerView>,
     pub in_town: bool,
     /// A guardian near: its health in percent and its level.
     pub guardian: Option<(u8, u8)>,
@@ -544,7 +553,12 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
             .map(|m| {
                 let host = if Some(m.id) == view.host { " ★ host" } else { "" };
                 let off = if m.online { "" } else { " (away)" };
-                format!("{} · lv {} {}{host}{off}", m.name, m.level, m.class.name())
+                let you = m.id == view.you;
+                PlayerView {
+                    id: m.id,
+                    label: format!("{} · lv {} {}{host}{off}", m.name, m.level, m.class.name()),
+                    joinable: m.online && !you,
+                }
             })
             .collect(),
         in_town: town.is_some(),

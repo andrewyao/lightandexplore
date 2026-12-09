@@ -120,10 +120,36 @@ async fn a_newcomer_joins_the_hosts_party_once_approved() {
         .await;
     until(&mut [&mut host, &mut guest], 5, |c| {
         let v = c[1].rep.view(c[1].now());
-        v.party.is_some_and(|p| p.leader == h && p.members.contains(&g))
-            && v.actor(h).is_some()
+        let near = v.me.zip(v.actor(h)).is_some_and(|(me, host)| me.body.pos.distance(host.body.pos) < 2.5);
+        v.party.is_some_and(|p| p.leader == h && p.members.contains(&g)) && near
     })
     .await;
     assert!(guest.notices.iter().any(|n| n.contains("joined")));
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_player_goes_to_another_player() {
+    let server = start().await;
+    let mut host = Client::connect(server.addr(), "Host", Class::Fighter).await;
+    let mut guest = Client::connect(server.addr(), "Guest", Class::Healer).await;
+    let h = host.rep.you();
+    until(&mut [&mut host, &mut guest], 10, |c| {
+        let v = c[1].rep.view(c[1].now());
+        v.me.is_some() && v.actor(h).is_some()
+    })
+    .await;
+
+    guest.send(&Replica::act(Action::Join(h))).await;
+    until(&mut [&mut host, &mut guest], 5, |c| {
+        let v = c[1].rep.view(c[1].now());
+        let (Some(me), Some(them)) = (v.me, v.actor(h)) else {
+            return false;
+        };
+        me.body.pos.distance(them.body.pos) < 2.5
+            && c[1].notices.iter().any(|n| n == "You join Host.")
+            && c[0].notices.iter().any(|n| n == "Guest joins you.")
+    })
+    .await;
     server.shutdown().await.unwrap();
 }

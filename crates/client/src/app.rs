@@ -118,6 +118,7 @@ fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
         "KeyX" => act(Action::Drink(Potion::Blood)),
         "KeyC" => act(Action::Drink(Potion::Revive)),
         "KeyR" => act(Action::Respawn),
+        "KeyU" => act(Action::Undo),
         "KeyF" => sv.with_value(|sh| sh.borrow_mut().interact()),
         "KeyI" | "KeyB" => toggle(ui, Panel::Inventory),
         "KeyP" => toggle(ui, Panel::Party),
@@ -529,6 +530,11 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
                             {format!("{} points to spend", h.points)}
                         </button>
                     }))}
+                    {move || ui.sheet.with(|s| s.as_ref().and_then(|s| s.undo.clone())).map(|what| view! {
+                        <button class="points" data-testid="undo" on:click=move |_| act(Action::Undo)>
+                            {format!("Undo {what} (U)")}
+                        </button>
+                    })}
                     {move || ui.hud.with(|h| h.as_ref().filter(|h| h.blessed > 0).map(|_| view! {
                         <span class="blessed">"Blessed"</span>
                     }))}
@@ -921,7 +927,15 @@ fn PartyPanel(sv: Sv, ui: Ui) -> impl IntoView {
                 let lead_is_me = h.party.first().is_some_and(|m| m.you);
                 view! {
                     <h3>"Players in this room"</h3>
-                    <ul class="plain">{h.players.iter().map(|p| view! { <li>{p.clone()}</li> }).collect_view()}</ul>
+                    <ul class="plain">{h.players.iter().map(|p| {
+                        let id = p.id;
+                        view! {
+                            <li class="row">
+                                <span>{p.label.clone()}</span>
+                                {p.joinable.then(|| view! { <button class="small" on:click=move |_| act(Action::Join(id))>"Join"</button> })}
+                            </li>
+                        }
+                    }).collect_view()}</ul>
                     <h3>"Your party"</h3>
                     <ul class="plain">
                         {h.party.iter().map(|m| {
@@ -1136,6 +1150,7 @@ fn Help(ui: Ui) -> impl IntoView {
                 <li><b>"W/S"</b>" walk, "<b>"A/D"</b>" or "<b>"←/→"</b>" turn, "<b>"Q/E"</b>" step sideways. Click the world to steer with the mouse (Esc frees it)."</li>
                 <li><b>"Click / Space"</b>" attack. "<b>"1 2 3"</b>" skills, paid in blood, which refills over time."</li>
                 <li><b>"Z X C"</b>" drink health, blood, revive. A revive draught saves the nearest fallen ally."</li>
+                <li><b>"U"</b>" undo your last equip, unequip, discard, sale, purchase, spent point, or health or blood draught, until anything else changes your gear or purse."</li>
                 <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, and wandering heroes who may join you."</li>
                 <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"O"</b>" sound and music, "<b>"M"</b>" music on or off, "<b>"Esc"</b>" close."</li>
                 <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there."</li>

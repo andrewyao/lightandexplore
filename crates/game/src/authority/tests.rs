@@ -745,3 +745,238 @@ fn a_town_on_a_chunk_corner_spawns_each_of_its_heroes_once() {
         }
     }
 }
+
+#[test]
+fn a_player_joins_another_player_far_away() {
+    let mut room = Room::new(8);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    room.tick();
+    let far = Vec2::new(300.0, -250.0);
+    room.actors.get_mut(&a).expect("hero").body.pos = far;
+    act(&mut room, 2, Action::Join(a));
+    assert!(room.actors[&b].body.pos.distance(far) < 3.0);
+    ticks(&mut room, 40);
+    assert!(room.actors[&b].body.pos.distance(room.actors[&a].body.pos) < 10.0, "stays there");
+}
+
+#[test]
+fn a_player_cannot_join_themselves_the_downed_or_the_away() {
+    let mut room = Room::new(9);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    room.tick();
+    room.actors.get_mut(&a).expect("hero").body.pos = Vec2::new(300.0, -250.0);
+    let home = room.actors[&b].body.pos;
+
+    act(&mut room, 2, Action::Join(b));
+    assert_eq!(room.actors[&b].body.pos, home, "not yourself");
+
+    room.actors.get_mut(&a).expect("hero").status = Status::Downed { until: u32::MAX };
+    act(&mut room, 2, Action::Join(a));
+    assert_eq!(room.actors[&b].body.pos, home, "not a downed player");
+
+    room.actors.get_mut(&a).expect("hero").status = Status::Alive;
+    room.leave(ConnId(1));
+    act(&mut room, 2, Action::Join(a));
+    assert_eq!(room.actors[&b].body.pos, home, "not an away player");
+}
+
+#[test]
+fn a_player_cannot_join_a_beast() {
+    let mut room = Room::new(10);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    room.tick();
+    let home = room.actors[&b].body.pos;
+    let wolf = put_beast(&mut room, Species::Wolf, 1, Vec2::new(150.0, 150.0));
+    act(&mut room, 2, Action::Join(wolf));
+    assert_eq!(room.actors[&b].body.pos, home);
+}
+
+fn hello_from(name: &str, world: WorldSave) -> Vec<u8> {
+    wire::encode(&ClientMsg::Hello {
+        name: name.into(),
+        hero: NewHero {
+            class: Class::Fighter,
+            female: false,
+        },
+        save: None,
+        world: Some(world),
+        resume: None,
+    })
+}
+
+#[test]
+fn a_room_takes_the_furthest_progress_any_joiner_brings() {
+    let mut room = Room::new(11);
+    room.join(ConnId(1), &hello_from("Ann", WorldSave { seed: 77, reached: 1 }))
+        .expect("joins");
+    // A guardian for town 3 already stands at its gate.
+    let gate = room.map().route.towns[3];
+    let guardian = room.spawn_beast(Species::Guardian, 10, gate, ChunkKey::of(gate), Some(3));
+    room.tick();
+    assert_eq!(room.reached, 1);
+
+    room.join(ConnId(2), &hello_from("Bo", WorldSave { seed: 77, reached: 3 }))
+        .expect("joins");
+    assert_eq!(room.reached, 3);
+    assert!((1..=3).all(|t| room.map().gate_open(t)));
+    assert!(!room.actors.contains_key(&guardian), "a guardian of an open gate is gone");
+
+    room.join(ConnId(3), &hello_from("Cy", WorldSave { seed: 77, reached: 2 }))
+        .expect("joins");
+    assert_eq!(room.reached, 3, "less progress never lowers it");
+
+    room.join(ConnId(4), &hello_from("Di", WorldSave { seed: 5, reached: 6 }))
+        .expect("joins");
+    assert_eq!(room.reached, 3, "another world's progress doesn't count");
+
+    let step = room.tick();
+    let told = step.send.iter().any(|(_, f)| {
+        matches!(wire::decode_server(f.as_bytes()), Ok(ServerMsg::World(w)) if w.reached == 3)
+    });
+    assert!(told, "everyone's browser learns the new furthest town");
+}
+
+#[test]
+fn an_accepted_player_travels_to_the_host() {
+    let mut room = Room::new(12);
+    let host = join(&mut room, 1, "Ann", Class::Fighter);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    let c = join(&mut room, 3, "Cy", Class::Healer);
+    room.tick();
+    let far = Vec2::new(300.0, -250.0);
+    room.actors.get_mut(&host).expect("hero").body.pos = far;
+
+    act(&mut room, 2, Action::Ask);
+    act(&mut room, 1, Action::Decide { who: b, accept: true });
+    assert!(room.actors[&b].body.pos.distance(far) < 3.0);
+
+    let home = room.actors[&c].body.pos;
+    room.actors.get_mut(&c).expect("hero").status = Status::Downed { until: u32::MAX };
+    act(&mut room, 3, Action::Ask);
+    act(&mut room, 1, Action::Decide { who: c, accept: true });
+    assert_eq!(room.party_of(c), Some(host));
+    assert_eq!(room.actors[&c].body.pos, home, "a downed player stays put");
+}
+
+fn undo_ready(room: &mut Room, gold: u32) -> ActorId {
+    let a = join(room, 1, "Ann", Class::Fighter);
+    room.tick();
+    room.with_hero(a, |h| {
+        h.pack.add_gold(gold);
+        h.pack.add_item(Item::plain(Base::Sword, 2));
+        h.pack.add_potion(Potion::Health, 2);
+        h.points = 2;
+    });
+    a
+}
+
+#[test]
+fn undo_takes_back_each_of_the_six_actions_exactly() {
+    let wares = [
+        Action::Discard(0),
+        Action::Sell(0),
+        Action::Buy(Ware::Potion(Potion::Blood)),
+        Action::Buy(Ware::Item(Base::Sword)),
+        Action::Spend(Attr::Strength),
+        Action::Equip(0),
+        Action::Unequip(Slot::MainHand),
+    ];
+    for action in wares {
+        let mut room = Room::new(13);
+        let a = undo_ready(&mut room, 500);
+        let before = room.kit(a).expect("kit");
+        act(&mut room, 1, action);
+        assert_ne!(room.kit(a), Some(before.clone()), "{action:?} changed nothing");
+        assert!(room.sheet(a).expect("sheet").undo.is_some(), "{action:?} offers undo");
+        act(&mut room, 1, Action::Undo);
+        assert_eq!(room.kit(a), Some(before.clone()), "{action:?} undone");
+        assert!(room.sheet(a).expect("sheet").undo.is_none());
+        act(&mut room, 1, Action::Undo);
+        assert_eq!(room.kit(a), Some(before), "a second undo does nothing");
+    }
+}
+
+#[test]
+fn undoing_a_drink_takes_back_the_health_it_gave() {
+    let mut room = Room::new(14);
+    let a = undo_ready(&mut room, 0);
+    let max = room.actors[&a].max_hp();
+    room.actors.get_mut(&a).expect("hero").hp = max / 4;
+    let before = room.kit(a).expect("kit");
+    act(&mut room, 1, Action::Drink(Potion::Health));
+    assert!(room.actors[&a].hp > max / 4);
+    act(&mut room, 1, Action::Undo);
+    assert_eq!(room.kit(a), Some(before));
+    assert_eq!(room.actors[&a].hp, max / 4);
+}
+
+#[test]
+fn a_drink_cannot_be_undone_once_its_health_is_spent() {
+    let mut room = Room::new(15);
+    let a = undo_ready(&mut room, 0);
+    let max = room.actors[&a].max_hp();
+    room.actors.get_mut(&a).expect("hero").hp = max / 4;
+    act(&mut room, 1, Action::Drink(Potion::Health));
+    let after = room.kit(a);
+    room.actors.get_mut(&a).expect("hero").hp = 5;
+    act(&mut room, 1, Action::Undo);
+    assert_eq!(room.kit(a), after, "the potion stays drunk");
+    assert_eq!(room.actors[&a].hp, 5);
+}
+
+#[test]
+fn undo_goes_stale_once_anything_else_touches_the_kit() {
+    let mut room = Room::new(16);
+    let a = undo_ready(&mut room, 500);
+    act(&mut room, 1, Action::Sell(0));
+    room.with_hero(a, |h| h.pack.add_gold(7));
+    assert!(room.sheet(a).expect("sheet").undo.is_none());
+    let after = room.kit(a);
+    act(&mut room, 1, Action::Undo);
+    assert_eq!(room.kit(a), after, "the sword stays sold");
+
+    act(&mut room, 1, Action::Spend(Attr::Vitality));
+    room.with_hero(a, |h| h.points += 1);
+    let after = room.kit(a);
+    act(&mut room, 1, Action::Undo);
+    assert_eq!(room.kit(a), after, "a level-up point in between keeps the spend");
+}
+
+#[test]
+fn a_revive_draught_is_not_undoable() {
+    let mut room = Room::new(17);
+    let a = undo_ready(&mut room, 0);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    room.with_hero(a, |h| {
+        h.pack.add_potion(Potion::Revive, 1);
+    });
+    let at = room.actors[&a].body.pos;
+    let x = room.actors.get_mut(&b).expect("hero");
+    x.body.pos = at + Vec2::new(1.0, 0.0);
+    x.status = Status::Downed { until: u32::MAX };
+    act(&mut room, 1, Action::Drink(Potion::Revive));
+    assert!(room.actors[&b].alive());
+    assert!(room.sheet(a).expect("sheet").undo.is_none());
+    act(&mut room, 1, Action::Undo);
+    assert!(room.actors[&b].alive());
+}
+
+#[test]
+fn a_player_never_arrives_inside_a_wall() {
+    let mut room = Room::new(18);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    room.tick();
+    // Ann stands just in front of the waystone, facing away from it.
+    let stone = room.map().route.towns[0];
+    let t = room.actors.get_mut(&a).expect("hero");
+    t.body.pos = stone + Vec2::new(0.0, 1.5);
+    t.body.yaw = 0.0;
+    assert!(facing(t.body.yaw).y > 0.9, "facing away from the stone");
+    act(&mut room, 2, Action::Join(a));
+    let at = room.actors[&b].body.pos;
+    let clear = crate::physics::slide(at, at, crate::physics::BODY_RADIUS, room.map());
+    assert!(at.distance(clear) < 1e-3, "inside a solid at {at:?}");
+}

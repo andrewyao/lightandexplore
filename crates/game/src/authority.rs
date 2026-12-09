@@ -86,6 +86,7 @@ struct Human {
     party: Option<Option<PartyView>>,
     save: Option<CharacterSave>,
     save_due: u32,
+    undo: Option<undo::Undo>,
 }
 
 #[derive(Debug, Clone)]
@@ -259,16 +260,15 @@ impl Room {
             return Ok(step);
         }
         if self.map.is_none() {
-            let (seed, reached) = match world {
-                Some(w) => (w.seed, w.reached.min(MAX_TOWNS as u16 - 1)),
-                None => (self.rng.next_u64(), 0),
-            };
-            let mut map = Map::new(seed);
-            map.slain.extend(1..=reached);
-            self.reached = reached;
-            self.map = Some(map);
+            let seed = world.as_ref().map_or_else(|| self.rng.next_u64(), |w| w.seed);
+            self.map = Some(Map::new(seed));
         }
         let seed = self.map().seed;
+        if let Some(w) = world
+            && w.seed == seed
+        {
+            self.advance(w.reached.min(MAX_TOWNS as u16 - 1));
+        }
         let save = save
             .and_then(CharacterSave::sanitized)
             .unwrap_or_else(|| CharacterSave::new(hero.class, hero.female));
@@ -303,6 +303,7 @@ impl Room {
                 party: None,
                 save: None,
                 save_due: 0,
+                undo: None,
             },
         );
         self.next_order += 1;
@@ -475,7 +476,7 @@ impl Room {
                     h.inputs.push_back(input.clamped());
                 }
             }
-            ClientMsg::Act(action) => self.act(id, action),
+            ClientMsg::Act(action) => self.act_and_remember(id, action),
             ClientMsg::Leave => {
                 self.conns.remove(&conn);
                 self.remove_human(id);
@@ -678,6 +679,33 @@ impl Room {
                 timing,
             } => self.forge(id, base, material, timing),
             Action::Enhance(at) => self.enhance(id, at),
+            Action::Join(who) => self.join_player(id, who),
+            Action::Undo => self.undo(id),
+        }
+    }
+
+    /// Two meters behind `who`, if `who` is another player online and standing.
+    fn join_player(&mut self, id: ActorId, who: ActorId) {
+        let online = self.humans.get(&who).is_some_and(|h| h.conn.is_some());
+        let standing = self.actors.get(&who).is_some_and(Actor::alive);
+        if !standing || !online || who == id {
+            return self.note(id, "You can't reach that player now.");
+        }
+        let name = self.humans[&who].name.clone();
+        self.put_behind(id, who);
+        self.note(id, format!("You join {name}."));
+        let me = self.humans.get(&id).map(|h| h.name.clone()).unwrap_or_default();
+        self.note(who, format!("{me} joins you."));
+    }
+
+    /// `id` up to two meters behind `who`, short of anything solid.
+    fn put_behind(&mut self, id: ActorId, who: ActorId) {
+        let Some(target) = self.actors.get(&who) else { return };
+        let from = target.body.pos;
+        let behind = from - facing(target.body.yaw) * 2.0;
+        let to = crate::physics::slide(from, behind, crate::physics::BODY_RADIUS, self.map());
+        if let Some(a) = self.actors.get_mut(&id) {
+            a.body.pos = to;
         }
     }
 
@@ -723,6 +751,11 @@ impl Room {
         if let Some(r) = refused {
             self.note(id, r);
         }
+        self.clamp_pools(id);
+    }
+
+    /// Health and blood within maxes that gear may have just lowered.
+    fn clamp_pools(&mut self, id: ActorId) {
         if let Some(a) = self.actors.get_mut(&id) {
             let (hp, b) = (a.max_hp(), a.max_blood());
             a.hp = a.hp.min(hp);
@@ -969,7 +1002,12 @@ impl Room {
         if let Some(p) = self.parties.get_mut(&id) {
             p.players.push(who);
         }
-        self.note(who, "You joined the host's party.");
+        if self.actors.get(&who).is_some_and(Actor::alive) {
+            self.put_behind(who, id);
+            self.note(who, "You joined the host's party and travel to them.");
+        } else {
+            self.note(who, "You joined the host's party.");
+        }
     }
 
     fn forge(&mut self, id: ActorId, base: Base, material: crate::item::Material, timing: [u8; 3]) {
@@ -1348,6 +1386,21 @@ impl Room {
         }
     }
 
+    /// Every gate up to town `reached` open, as a joiner's record of this
+    /// world says. Progress only grows.
+    fn advance(&mut self, reached: u16) {
+        if reached <= self.reached {
+            return;
+        }
+        self.reached = reached;
+        if let Some(map) = self.map.as_mut() {
+            map.slain.extend(1..=reached);
+        }
+        self.actors.retain(|_, a| {
+            !matches!(&a.kind, Kind::Beast(b) if b.guards.is_some_and(|t| t <= reached))
+        });
+    }
+
     pub(crate) fn guardian_fell(&mut self, town: u16, at: Vec2) {
         if let Some(map) = self.map.as_mut() {
             map.slain.insert(town);
@@ -1633,6 +1686,7 @@ impl Room {
             gear: h.gear.clone(),
             pack: h.pack.clone(),
             saved_town: h.saved_town,
+            undo: self.undo_label(id),
         })
     }
 
@@ -1850,3 +1904,4 @@ fn companion_save(c: &Companion) -> CharacterSave {
 
 #[cfg(test)]
 mod tests;
+mod undo;
