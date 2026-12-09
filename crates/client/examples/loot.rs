@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use client::draw::{class_color, environment, follow, lying};
 use engine::figure::{Character, Figure, Outfit, Pose};
-use engine::{Environment, Instance, Offscreen, SceneDraw, View, write_png};
+use engine::{Environment, Instance, Offscreen, SceneDraw, View, Wedge, write_png};
 use game::item::{Base, Grade, Material, Potion};
 use game::stats::Class;
 use game::world::Biome;
@@ -101,8 +101,9 @@ struct Stage {
 impl Stage {
     fn render(&mut self, window: bool, view: &View, loot: &[(LootKind, Vec3)], figures: &[Figure]) -> Vec<u8> {
         let mut instances: Vec<Instance> = Vec::new();
+        let mut wedges: Vec<Wedge> = Vec::new();
         for (i, &(kind, at)) in loot.iter().enumerate() {
-            lying(kind, Mat4::from_translation(at) * Mat4::from_rotation_y(0.5 + i as f32 * 0.7), &mut instances);
+            lying(kind, Mat4::from_translation(at) * Mat4::from_rotation_y(0.5 + i as f32 * 0.7), &mut instances, &mut wedges);
         }
         let off = if window { &mut self.window } else { &mut self.close };
         off.render(
@@ -111,7 +112,7 @@ impl Stage {
                 instances: &instances,
                 models: &[],
                 figures,
-                wedges: &[],
+                wedges: &wedges,
                 lights: &[],
                 env: self.env,
                 seconds: 0.0,

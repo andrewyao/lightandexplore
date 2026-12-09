@@ -1350,7 +1350,7 @@ impl Painter {
             flight(f, &mut self.instances, now_s);
         }
         for l in view.loot {
-            loot::loot(view.map, l, now_s, &mut self.instances);
+            loot::loot(view.map, l, now_s, &mut self.instances, &mut self.wedges);
         }
         self.effects.retain(|e| now_ms - e.born_ms < EFFECT_MS * 2.0);
         for e in &self.effects {
