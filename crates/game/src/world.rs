@@ -36,6 +36,12 @@ const GATE_STEP: f32 = 0.6;
 pub const LAIR_OUT: f32 = 40.0;
 /// Upper bound on props in one chunk, enforced on decode.
 pub const MAX_PROPS: usize = 1024;
+/// Metres between a chunk's height samples.
+pub const HEIGHT_STEP: f32 = 2.0;
+/// Height samples along each side of a chunk. The last row and column sit
+/// on the next chunk's first, so neighbours meet without a seam.
+pub const HEIGHT_SIDE: usize = 17;
+pub const MAX_HEIGHT: f32 = 40.0;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ChunkKey {
@@ -299,11 +305,23 @@ pub struct Chunk {
     pub sites: Vec<Site>,
     #[serde(skip)]
     pub spawns: Vec<Spawn>,
+    /// Ground height in metres, `HEIGHT_SIDE` rows of `HEIGHT_SIDE`, row
+    /// by row along z from the chunk's origin.
+    pub heights: Vec<f32>,
 }
 
 impl Chunk {
     pub fn within_limits(&self) -> bool {
-        self.props.len() <= MAX_PROPS && self.roads.len() <= 64 && self.sites.len() <= 16
+        self.props.len() <= MAX_PROPS
+            && self.roads.len() <= 64
+            && self.sites.len() <= 16
+            && self.heights.len() == HEIGHT_SIDE * HEIGHT_SIDE
+            && self.heights.iter().all(|h| (0.0..=MAX_HEIGHT).contains(h))
+    }
+
+    /// The ground at sample `(x, z)`.
+    pub fn sample(&self, x: usize, z: usize) -> f32 {
+        self.heights[z * HEIGHT_SIDE + x]
     }
 }
 
@@ -503,6 +521,20 @@ impl Map {
         }
     }
 
+    /// The ground's height at `p`, if its chunk is built.
+    pub fn height(&self, p: Vec2) -> Option<f32> {
+        let key = ChunkKey::of(p);
+        let c = self.chunks.get(&key)?;
+        let last = (HEIGHT_SIDE - 2) as f32;
+        let g = (p - key.origin()) * (1.0 / HEIGHT_STEP);
+        let (x, z) = (g.x.floor().clamp(0.0, last), g.y.floor().clamp(0.0, last));
+        let (fx, fz) = (g.x - x, g.y - z);
+        let (x, z) = (x as usize, z as usize);
+        let top = c.sample(x, z) + (c.sample(x + 1, z) - c.sample(x, z)) * fx;
+        let bot = c.sample(x, z + 1) + (c.sample(x + 1, z + 1) - c.sample(x, z + 1)) * fx;
+        Some(top + (bot - top) * fz)
+    }
+
     /// The prop at `index` in `key`'s chunk.
     pub fn prop(&self, key: ChunkKey, index: u16) -> Option<&Prop> {
         self.chunks.get(&key)?.props.get(usize::from(index))
@@ -549,6 +581,50 @@ pub fn biome_at(seed: u64, p: Vec2) -> Biome {
     } else {
         Biome::Meadow
     }
+}
+
+fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Past the flat ground around roads, towns, and lairs, the land rises to
+/// its full relief over this many metres.
+const FLAT_FADE: f32 = 16.0;
+
+/// The ground's height at `p`. Called only while generating: replicas read
+/// heights from the chunks the room sends.
+pub fn height_at(seed: u64, route: &Route, p: Vec2) -> f32 {
+    // The same fields `biome_at` thresholds, read smoothly so relief has no
+    // step where one biome meets the next.
+    let wet = noise(seed, p, 180.0, 1);
+    let cold = noise(seed, p, 260.0, 2) + p.length() / 6000.0;
+    let hills = smoothstep(0.6, 0.72, cold) * (1.0 - smoothstep(0.44, 0.52, wet));
+    let rugged = hills.max(smoothstep(0.88, 0.97, cold));
+    let marsh = smoothstep(0.66, 0.76, wet) * (1.0 - rugged);
+
+    let base = 2.0 + 8.0 * noise(seed, p, 420.0, 20);
+    let rolling = 0.65 * noise(seed, p, 90.0, 21) + 0.35 * noise(seed, p, 34.0, 22);
+    let relief = (5.0 + 9.0 * rugged) * (1.0 - 0.9 * marsh);
+    // Terraces: whole steps of 6 to 15 m, each climbing in the last tenth of
+    // its run, so the slope between them is a cliff.
+    let t = 3.0 * noise(seed, p, 140.0, 23);
+    let step = 6.0 + 9.0 * noise(seed, p, 300.0, 24);
+    let terrace = (t.floor() + smoothstep(0.9, 1.0, t.fract())) * step * rugged;
+    let detail = rolling * relief + terrace;
+
+    let pad = ROAD_WIDTH + 6.0;
+    let road = route
+        .roads_near(Aabb2::centered(p, Vec2::ZERO), pad + FLAT_FADE)
+        .iter()
+        .map(|r| r.distance(p))
+        .fold(f32::INFINITY, f32::min);
+    let (n, town) = route.nearest_town(p);
+    let lair = route.lair(n).map_or(f32::INFINITY, |l| l.distance(p));
+    let open = smoothstep(0.0, FLAT_FADE, road - pad)
+        .min(smoothstep(0.0, FLAT_FADE, town - TOWN_RADIUS - 6.0))
+        .min(smoothstep(0.0, FLAT_FADE, lair - 18.0));
+    (base + detail * open).clamp(0.0, MAX_HEIGHT)
 }
 
 fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
@@ -830,6 +906,14 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
         }
     }
 
+    let mut heights = Vec::with_capacity(HEIGHT_SIDE * HEIGHT_SIDE);
+    for z in 0..HEIGHT_SIDE {
+        for x in 0..HEIGHT_SIDE {
+            let at = key.origin() + Vec2::new(x as f32, z as f32) * HEIGHT_STEP;
+            heights.push(height_at(seed, route, at));
+        }
+    }
+
     Chunk {
         key,
         biome,
@@ -837,6 +921,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
         roads,
         sites,
         spawns,
+        heights,
     }
 }
 
@@ -1026,6 +1111,122 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn rise(c: &Chunk, x: usize, z: usize) -> f32 {
+        let h = c.sample(x, z);
+        let mut most = 0.0f32;
+        if x + 1 < HEIGHT_SIDE {
+            most = most.max((c.sample(x + 1, z) - h).abs());
+        }
+        if z + 1 < HEIGHT_SIDE {
+            most = most.max((c.sample(x, z + 1) - h).abs());
+        }
+        most
+    }
+
+    fn sample_pos(c: &Chunk, x: usize, z: usize) -> Vec2 {
+        c.key.origin() + Vec2::new(x as f32, z as f32) * HEIGHT_STEP
+    }
+
+    #[test]
+    fn heights_are_the_same_however_they_are_built_and_stay_in_bounds() {
+        let route = Route::new(9);
+        for k in ChunkKey::new(3, -2).around(2) {
+            let c = generate(9, k, &route);
+            assert!(c.within_limits(), "{k:?}");
+            for (i, h) in c.heights.iter().enumerate() {
+                let p = sample_pos(&c, i % HEIGHT_SIDE, i / HEIGHT_SIDE);
+                assert_eq!(*h, height_at(9, &route, p));
+            }
+        }
+        let p = Vec2::new(123.0, -77.0);
+        assert_ne!(height_at(9, &route, p), height_at(10, &Route::new(10), p));
+    }
+
+    #[test]
+    fn neighbouring_chunks_share_their_edge() {
+        let route = Route::new(4);
+        for k in ChunkKey::new(-6, 5).around(3) {
+            let c = generate(4, k, &route);
+            let east = generate(4, ChunkKey::new(k.x + 1, k.z), &route);
+            let south = generate(4, ChunkKey::new(k.x, k.z + 1), &route);
+            for i in 0..HEIGHT_SIDE {
+                assert_eq!(c.sample(HEIGHT_SIDE - 1, i), east.sample(0, i));
+                assert_eq!(c.sample(i, HEIGHT_SIDE - 1), south.sample(i, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn roads_and_towns_are_gentle() {
+        let mut checked = 0;
+        for seed in [1, 2, 3] {
+            let route = Route::new(seed);
+            let mut keys = BTreeSet::new();
+            for w in route.path.windows(2).take(40) {
+                for i in 0..=8 {
+                    keys.insert(ChunkKey::of(w[0].lerp(w[1], i as f32 / 8.0)));
+                }
+            }
+            for k in keys {
+                let c = generate(seed, k, &route);
+                for z in 0..HEIGHT_SIDE {
+                    for x in 0..HEIGHT_SIDE {
+                        let p = sample_pos(&c, x, z);
+                        let on_road = c.roads.iter().any(|r| r.distance(p) <= ROAD_WIDTH);
+                        let in_town = route.nearest_town(p).1 <= TOWN_RADIUS;
+                        if on_road || in_town {
+                            checked += 1;
+                            let slope = rise(&c, x, z) / HEIGHT_STEP;
+                            assert!(slope <= 0.3, "slope {slope} at {p:?} (seed {seed})");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000, "{checked}");
+    }
+
+    #[test]
+    fn the_hills_have_cliffs() {
+        let seed = 42;
+        let route = Route::new(seed);
+        let cliff = (-40..40)
+            .flat_map(|z| (-40..40).map(move |x| ChunkKey::new(x * 3, z * 3)))
+            .any(|k| {
+                if biome_at(seed, k.center()) != Biome::Hills {
+                    return false;
+                }
+                let c = generate(seed, k, &route);
+                (0..HEIGHT_SIDE * HEIGHT_SIDE)
+                    .any(|i| rise(&c, i % HEIGHT_SIDE, i / HEIGHT_SIDE) > 4.0)
+            });
+        assert!(cliff, "no Hills chunk holds a rise of more than 4 m");
+    }
+
+    #[test]
+    fn the_map_reads_height_at_samples_and_between_them() {
+        let mut map = Map::new(8);
+        let key = ChunkKey::new(-3, 2);
+        assert_eq!(map.height(key.center()), None);
+        let c = map.ensure(key).clone();
+        for (x, z) in [(0, 0), (5, 9), (15, 15), (0, 15)] {
+            assert_eq!(map.height(sample_pos(&c, x, z)), Some(c.sample(x, z)));
+        }
+        let a = sample_pos(&c, 4, 7);
+        let mid = a + Vec2::new(HEIGHT_STEP / 2.0, 0.0);
+        let want = (c.sample(4, 7) + c.sample(5, 7)) / 2.0;
+        assert!((map.height(mid).expect("loaded") - want).abs() < 1e-4);
+        let centre = a + Vec2::new(HEIGHT_STEP / 2.0, HEIGHT_STEP / 2.0);
+        let want = (c.sample(4, 7) + c.sample(5, 7) + c.sample(4, 8) + c.sample(5, 8)) / 4.0;
+        assert!((map.height(centre).expect("loaded") - want).abs() < 1e-4);
+        // The far edge belongs to the next chunk, and agrees with this one's
+        // last samples once that chunk is built too.
+        let edge = sample_pos(&c, HEIGHT_SIDE - 1, 3);
+        assert_eq!(map.height(edge), None);
+        map.ensure(ChunkKey::new(key.x + 1, key.z));
+        assert_eq!(map.height(edge), Some(c.sample(HEIGHT_SIDE - 1, 3)));
     }
 
     #[test]

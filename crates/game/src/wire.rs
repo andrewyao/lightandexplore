@@ -19,7 +19,7 @@ use crate::save::{CharacterSave, WorldSave};
 use crate::stats::{Attr, Class};
 use crate::world::{Chunk, ChunkKey};
 
-pub(crate) const VERSION: u8 = 1;
+pub(crate) const VERSION: u8 = 2;
 /// The largest frame a client may send. Saves are the biggest.
 pub const MAX_CLIENT_FRAME: usize = 64 * 1024;
 
@@ -236,11 +236,24 @@ mod tests {
         });
         match decode_server(&bytes) {
             Ok(ServerMsg::Chunk { chunk: got, .. }) => {
-                assert_eq!(got.props, chunk.props);
+                assert_eq!(
+                    *got,
+                    Chunk {
+                        spawns: Vec::new(),
+                        ..chunk.clone()
+                    }
+                );
                 assert!(got.spawns.is_empty(), "spawns stay on the server");
             }
             other => panic!("{other:?}"),
         }
+        let mut bad = chunk;
+        bad.heights[7] = f32::NAN;
+        let bytes = encode(&ServerMsg::Chunk {
+            chunk: Box::new(bad),
+            opened: Vec::new(),
+        });
+        assert_eq!(decode_server(&bytes).err(), Some(WireError::Malformed));
     }
 
     #[test]
