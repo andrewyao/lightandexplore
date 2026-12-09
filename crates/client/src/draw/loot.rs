@@ -1,6 +1,8 @@
 //! Loot lying on the ground: each kind built in its own frame, standing on
 //! the ground at the origin, and laid where it fell.
 
+use game::item::Material as Stuff;
+
 use super::*;
 
 /// How much larger than life loot is drawn, so it reads from the follow
@@ -12,10 +14,13 @@ pub fn loot_parts(kind: LootKind) -> Vec<Instance> {
     match kind {
         LootKind::Gold => coins(),
         LootKind::Potion(p) => bottle(potion_color(p)),
-        LootKind::Material(_) => vec![
-            shape(Shape::Blob, Vec3::Y * 0.15, Vec3::splat(0.35), 0.0, [0.6, 0.48, 0.32], Material::Stone),
-            shape(Shape::Blob, Vec3::new(0.1, 0.1, 0.1), Vec3::splat(0.15), 0.0, [0.6, 0.48, 0.32], Material::Stone),
-        ],
+        LootKind::Material(m) => match m {
+            Stuff::Bone => bone(),
+            Stuff::Hide => pelt(),
+            Stuff::Wood => logs(),
+            Stuff::DarkCrystal => crystals(),
+            Stuff::PigIron | Stuff::CloudIron | Stuff::BlackIron | Stuff::ColdCopper | Stuff::RedCopper => ore(ore_color(m)),
+        },
         LootKind::Item(_, g) => vec![
             shape(Shape::Box, Vec3::Y * 0.1, Vec3::new(0.45, 0.2, 0.3), 0.0, grade_color(g), Material::Glow),
             shape(Shape::Box, Vec3::Y * 0.2, Vec3::new(0.4, 0.05, 0.25), 0.0, grade_color(g), Material::Glow),
@@ -108,6 +113,118 @@ fn bottle(liquid: [f32; 3]) -> Vec<Instance> {
         along(Vec3::Y * 0.36, Vec3::Y * 0.39, 0.058, [0.62, 0.45, 0.28], Material::Wood),
         shape(Shape::Sphere, Vec3::new(0.045, 0.2, 0.05), Vec3::new(0.02, 0.045, 0.02), 0.6, [1.0, 1.0, 1.0], Material::Glow),
     ]
+}
+
+/// A long bone: a shaft swelling to two knobs at each end.
+fn bone() -> Vec<Instance> {
+    let c = ore_color(Stuff::Bone);
+    let r = 0.04;
+    let mut parts = vec![part(Shape::Capsule, Vec3::Y * r, Vec3::Y, Vec3::X, Vec3::new(0.06, 0.19, 0.06), c, Material::Plain)];
+    for end in [-1.0, 1.0] {
+        parts.push(part(Shape::Cone, Vec3::new(end * 0.17, r, 0.0), Vec3::Y, -Vec3::X * end, Vec3::new(0.09, 0.1, 0.075), c, Material::Plain));
+        for side in [-1.0, 1.0] {
+            parts.push(shape(Shape::Sphere, Vec3::new(end * 0.225, r, side * 0.03), Vec3::new(0.075, 2.0 * r, 0.07), 0.0, c, Material::Plain));
+        }
+    }
+    parts
+}
+
+/// A pelt spread flat, its hind half folded over fur out with the pale skin
+/// showing at the fold, its legs, head, and tail lying loose.
+fn pelt() -> Vec<Instance> {
+    let fur = [0.46, 0.37, 0.29];
+    let dark = [0.3, 0.22, 0.15];
+    let skin = [0.88, 0.78, 0.62];
+    let flat = |at: Vec3, run: Vec3, long: f32, wide: f32, color| part(Shape::Capsule, at, Vec3::Y, run.normalize(), Vec3::new(0.025, long / 2.0, wide), color, Material::Fabric);
+    let mut parts = vec![
+        shape(Shape::Blob, Vec3::Y * 0.025, Vec3::new(0.5, 0.05, 0.36), 0.0, fur, Material::Fabric),
+        shape(Shape::Blob, Vec3::new(-0.08, 0.05, 0.0), Vec3::new(0.26, 0.03, 0.34), 0.0, skin, Material::Fabric),
+        shape(Shape::Blob, Vec3::new(-0.05, 0.07, 0.0), Vec3::new(0.26, 0.05, 0.34), 0.08, fur, Material::Fabric),
+        shape(Shape::Blob, Vec3::new(0.3, 0.025, 0.0), Vec3::new(0.14, 0.05, 0.12), 0.0, fur, Material::Fabric),
+        part(Shape::Cone, Vec3::new(0.32, 0.05, -0.05), Vec3::X, Vec3::Y, Vec3::new(0.04, 0.05, 0.02), dark, Material::Fabric),
+        part(Shape::Cone, Vec3::new(0.32, 0.05, 0.05), Vec3::X, Vec3::Y, Vec3::new(0.04, 0.05, 0.02), dark, Material::Fabric),
+        flat(Vec3::new(-0.3, 0.012, 0.0), Vec3::X, 0.14, 0.04, dark),
+    ];
+    for (x, z) in [(-0.17, -0.2), (-0.17, 0.2), (0.17, -0.2), (0.17, 0.2)] {
+        let out = Vec3::new(x * 0.6, 0.0, z);
+        parts.push(flat(Vec3::new(x, 0.012, z), out, 0.16, 0.07, fur));
+        parts.push(flat(Vec3::new(x, 0.014, z) + out.normalize() * 0.08, out, 0.05, 0.06, dark));
+    }
+    parts
+}
+
+/// Three short logs bundled with twine, their sawn ends pale.
+fn logs() -> Vec<Instance> {
+    let (bark, grain, twine) = ([0.44, 0.33, 0.22], [0.86, 0.72, 0.5], [0.76, 0.66, 0.42]);
+    let (half, w) = (0.23, 0.11);
+    let mut parts = Vec::new();
+    for (y, z) in [(w / 2.0, -w * 0.52), (w / 2.0, w * 0.52), (w * 1.38, 0.0)] {
+        let at = |x: f32| Vec3::new(x, y, z);
+        parts.push(along(at(-half), at(half), w, bark, Material::Bark));
+        for end in [-1.0, 1.0] {
+            parts.push(along(at(end * (half - 0.01)), at(end * (half + 0.008)), w * 0.88, grain, Material::Plain));
+        }
+    }
+    for x in [-0.12, 0.12] {
+        parts.push(part(Shape::Ring, Vec3::new(x, w * 0.85, 0.0), Vec3::Y, Vec3::X, Vec3::new(0.25, 0.3, 0.24), twine, Material::Fabric));
+    }
+    parts
+}
+
+/// A rough lump of rock shot through with veins and nuggets of `metal`.
+fn ore(metal: [f32; 3]) -> Vec<Instance> {
+    let rock = [0.52, 0.5, 0.48];
+    let (c, half) = (Vec3::Y * 0.1, Vec3::new(0.19, 0.13, 0.16));
+    let mut parts = vec![
+        shape(Shape::Blob, c, half * 2.0, 0.3, rock, Material::Stone),
+        shape(Shape::Blob, Vec3::new(0.12, 0.13, -0.06), Vec3::new(0.2, 0.18, 0.18), 2.0, rock, Material::Stone),
+        shape(Shape::Blob, Vec3::new(0.19, 0.045, 0.1), Vec3::new(0.15, 0.1, 0.13), 1.1, rock, Material::Stone),
+    ];
+    // Out from the rock's centre to where the metal shows: two veins, then
+    // nuggets.
+    let out = [
+        Vec3::new(0.3, 0.9, 0.2),
+        Vec3::new(-0.6, 0.6, 0.5),
+        Vec3::new(0.6, 0.7, -0.5),
+        Vec3::new(-0.4, 0.8, -0.6),
+        Vec3::new(0.1, 0.8, 0.7),
+        Vec3::new(-0.8, 0.6, -0.1),
+        Vec3::new(0.1, 1.0, -0.1),
+    ];
+    for (k, dir) in out.into_iter().enumerate() {
+        let d = dir.normalize();
+        let at = c + d * half * 0.85;
+        let normal = (d / (half * half)).normalize();
+        if k < 2 {
+            let run = normal.cross(Vec3::Z).normalize();
+            parts.push(part(Shape::Capsule, at, normal, run, Vec3::new(0.025, 0.09, 0.03), metal, Material::Metal));
+        } else {
+            parts.push(shape(Shape::Blob, at, Vec3::splat(0.08), k as f32, metal, Material::Metal));
+        }
+    }
+    parts
+}
+
+/// A cluster of crystal points growing from a shard of dark rock.
+fn crystals() -> Vec<Instance> {
+    let c = ore_color(Stuff::DarkCrystal);
+    let mut parts = vec![shape(Shape::Blob, Vec3::Y * 0.03, Vec3::new(0.26, 0.08, 0.22), 0.0, [0.2, 0.18, 0.22], Material::Stone)];
+    for (lean, long, wide, at) in [
+        (Vec3::new(0.0, 1.0, 0.0), 0.36, 0.085, Vec3::ZERO),
+        (Vec3::new(0.5, 1.0, 0.2), 0.24, 0.07, Vec3::new(0.05, 0.0, 0.02)),
+        (Vec3::new(-0.55, 1.0, 0.3), 0.26, 0.07, Vec3::new(-0.05, 0.0, 0.03)),
+        (Vec3::new(0.1, 1.0, -0.6), 0.2, 0.06, Vec3::new(0.0, 0.0, -0.05)),
+        (Vec3::new(-0.3, 0.6, -0.8), 0.16, 0.05, Vec3::new(-0.04, 0.0, -0.04)),
+    ] {
+        let up = lean.normalize();
+        let side = up.any_orthonormal_vector();
+        let body = long * 0.7;
+        let foot = at + Vec3::Y * 0.02;
+        parts.push(part(Shape::Cylinder, foot + up * body / 2.0, side, up, Vec3::new(wide, body, wide), c, Material::Metal));
+        parts.push(part(Shape::Cone, foot + up * (body + (long - body) / 2.0), side, up, Vec3::new(wide, long - body, wide), c, Material::Metal));
+    }
+    parts.push(shape(Shape::Sphere, Vec3::Y * 0.1, Vec3::new(0.05, 0.14, 0.05), 0.0, [0.8, 0.55, 1.0], Material::Glow));
+    parts
 }
 
 #[cfg(test)]
