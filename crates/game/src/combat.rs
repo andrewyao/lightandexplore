@@ -134,10 +134,11 @@ impl Room {
             self.drop_loot(at, Goods::Gold(n));
         }
         if self.rng.chance(0.12) || guardian {
-            let p = match self.rng.below(10) {
-                0..=5 => Potion::Health,
-                6..=8 => Potion::Blood,
-                _ => Potion::Revive,
+            let p = match self.rng.below(20) {
+                0..=10 => Potion::Health,
+                11..=16 => Potion::Blood,
+                17..=18 => Potion::Revive,
+                _ => Potion::Leap,
             };
             self.drop_loot(at, Goods::Potion(p));
         }

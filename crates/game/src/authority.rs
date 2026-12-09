@@ -39,6 +39,8 @@ const CHUNKS_PER_TICK: usize = 4;
 /// Actors, shots, and events within this of a player reach them.
 pub const VIEW: f32 = 70.0;
 pub const DOWNED_TICKS: u32 = 20 * TICK_HZ;
+/// How long a leap draught lasts.
+pub const LEAP_TICKS: u32 = 30 * TICK_HZ;
 /// A cleared beast camp comes back after this.
 const RESPAWN_TICKS: u32 = 4 * 60 * TICK_HZ;
 /// Ore and logs grow back after this.
@@ -794,6 +796,19 @@ impl Room {
         };
         let pos = me.body.pos;
         match p {
+            Potion::Leap => {
+                if !me.alive() {
+                    return;
+                }
+                self.with_hero(id, |h| {
+                    h.pack.take_potion(p);
+                });
+                let until = self.now + LEAP_TICKS;
+                if let Some(a) = self.actors.get_mut(&id) {
+                    a.leap_until = until;
+                }
+                self.note(id, "Your legs feel light.");
+            }
             Potion::Health | Potion::Blood => {
                 if !me.alive() {
                     return;
@@ -1297,7 +1312,7 @@ impl Room {
         let now = self.now;
         for a in self.actors.values_mut() {
             let Some(h) = a.hero() else { continue };
-            let motion = Motion::hero(crate::stats::BASE_SPEED * h.derived.speed, a.leap_until > now);
+            let motion = Motion::hero(crate::stats::BASE_SPEED * h.derived.speed, a.leap_until > now, h.gear.climbs());
             if !a.alive() {
                 // The downed still drop to the ground, unhurt.
                 let still = Input {

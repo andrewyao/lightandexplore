@@ -112,7 +112,7 @@ pub struct Hud {
     pub points: u16,
     pub class: Class,
     pub skills: Vec<SkillView>,
-    pub potions: [u16; 3],
+    pub potions: [u16; 4],
     pub gold: u32,
     pub downed: Option<u8>,
     pub blessed: u16,

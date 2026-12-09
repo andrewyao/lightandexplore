@@ -91,6 +91,8 @@ pub enum Base {
     Railgun,
     /// Forged by mechanics only: a slow rocket that bursts where it lands.
     RocketLauncher,
+    /// Worn on the hands: climbs cliffs at more than twice the pace.
+    ClimbingPicks,
 }
 
 /// How a weapon attacks.
@@ -159,7 +161,7 @@ impl Base {
         Base::RocketLauncher,
     ];
 
-    pub const ALL: [Base; 24] = [
+    pub const ALL: [Base; 25] = [
         Base::Sword,
         Base::Axe,
         Base::Blade,
@@ -184,6 +186,7 @@ impl Base {
         Base::Amulet,
         Base::Railgun,
         Base::RocketLauncher,
+        Base::ClimbingPicks,
     ];
 
     pub fn name(self) -> &'static str {
@@ -212,6 +215,7 @@ impl Base {
             Base::Amulet => "Amulet",
             Base::Railgun => "Railgun",
             Base::RocketLauncher => "Rocket Launcher",
+            Base::ClimbingPicks => "Climbing Picks",
         }
     }
 
@@ -221,7 +225,7 @@ impl Base {
             Base::Shield => Slot::OffHand,
             Base::Cap | Base::Helm => Slot::Head,
             Base::Robe | Base::Leather | Base::Plate => Slot::Body,
-            Base::Gloves | Base::Gauntlets => Slot::Gloves,
+            Base::Gloves | Base::Gauntlets | Base::ClimbingPicks => Slot::Gloves,
             Base::Boots | Base::Greaves => Slot::Boots,
             Base::Ring => Slot::Ring1,
             Base::Amulet => Slot::Amulet,
@@ -315,6 +319,7 @@ impl Base {
             Base::Plate => &[(Stat::Defense, 9), (Stat::Speed, -3)],
             Base::Gloves => &[(Stat::Defense, 1), (Stat::Haste, 3)],
             Base::Gauntlets => &[(Stat::Defense, 3)],
+            Base::ClimbingPicks => &[(Stat::Defense, 1)],
             Base::Boots => &[(Stat::Defense, 1), (Stat::Speed, 4)],
             Base::Greaves => &[(Stat::Defense, 3)],
             Base::Ring | Base::Amulet => &[],
@@ -751,6 +756,10 @@ impl Equipment {
     pub fn shielded(&self) -> bool {
         self.get(Slot::OffHand).is_some_and(|i| i.base == Base::Shield)
     }
+
+    pub fn climbs(&self) -> bool {
+        self.get(Slot::Gloves).is_some_and(|i| i.base == Base::ClimbingPicks)
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -759,16 +768,19 @@ pub enum Potion {
     Blood,
     /// Brings a downed hero back, or yourself.
     Revive,
+    /// Jumps about three times as high for a while.
+    Leap,
 }
 
 impl Potion {
-    pub const ALL: [Potion; 3] = [Potion::Health, Potion::Blood, Potion::Revive];
+    pub const ALL: [Potion; 4] = [Potion::Health, Potion::Blood, Potion::Revive, Potion::Leap];
 
     pub fn name(self) -> &'static str {
         match self {
             Potion::Health => "Health Potion",
             Potion::Blood => "Blood Potion",
             Potion::Revive => "Phoenix Draught",
+            Potion::Leap => "Leap Draught",
         }
     }
 
@@ -776,6 +788,7 @@ impl Potion {
         match self {
             Potion::Health | Potion::Blood => 15,
             Potion::Revive => 60,
+            Potion::Leap => 40,
         }
     }
 }

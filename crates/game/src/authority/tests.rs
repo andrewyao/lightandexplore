@@ -1216,3 +1216,49 @@ fn loot_is_out_of_reach_three_metres_up() {
     ticks(&mut room, 20);
     assert!(room.loot.is_empty(), "picked up on landing");
 }
+
+fn climbed_in(m: &mut Mirror, ticks: u32) -> f32 {
+    let (top, down) = find_cliff(m.room.map());
+    let you = m.replica.you();
+    m.room.place(you, top + down * 8.0);
+    let (low, high, _) = m.walk(crate::geom::yaw_toward(-down), 0.0, ticks, |_| false);
+    high - low
+}
+
+#[test]
+fn climbing_picks_climb_faster_and_the_replica_knows() {
+    let mut bare = Mirror::new(15);
+    let without = climbed_in(&mut bare, 30);
+
+    let mut picked = Mirror::new(15);
+    let you = picked.replica.you();
+    picked.room.with_hero(you, |h| {
+        h.gear.put(Slot::Gloves, Item::plain(Base::ClimbingPicks, 1));
+        h.refresh();
+    });
+    let with = climbed_in(&mut picked, 30);
+    assert!(with > without * 1.5, "picks climbed {with} m, bare hands {without} m");
+}
+
+#[test]
+fn a_leap_draught_jumps_higher_for_a_while_and_the_replica_knows() {
+    let mut m = Mirror::new(15);
+    let you = m.replica.you();
+    let hop = |m: &mut Mirror| {
+        let (low, high, _) = m.walk(0.0, 0.0, 20, |i| i == 0);
+        high - low
+    };
+    let plain = hop(&mut m);
+
+    m.room.with_hero(you, |h| {
+        h.pack.add_potion(Potion::Leap, 1);
+    });
+    act(&mut m.room, 1, Action::Drink(Potion::Leap));
+    let leapt = hop(&mut m);
+    assert!(leapt > 2.5 * plain, "leapt {leapt} m, plain jump {plain} m");
+    assert_eq!(m.room.actors[&you].hero().expect("hero").pack.potions(Potion::Leap), 0);
+
+    ticks(&mut m.room, LEAP_TICKS);
+    let after = hop(&mut m);
+    assert!(after < 1.5 * plain, "the draught wore off: {after} m");
+}

@@ -41,7 +41,7 @@ pub struct Me {
     pub gold: u32,
     pub saved_town: u16,
     pub items: usize,
-    pub potions: [u16; 3],
+    pub potions: [u16; 4],
     pub cooldowns: [u16; 3],
 }
 

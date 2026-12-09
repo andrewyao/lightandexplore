@@ -60,9 +60,10 @@ impl Motion {
     }
 
     /// A hero's, the room's and the replica's alike.
-    pub fn hero(speed: f32, leaping: bool) -> Motion {
+    pub fn hero(speed: f32, leaping: bool, picks: bool) -> Motion {
         Motion {
             jump: if leaping { LEAP } else { 1.0 },
+            climb: if picks { CLIMB_PICKS } else { CLIMB },
             ..Motion::walk(speed)
         }
     }
@@ -356,7 +357,7 @@ mod tests {
     #[test]
     fn a_leap_jumps_about_three_times_as_high() {
         let map = land(|_| 0.0);
-        let leap = Motion::hero(5.0, true);
+        let leap = Motion::hero(5.0, true, false);
         let (_, top, _) = until_landed(standing(&map, 16.0), &east(0.0, true), leap, &map, 80);
         assert!((3.4..4.4).contains(&top), "peak {top}");
     }

@@ -119,6 +119,7 @@ fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
         "KeyZ" => act(Action::Drink(Potion::Health)),
         "KeyX" => act(Action::Drink(Potion::Blood)),
         "KeyC" => act(Action::Drink(Potion::Revive)),
+        "KeyV" => act(Action::Drink(Potion::Leap)),
         "KeyR" => act(Action::Respawn),
         "KeyU" => act(Action::Undo),
         "KeyF" => sv.with_value(|sh| sh.borrow_mut().interact()),
@@ -583,7 +584,7 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
                     })}
                 }).collect_view()}
                 <span class="sep"></span>
-                {Potion::ALL.into_iter().zip(["Z", "X", "C"]).enumerate().map(|(i, (p, key))| {
+                {Potion::ALL.into_iter().zip(["Z", "X", "C", "V"]).enumerate().map(|(i, (p, key))| {
                     let n = move || ui.hud.with(|h| h.as_ref().map_or(0, |h| h.potions[i]));
                     view! {
                         <button class=format!("slot potion p{i}") class:empty=move || n() == 0
@@ -1150,9 +1151,9 @@ fn Help(ui: Ui) -> impl IntoView {
         <Pane ui title="How to play".into()>
             <ul class="plain help">
                 <li><b>"W/S"</b>" walk, "<b>"A/D"</b>" or "<b>"←/→"</b>" turn, "<b>"Q/E"</b>" step sideways. Click the world to steer with the mouse (Esc frees it)."</li>
-                <li><b>"Space"</b>" jump. Ground too steep to walk is climbed, slowly. A fall from higher than 4 m hurts, and a long one can down you."</li>
+                <li><b>"Space"</b>" jump. Ground too steep to walk is climbed, slowly; climbing picks, sold by merchants and worn on the hands, climb more than twice as fast. A fall from higher than 4 m hurts, and a long one can down you."</li>
                 <li><b>"Click"</b>" attack. "<b>"1 2 3"</b>" skills, paid in blood, which refills over time."</li>
-                <li><b>"Z X C"</b>" drink health, blood, revive. A revive draught saves the nearest fallen ally."</li>
+                <li><b>"Z X C V"</b>" drink health, blood, revive, leap. A revive draught saves the nearest fallen ally; a leap draught makes you jump about three times as high for 30 s."</li>
                 <li><b>"U"</b>" undo your last equip, unequip, discard, sale, purchase, spent point, or health or blood draught, until anything else changes your gear or purse."</li>
                 <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, and wandering heroes who may join you."</li>
                 <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"O"</b>" sound and music, "<b>"M"</b>" music on or off, "<b>"Esc"</b>" close."</li>

@@ -291,8 +291,9 @@ impl Replica {
     /// How your hero moves, as the room reckons it.
     fn motion(&self) -> Motion {
         let s = self.sheet.as_ref().map_or(1.0, |s| s.derived.speed);
+        let picks = self.sheet.as_ref().is_some_and(|s| s.gear.climbs());
         let leaping = self.vitals.is_some_and(|v| v.leap > 0);
-        Motion::hero(BASE_SPEED * s, leaping)
+        Motion::hero(BASE_SPEED * s, leaping, picks)
     }
 
     /// One client tick of intent. Moves the prediction and returns the

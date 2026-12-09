@@ -1098,6 +1098,7 @@ fn loot(map: &Map, l: &LootView, now_s: f32, out: &mut Vec<Instance>) {
                 Potion::Health => [1.0, 0.2, 0.2],
                 Potion::Blood => [0.3, 0.45, 1.0],
                 Potion::Revive => [1.0, 0.75, 0.2],
+                Potion::Leap => [0.4, 1.0, 0.85],
             };
             out.push(shape(Shape::Sphere, at, Vec3::splat(0.28), 0.0, c, Material::Glow));
             out.push(shape(Shape::Cylinder, at + Vec3::Y * 0.18, Vec3::new(0.1, 0.12, 0.1), 0.0, [0.8, 0.8, 0.8], Material::Plain));
