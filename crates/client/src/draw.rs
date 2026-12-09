@@ -1055,9 +1055,9 @@ fn bar(a: &ActorState, ally: bool, cam_yaw: f32, out: &mut Vec<Instance>) {
     }
 }
 
-fn flight(map: &Map, f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
-    let at = ground(map, f.pos) + Vec3::Y * 1.25;
-    let dir = engine::facing(f.yaw);
+fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
+    let at = Vec3::new(f.pos.x, f.z, f.pos.y);
+    let dir = (engine::facing(f.yaw) + Vec3::Y * f.rise).normalize();
     match f.look {
         ShotLook::Arrow => {
             out.push(rod(at - dir * 0.6, at, [0.03, 0.03], [0.8, 0.68, 0.48], Material::Wood));
@@ -1275,7 +1275,7 @@ impl Painter {
             }
         }
         for f in &view.flights {
-            flight(view.map, f, &mut self.instances, now_s);
+            flight(f, &mut self.instances, now_s);
         }
         for l in view.loot {
             loot(view.map, l, now_s, &mut self.instances);

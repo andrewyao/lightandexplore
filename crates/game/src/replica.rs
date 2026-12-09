@@ -427,6 +427,7 @@ impl Replica {
             .map(|a| match next.flights.iter().find(|b| b.id == a.id) {
                 Some(b) => FlightView {
                     pos: a.pos.lerp(b.pos, t),
+                    z: a.z + (b.z - a.z) * t,
                     ..*a
                 },
                 None => *a,

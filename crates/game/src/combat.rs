@@ -18,6 +18,24 @@ pub fn mitigate(raw: f32, defense: u32) -> f32 {
 const GUARD_TAKES: f32 = 0.35;
 /// Aim assist turns a shot toward a beast this far off the crosshair.
 const ASSIST: f32 = 0.3;
+/// Blows and bites reach this far up or down.
+pub(crate) const REACH_HIGH: f32 = 1.8;
+/// Shots leave this far over the shooter's feet.
+const SHOT_HEIGHT: f32 = 1.25;
+
+/// Where a shot goes: along `yaw`, rising `rise` metres per metre.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct Aim {
+    pub yaw: f32,
+    pub rise: f32,
+}
+
+/// The climb for a shot from `from` to meet `t` chest high.
+fn rise_to(from: Body, t: &Actor) -> f32 {
+    let dist = from.pos.distance(t.body.pos).max(0.1);
+    let chest = t.body.z + t.height() * 0.6;
+    ((chest - from.z - SHOT_HEIGHT) / dist).clamp(-2.0, 2.0)
+}
 
 impl Room {
     /// `striker` hits `target` with `power` times its attack.
@@ -226,8 +244,12 @@ impl Room {
                 look,
                 impact,
             } => {
-                let yaw = self.aim(body, range) + self.rng.range(-spread, spread);
-                self.shoot(striker, body.pos, yaw, speed, range, attack.power, look, impact);
+                let aim = self.aim(body, range);
+                let aim = Aim {
+                    yaw: aim.yaw + self.rng.range(-spread, spread),
+                    ..aim
+                };
+                self.shoot(striker, body, aim, speed, range, attack.power, look, impact);
             }
         }
     }
@@ -239,6 +261,7 @@ impl Room {
             .actors
             .values()
             .filter(|t| t.beast().is_some() && t.alive())
+            .filter(|t| (t.body.z - body.z).abs() <= REACH_HIGH)
             .filter(|t| {
                 let d = t.body.pos - body.pos;
                 let dist = d.length();
@@ -254,8 +277,8 @@ impl Room {
         n
     }
 
-    /// The yaw to shoot along: the crosshair's, or a beast's just off it.
-    fn aim(&self, body: Body, range: f32) -> f32 {
+    /// Where to shoot: level along the crosshair, or at a beast just off it.
+    pub(crate) fn aim(&self, body: Body, range: f32) -> Aim {
         let ahead = facing(body.yaw);
         self.actors
             .values()
@@ -267,18 +290,22 @@ impl Room {
                     return None;
                 }
                 let off = ahead.dot(d * (1.0 / dist)).clamp(-1.0, 1.0).acos();
-                (off < ASSIST).then_some((off + dist * 0.01, yaw_toward(d)))
+                let aim = Aim {
+                    yaw: yaw_toward(d),
+                    rise: rise_to(body, t),
+                };
+                (off < ASSIST).then_some((off + dist * 0.01, aim))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map_or(body.yaw, |(_, yaw)| yaw)
+            .map_or(Aim { yaw: body.yaw, rise: 0.0 }, |(_, aim)| aim)
     }
 
     #[allow(clippy::too_many_arguments, reason = "one shot's whole description")]
     pub(crate) fn shoot(
         &mut self,
         s: Striker,
-        from: Vec2,
-        yaw: f32,
+        from: Body,
+        aim: Aim,
         speed: f32,
         range: f32,
         power: f32,
@@ -289,8 +316,10 @@ impl Room {
         self.flights.push(Flight {
             id,
             striker: s,
-            pos: from + facing(yaw) * 0.6,
-            yaw,
+            pos: from.pos + facing(aim.yaw) * 0.6,
+            yaw: aim.yaw,
+            z: from.z + SHOT_HEIGHT + aim.rise * 0.6,
+            rise: aim.rise,
             speed: speed / TICK_HZ as f32,
             left: range,
             power,
@@ -413,19 +442,22 @@ impl Room {
                 true
             }
             Skill::AimedShot => {
-                let yaw = self.aim(body, 30.0);
-                self.shoot(striker, body.pos, yaw, 50.0, 30.0, 2.6, ShotLook::Arrow, Impact::Pierce);
+                let aim = self.aim(body, 30.0);
+                self.shoot(striker, body, aim, 50.0, 30.0, 2.6, ShotLook::Arrow, Impact::Pierce);
                 true
             }
             Skill::Volley => {
-                let yaw = self.aim(body, 24.0);
+                let aim = self.aim(body, 24.0);
                 let look = match attack.kind {
                     Reach::Shot { look, .. } => look,
                     Reach::Melee { .. } => ShotLook::Arrow,
                 };
                 for i in -2..=2 {
-                    let y = yaw + i as f32 * 0.14;
-                    self.shoot(striker, body.pos, y, 34.0, 24.0, 0.9, look, Impact::Single);
+                    let aim = Aim {
+                        yaw: aim.yaw + i as f32 * 0.14,
+                        ..aim
+                    };
+                    self.shoot(striker, body, aim, 34.0, 24.0, 0.9, look, Impact::Single);
                 }
                 true
             }
@@ -475,8 +507,8 @@ impl Room {
                 true
             }
             Skill::Bomb => {
-                let yaw = self.aim(body, 9.0);
-                self.shoot(striker, body.pos, yaw, 16.0, 9.0, 2.0, ShotLook::Bomb, Impact::Burst(3.5));
+                let aim = self.aim(body, 9.0);
+                self.shoot(striker, body, aim, 16.0, 9.0, 2.0, ShotLook::Bomb, Impact::Burst(3.5));
                 true
             }
             Skill::Repair => {
@@ -517,20 +549,23 @@ impl Room {
             if now < t.ready {
                 continue;
             }
-            let pos = t.body.pos;
-            let Some(&(target, _)) = self.beasts_near(pos, 18.0).first() else {
+            let body = t.body;
+            let Some(&(target, _)) = self.beasts_near(body.pos, 18.0).first() else {
                 continue;
             };
-            let Some(goal) = self.actors.get(&target).map(|b| b.body.pos) else {
+            let Some(goal) = self.actors.get(&target) else {
                 continue;
             };
-            let yaw = yaw_toward(goal - pos);
+            let aim = Aim {
+                yaw: yaw_toward(goal.body.pos - body.pos),
+                rise: rise_to(body, goal),
+            };
             let Some(t) = self.actors.get_mut(&id) else { continue };
             t.ready = now + TICK_HZ / 2;
-            t.body.yaw = yaw;
+            t.body.yaw = aim.yaw;
             t.pulse |= flag::SWING;
             let s = t.striker(now);
-            self.shoot(s, pos, yaw, 40.0, 18.0, 1.0, ShotLook::Bolt, Impact::Single);
+            self.shoot(s, body, aim, 40.0, 18.0, 1.0, ShotLook::Bolt, Impact::Single);
         }
     }
 
@@ -544,10 +579,13 @@ impl Room {
             while travelled < f.speed && !done {
                 let d = (f.speed - travelled).min(0.5);
                 let next = f.pos + facing(f.yaw) * d;
+                let z = f.z + f.rise * d;
                 travelled += d;
                 f.left -= d;
-                let blocked = !crate::physics::clear_line(f.pos, next, self.map());
+                let blocked = !crate::physics::clear_line(f.pos, next, self.map())
+                    || self.map().height(next).is_some_and(|g| g > z);
                 f.pos = next;
+                f.z = z;
                 if blocked {
                     done = true;
                     break;
@@ -557,7 +595,7 @@ impl Room {
                     .values()
                     .filter(|t| t.alive() && t.friendly() != f.striker.hero)
                     .filter(|t| !f.hit.contains(&t.id))
-                    .find(|t| t.body.pos.distance(f.pos) <= t.radius() + 0.35)
+                    .find(|t| t.body.pos.distance(f.pos) <= t.radius() + 0.35 && t.spans(f.z))
                     .map(|t| t.id);
                 if let Some(t) = hit {
                     match f.impact {

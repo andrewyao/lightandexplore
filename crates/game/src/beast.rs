@@ -35,6 +35,8 @@ pub struct Spec {
     pub timid: bool,
     /// Body radius.
     pub radius: f32,
+    /// From hooves to the top of the back or head.
+    pub height: f32,
     pub gait: Gait,
 }
 
@@ -51,6 +53,7 @@ impl Species {
                 every: 1.1,
                 xp: 12,
                 timid: false,
+                height: 1.1,
                 gait: Gait::Walk,
                 radius: 0.5,
             },
@@ -64,6 +67,7 @@ impl Species {
                 every: 0.8,
                 xp: 7,
                 timid: false,
+                height: 0.8,
                 gait: Gait::Walk,
                 radius: 0.35,
             },
@@ -77,6 +81,7 @@ impl Species {
                 every: 1.6,
                 xp: 20,
                 timid: false,
+                height: 2.0,
                 gait: Gait::Walk,
                 radius: 0.7,
             },
@@ -90,6 +95,7 @@ impl Species {
                 every: 1.5,
                 xp: 5,
                 timid: true,
+                height: 1.6,
                 gait: Gait::Walk,
                 radius: 0.6,
             },
@@ -103,6 +109,7 @@ impl Species {
                 every: 1.0,
                 xp: 40,
                 timid: false,
+                height: 1.3,
                 gait: Gait::Walk,
                 radius: 0.6,
             },
@@ -116,6 +123,7 @@ impl Species {
                 every: 1.3,
                 xp: 150,
                 timid: false,
+                height: 2.5,
                 gait: Gait::Walk,
                 radius: 0.9,
             },

@@ -129,6 +129,11 @@ pub struct FlightView {
     pub pos: Vec2,
     #[serde(deserialize_with = "finite")]
     pub yaw: f32,
+    #[serde(deserialize_with = "finite")]
+    pub z: f32,
+    /// Metres up per metre along.
+    #[serde(deserialize_with = "finite")]
+    pub rise: f32,
     pub look: ShotLook,
 }
 

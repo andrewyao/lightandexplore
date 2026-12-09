@@ -3,6 +3,7 @@
 
 use crate::actor::{Kind, Status};
 use crate::authority::Room;
+use crate::combat::REACH_HIGH;
 use crate::geom::{Vec2, facing, right, yaw_toward};
 use crate::item::Reach;
 use crate::model::{ActorId, Body, Input, TICK_HZ, flag};
@@ -250,7 +251,7 @@ impl Room {
             if spec.timid {
                 flee = true;
                 goal = Some(body.pos + (body.pos - t.body.pos).normalize_or_zero() * 6.0);
-            } else if d > spec.reach + t.radius() {
+            } else if d > spec.reach + t.radius() || (t.body.z - body.z).abs() > REACH_HIGH {
                 goal = Some(t.body.pos);
             } else {
                 bite = Some(t.id);

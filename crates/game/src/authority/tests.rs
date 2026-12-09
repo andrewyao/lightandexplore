@@ -1,7 +1,7 @@
 use super::*;
 use crate::actor::Kind;
 use crate::beast::Species;
-use crate::item::{Material, Potion};
+use crate::item::{Impact, Material, Potion};
 use crate::replica::Replica;
 use crate::wire::NewHero;
 
@@ -1087,4 +1087,132 @@ fn a_player_never_arrives_inside_a_wall() {
     let at = room.actors[&b].body.pos;
     let clear = crate::physics::slide(at, at, crate::physics::BODY_RADIUS, room.map());
     assert!(at.distance(clear) < 1e-3, "inside a solid at {at:?}");
+}
+
+/// A fighter alone with a tough wolf beside it, held `up` metres over the
+/// fighter's feet, swings at it for three seconds: whether a blow reached
+/// the wolf, and whether a bite reached the fighter.
+fn swing_at_a_wolf(up: f32) -> (bool, bool) {
+    let mut room = Room::new(20);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    let me = room.actors[&a].body;
+    let at = me.pos + Vec2::new(0.0, 1.5);
+    let wolf = put_beast(&mut room, Species::Wolf, 30, at);
+    let (mut cut, mut bitten) = (false, false);
+    for t in 1..=60 {
+        room.actors.retain(|id, _| *id == a || *id == wolf);
+        let w = room.actors.get_mut(&wolf).expect("the wolf lives");
+        w.body.pos = at;
+        w.body.z = me.z + up;
+        let input = Input {
+            tick: Tick(t),
+            yaw: crate::geom::yaw_toward(at - me.pos),
+            attack: true,
+            ..Input::default()
+        };
+        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input)))
+            .expect("input");
+        room.tick();
+        for (_, e) in &room.events {
+            if let Event::Hit { target, .. } | Event::Dodged { target } = *e {
+                cut |= target == wolf;
+                bitten |= target == a;
+            }
+        }
+    }
+    (cut, bitten)
+}
+
+#[test]
+fn a_wolf_on_a_ledge_five_metres_up_neither_bites_nor_is_cut() {
+    assert_eq!(swing_at_a_wolf(0.0), (true, true), "level, they fight");
+    assert_eq!(swing_at_a_wolf(5.0), (false, false), "five metres apart, they cannot");
+}
+
+/// Where a shot from `from` along `aim` burst, if it did within a
+/// second, and every target it reached.
+fn loose(room: &mut Room, by: ActorId, from: Body, aim: crate::combat::Aim, impact: Impact) -> (Option<Vec2>, Vec<ActorId>) {
+    let s = room.actors[&by].striker(room.now);
+    room.events.clear();
+    room.shoot(s, from, aim, 40.0, 18.0, 1.0, crate::item::ShotLook::Bomb, impact);
+    for _ in 0..TICK_HZ {
+        room.fly();
+    }
+    let mut landed = None;
+    let mut reached = Vec::new();
+    for (_, e) in &room.events {
+        match *e {
+            Event::Burst { at, .. } => landed = Some(at),
+            Event::Hit { target, .. } | Event::Dodged { target } => reached.push(target),
+            _ => {}
+        }
+    }
+    (landed, reached)
+}
+
+#[test]
+fn a_shot_into_a_hillside_stops_there() {
+    let mut room = Room::new(21);
+    let a = join(&mut room, 1, "Ann", Class::Archer);
+    room.tick();
+    let (top, down) = find_cliff(room.map());
+    let foot = top + down * crate::world::HEIGHT_STEP;
+    room.place(a, foot);
+    let from = room.actors[&a].body;
+    let level = crate::combat::Aim {
+        yaw: crate::geom::yaw_toward(-down),
+        rise: 0.0,
+    };
+    let (landed, _) = loose(&mut room, a, from, level, Impact::Burst(0.1));
+    let at = landed.expect("it came down");
+    assert!(at.distance(foot) < 2.5, "stopped {} m out", at.distance(foot));
+    let face = room.map().height(at).expect("loaded");
+    assert!(face > from.z + 1.25, "in the rock, not in a tree");
+}
+
+#[test]
+fn a_shot_aimed_at_a_beast_overhead_climbs_to_it_and_a_level_one_passes_under() {
+    let mut room = Room::new(22);
+    let a = join(&mut room, 1, "Ann", Class::Archer);
+    room.tick();
+    let from = room.actors[&a].body;
+    let ahead = (0..16)
+        .map(|i| from.pos + facing(i as f32 * 0.4) * 7.0)
+        .find(|p| crate::physics::clear_line(from.pos, *p, room.map()))
+        .expect("a clear line out of town's middle");
+    let wolf = put_beast(&mut room, Species::Wolf, 30, ahead);
+    let w = room.actors.get_mut(&wolf).expect("wolf");
+    w.body.pos = ahead;
+    w.body.z = from.z + 4.0;
+    let toward = Body {
+        yaw: crate::geom::yaw_toward(ahead - from.pos),
+        ..from
+    };
+
+    let aim = room.aim(toward, 18.0);
+    assert!(aim.rise > 0.2, "{aim:?}");
+    let (_, reached) = loose(&mut room, a, toward, aim, Impact::Single);
+    assert_eq!(reached, vec![wolf]);
+
+    let level = crate::combat::Aim { rise: 0.0, ..aim };
+    let (_, reached) = loose(&mut room, a, toward, level, Impact::Single);
+    assert!(reached.is_empty(), "{reached:?}");
+}
+
+#[test]
+fn loot_is_out_of_reach_three_metres_up() {
+    let mut room = Room::new(23);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    let me = room.actors[&a].body;
+    room.drop_loot(me.pos, Goods::Gold(5));
+    for l in room.loot.values_mut() {
+        l.pos = me.pos;
+    }
+    room.actors.get_mut(&a).expect("hero").body.z += 3.0;
+    room.tick();
+    assert_eq!(room.loot.len(), 1, "too high to reach");
+    ticks(&mut room, 20);
+    assert!(room.loot.is_empty(), "picked up on landing");
 }

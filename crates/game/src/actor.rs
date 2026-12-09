@@ -184,6 +184,20 @@ impl Actor {
         }
     }
 
+    /// From the feet to the top of the head.
+    pub fn height(&self) -> f32 {
+        match &self.kind {
+            Kind::Hero(_) => 1.8,
+            Kind::Beast(b) => b.species.spec().height,
+            Kind::Turret(_) => 1.4,
+        }
+    }
+
+    /// Whether its body reaches height `z`.
+    pub fn spans(&self, z: f32) -> bool {
+        (self.body.z - 0.2..=self.body.z + self.height()).contains(&z)
+    }
+
     pub fn defense(&self) -> u32 {
         match &self.kind {
             Kind::Hero(h) => h.derived.defense,

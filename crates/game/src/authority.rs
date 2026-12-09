@@ -102,6 +102,9 @@ pub(crate) struct Flight {
     pub striker: crate::actor::Striker,
     pub pos: Vec2,
     pub yaw: f32,
+    pub z: f32,
+    /// Metres up per metre along.
+    pub rise: f32,
     /// Metres per tick.
     pub speed: f32,
     pub left: f32,
@@ -1362,6 +1365,7 @@ impl Room {
                 .keys()
                 .filter_map(|id| self.actors.get(id))
                 .filter(|a| a.alive() && a.body.pos.distance(l.pos) < 1.6)
+                .filter(|a| self.map().height(l.pos).is_none_or(|g| (a.body.z - g).abs() < 2.0))
                 .map(|a| a.id)
                 .next();
             if let Some(p) = picker {
@@ -1841,6 +1845,8 @@ impl Room {
                     id: f.id,
                     pos: f.pos,
                     yaw: f.yaw,
+                    z: f.z,
+                    rise: f.rise,
                     look: f.look,
                 })
                 .collect();
