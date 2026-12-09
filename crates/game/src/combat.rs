@@ -255,22 +255,33 @@ impl Room {
         }
     }
 
-    /// Strikes every beast within `range` and `arc` of the way `body` faces.
+    /// Strikes every beast within `range` and `arc` of the way `body` faces,
+    /// or, with none there, every one within `range` and `arc` of straight
+    /// behind, turning to cut back at them.
     fn melee(&mut self, s: Striker, body: Body, range: f32, arc: f32, power: f32) -> usize {
         let ahead = facing(body.yaw);
-        let targets: Vec<ActorId> = self
+        let near: Vec<(ActorId, f32)> = self
             .actors
             .values()
             .filter(|t| t.beast().is_some() && t.alive())
             .filter(|t| (t.body.z - body.z).abs() <= REACH_HIGH)
-            .filter(|t| {
+            .filter_map(|t| {
                 let d = t.body.pos - body.pos;
                 let dist = d.length();
-                dist <= range + t.radius()
-                    && (dist < 0.5 || ahead.dot(d * (1.0 / dist)) >= arc.cos())
+                let along = if dist < 0.5 { 1.0 } else { ahead.dot(d * (1.0 / dist)) };
+                (dist <= range + t.radius()).then_some((t.id, along))
             })
-            .map(|t| t.id)
             .collect();
+        let front: Vec<ActorId> = near.iter().filter(|(_, along)| *along >= arc.cos()).map(|(id, _)| *id).collect();
+        let targets = if front.is_empty() {
+            let back: Vec<ActorId> = near.iter().filter(|(_, along)| *along <= -arc.cos()).map(|(id, _)| *id).collect();
+            if let (false, Some(a)) = (back.is_empty(), self.actors.get_mut(&s.by)) {
+                a.pulse |= flag::BEHIND;
+            }
+            back
+        } else {
+            front
+        };
         let n = targets.len();
         for t in targets {
             self.strike(s, t, power);

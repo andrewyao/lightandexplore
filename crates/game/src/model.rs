@@ -92,6 +92,8 @@ pub mod flag {
     pub const BOT: u8 = 16;
     /// A bot that follows a player.
     pub const COMPANION: u8 = 32;
+    /// With `SWING`: the blow went to a beast behind.
+    pub const BEHIND: u8 = 64;
 }
 
 /// One actor as a snapshot shows it.

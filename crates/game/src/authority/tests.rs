@@ -1130,6 +1130,48 @@ fn a_wolf_on_a_ledge_five_metres_up_neither_bites_nor_is_cut() {
     assert_eq!(swing_at_a_wolf(5.0), (false, false), "five metres apart, they cannot");
 }
 
+/// A fighter facing +Z swings once with tough wolves held at each of
+/// `at`, metres off its feet: which wolves the blow reached, and whether
+/// it pulsed `BEHIND`.
+fn one_blow(at: &[Vec2]) -> (Vec<bool>, bool) {
+    let mut room = Room::new(22);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    let me = room.actors[&a].body;
+    let wolves: Vec<ActorId> = at.iter().map(|&d| put_beast(&mut room, Species::Wolf, 30, me.pos + d)).collect();
+    room.actors.retain(|id, _| *id == a || wolves.contains(id));
+    for (w, &d) in wolves.iter().zip(at) {
+        let w = room.actors.get_mut(w).expect("the wolf lives");
+        w.body.pos = me.pos + d;
+        w.body.z = me.z;
+    }
+    let input = Input {
+        tick: Tick(1),
+        yaw: crate::geom::yaw_toward(Vec2::new(0.0, 1.0)),
+        attack: true,
+        ..Input::default()
+    };
+    room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input)))
+        .expect("input");
+    room.tick();
+    let reached = |w: ActorId| {
+        room.events
+            .iter()
+            .any(|(_, e)| matches!(*e, Event::Hit { target, .. } | Event::Dodged { target } if target == w))
+    };
+    let flags = room.actors[&a].pulse;
+    assert!(flags & flag::SWING != 0, "it swung");
+    (wolves.into_iter().map(reached).collect(), flags & flag::BEHIND != 0)
+}
+
+#[test]
+fn a_fighter_cuts_back_at_a_beast_behind_only_when_none_is_ahead() {
+    let (ahead, behind) = (Vec2::new(0.0, 1.5), Vec2::new(0.0, -1.5));
+    assert_eq!(one_blow(&[behind]), (vec![true], true), "alone behind, it is cut");
+    assert_eq!(one_blow(&[ahead, behind]), (vec![true, false], false), "the one ahead comes first");
+    assert_eq!(one_blow(&[Vec2::new(1.5, 0.0)]), (vec![false], false), "beside is neither");
+}
+
 /// Where a shot from `from` along `aim` burst, if it did within a
 /// second, and every target it reached.
 fn loose(room: &mut Room, by: ActorId, from: Body, aim: crate::combat::Aim, impact: Impact) -> (Option<Vec2>, Vec<ActorId>) {
