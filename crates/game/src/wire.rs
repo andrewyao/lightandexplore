@@ -19,7 +19,7 @@ use crate::save::{CharacterSave, WorldSave};
 use crate::stats::{Attr, Class};
 use crate::world::{Chunk, ChunkKey};
 
-pub(crate) const VERSION: u8 = 2;
+pub(crate) const VERSION: u8 = 3;
 /// The largest frame a client may send. Saves are the biggest.
 pub const MAX_CLIENT_FRAME: usize = 64 * 1024;
 
@@ -254,6 +254,26 @@ mod tests {
             opened: Vec::new(),
         });
         assert_eq!(decode_server(&bytes).err(), Some(WireError::Malformed));
+    }
+
+    #[test]
+    fn every_kind_of_loot_round_trips() {
+        use crate::item::Grade;
+        use crate::model::LootKind;
+        let kinds = [LootKind::Gold]
+            .into_iter()
+            .chain(Potion::ALL.map(LootKind::Potion))
+            .chain(Material::ALL.map(LootKind::Material))
+            .chain(Base::ALL.into_iter().flat_map(|b| Grade::ALL.map(|g| LootKind::Item(b, g))));
+        let loot: Vec<LootView> = kinds
+            .enumerate()
+            .map(|(i, kind)| LootView {
+                id: i as u32,
+                pos: Vec2::new(i as f32, -1.5),
+                kind,
+            })
+            .collect();
+        assert_eq!(decode::<Vec<LootView>>(&encode(&loot)), Ok(loot));
     }
 
     #[test]

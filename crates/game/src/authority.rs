@@ -1876,8 +1876,8 @@ impl Room {
                     kind: match &l.goods {
                         Goods::Gold(_) => LootKind::Gold,
                         Goods::Potion(p) => LootKind::Potion(*p),
-                        Goods::Material(..) => LootKind::Material,
-                        Goods::Item(i) => LootKind::Item(i.grade),
+                        Goods::Material(m, _) => LootKind::Material(*m),
+                        Goods::Item(i) => LootKind::Item(i.base, i.grade),
                     },
                 })
                 .collect();

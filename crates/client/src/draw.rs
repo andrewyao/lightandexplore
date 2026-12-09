@@ -1192,8 +1192,8 @@ fn loot(map: &Map, l: &LootView, now_s: f32, out: &mut Vec<Instance>) {
             out.push(shape(Shape::Sphere, at, Vec3::splat(0.28), 0.0, c, Material::Glow));
             out.push(shape(Shape::Cylinder, at + Vec3::Y * 0.18, Vec3::new(0.1, 0.12, 0.1), 0.0, [0.8, 0.8, 0.8], Material::Plain));
         }
-        LootKind::Material => out.push(shape(Shape::Blob, at, Vec3::splat(0.35), spin, [0.6, 0.48, 0.32], Material::Stone)),
-        LootKind::Item(g) => {
+        LootKind::Material(_) => out.push(shape(Shape::Blob, at, Vec3::splat(0.35), spin, [0.6, 0.48, 0.32], Material::Stone)),
+        LootKind::Item(_, g) => {
             let c = grade_color(g);
             out.push(shape(Shape::Box, at, Vec3::new(0.45, 0.2, 0.3), spin, c, Material::Glow));
             if g >= Grade::Fine {

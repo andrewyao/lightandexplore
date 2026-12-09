@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::beast::Species;
 use crate::geom::{Vec2, finite};
-use crate::item::{Equipment, Grade, Pack, Potion, ShotLook};
+use crate::item::{Base, Equipment, Grade, Material, Pack, Potion, ShotLook};
 use crate::stats::{Attributes, Class, Derived};
 
 pub const TICK_HZ: u32 = 20;
@@ -143,8 +143,8 @@ pub struct FlightView {
 pub enum LootKind {
     Gold,
     Potion(Potion),
-    Material,
-    Item(Grade),
+    Material(Material),
+    Item(Base, Grade),
 }
 
 /// Something lying on the ground to pick up.
