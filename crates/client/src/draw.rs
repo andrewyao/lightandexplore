@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use engine::figure::{self, Figure, Joint, Outfit};
+use engine::figure::{self, Figure, Hands, Joint, Outfit};
 use engine::model::Model;
 use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Terrain, Wedge};
 use game::beast::Species;
@@ -970,7 +970,10 @@ pub fn held(f: &Figure, weapon: Option<(Base, Grade)>, glow: u8, shielded: bool,
         }
         (Base::Bow, _) => {
             let place = aimed(hand, ahead);
-            let draw = f.pose.aim.clamp(0.0, 1.0);
+            let draw = match f.pose.hands {
+                Hands::Bow { pull, .. } => pull.clamp(0.0, 1.0),
+                _ => 0.0,
+            };
             let rest = Vec3::new(-0.054, 0.0, 0.0);
             let pulled = place.inverse().transform_point3(at(Joint::RightHand));
             let nock = (draw > 0.0).then(|| rest.lerp(pulled, draw));

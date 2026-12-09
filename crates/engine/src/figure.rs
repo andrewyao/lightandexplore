@@ -45,7 +45,7 @@
 use std::sync::LazyLock;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Affine3A, Quat, Vec3, Vec4};
+use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
 
 use crate::draw::FogCut;
 
@@ -168,13 +168,186 @@ pub struct Pose {
     /// Seconds on any running clock: drives breathing at rest and the
     /// airborne loop.
     pub clock: f32,
-    /// How far into drawing a bow: 0 not at all, 1 at full draw, the bow
-    /// arm straight ahead and the string hand at the cheek. The legs keep
-    /// to the gait.
-    pub aim: f32,
+    /// What the arms are about. The legs keep to the gait whatever it is.
+    pub hands: Hands,
     /// 0 standing, 1 lying on the ground: a person on its back, an animal
     /// on its side. In between it is toppling about its feet.
     pub fallen: f32,
+}
+
+/// What a person's arms are doing.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub enum Hands {
+    /// Swinging with the gait.
+    #[default]
+    Free,
+    /// Reaching for, or putting back, what is carried at `at`: `t` 0 with
+    /// the hand at its side, 1 with it there.
+    Sheath { at: Sling, t: f32 },
+    /// Shooting a bow held in the left hand. `raise` takes the bow arm from
+    /// carried (0), through low before the belly to nock at `BOW_READY`, to
+    /// straight out ahead (1); the string hand comes to the string as the
+    /// bow comes up to `BOW_READY`. `pull` takes the string
+    /// hand from the nocking point at the bow (0) to the cheek (1). `fetch`
+    /// takes it, by its weight, over the right shoulder to the quiver.
+    Bow { raise: f32, pull: f32, fetch: f32 },
+    /// A blow with what the right hand holds, `t` 0 to 1 through it.
+    Stroke { kind: Stroke, t: f32 },
+}
+
+/// Where something is carried, for the hand that takes it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Sling {
+    /// Across the back, taken by the right hand over the right shoulder.
+    RightShoulder,
+    /// Across the back, taken by the left hand over the left shoulder.
+    LeftShoulder,
+    /// At the right hip.
+    Hip,
+}
+
+/// A blow with a hand weapon.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Stroke {
+    /// A diagonal cut from high over the right shoulder down across to the
+    /// front left.
+    Forehand,
+    /// The return cut, from low on the left up across to the right.
+    Backhand,
+    /// Drawn back by the hip and driven straight ahead.
+    Thrust,
+    /// A backhand that turns the chest and carries the blade round through
+    /// the arc behind, at something there.
+    Behind,
+}
+
+/// The bow raised this far, the string hand is on the string.
+pub const BOW_READY: f32 = 0.3;
+
+/// One moment of a stroke, in the figure's frame: +Z ahead, +X its left.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Key {
+    /// Where the hand is from the right shoulder, in arm lengths.
+    hand: Vec3,
+    /// Which way the blade points from the hand.
+    blade: Vec3,
+    /// How far the chest is turned: negative brings the right shoulder
+    /// back.
+    twist: f32,
+}
+
+const fn key(hand: [f32; 3], blade: [f32; 3], twist: f32) -> Key {
+    Key {
+        hand: Vec3::from_array(hand),
+        blade: Vec3::from_array(blade),
+        twist,
+    }
+}
+
+/// Which way a hand weapon points when it is only held: up, a little
+/// ahead and out to the right, which from the camera behind shows its
+/// length.
+const CARRIED: Vec3 = Vec3::new(-0.15, 0.9, 0.35);
+/// Which way the sword arm's elbow bends through a stroke: out to the right
+/// and down.
+const STROKE_ELBOW: Vec3 = Vec3::new(-1.0, -0.6, -0.2);
+/// Where a hand reaches to take what is slung across the back, from its
+/// own shoulder with +X outward, in arm lengths: up over the shoulder and
+/// behind it.
+const OVER_SHOULDER: Vec3 = Vec3::new(-0.1, 0.55, -0.45);
+/// Where the right hand rests on the hip, from the right shoulder.
+const ON_HIP: Vec3 = Vec3::new(-0.25, -0.85, 0.1);
+/// Which way the elbow points reaching over the shoulder, +X outward.
+const UP_ELBOW: Vec3 = Vec3::new(1.0, 0.8, 0.3);
+
+impl Stroke {
+    pub const ALL: [Stroke; 4] = [
+        Stroke::Forehand,
+        Stroke::Backhand,
+        Stroke::Thrust,
+        Stroke::Behind,
+    ];
+    /// The stretch of `t` the blade cuts through. Before it the arm winds
+    /// up from wherever the gait had it; after it, it goes back there.
+    pub const CUT: [f32; 2] = [0.2, 0.8];
+
+    /// Wound up, at the heart of the blow, and followed through.
+    fn keys(self) -> [Key; 3] {
+        match self {
+            Stroke::Forehand => [
+                key([-0.25, 0.55, -0.1], [-0.45, 0.75, -0.5], -0.35),
+                key([0.05, 0.1, 0.85], [0.1, 0.15, 1.0], 0.0),
+                key([0.5, -0.45, 0.6], [0.6, -0.55, 0.55], 0.4),
+            ],
+            Stroke::Backhand => [
+                key([0.5, -0.45, 0.6], [0.6, -0.55, 0.55], 0.4),
+                key([0.0, 0.15, 0.85], [0.0, 0.3, 1.0], 0.0),
+                key([-0.55, 0.4, 0.35], [-0.75, 0.55, 0.2], -0.35),
+            ],
+            Stroke::Thrust => [
+                key([-0.15, -0.35, -0.1], [0.05, 0.1, 1.0], -0.4),
+                key([0.05, -0.05, 0.95], [0.05, 0.05, 1.0], 0.3),
+                key([0.05, -0.1, 0.8], [0.05, 0.0, 1.0], 0.25),
+            ],
+            Stroke::Behind => [
+                key([0.3, 0.25, 0.6], [0.3, 0.4, 0.85], 0.2),
+                key([-0.7, 0.05, -0.15], [-0.9, 0.2, -0.2], -0.6),
+                key([-0.45, -0.1, -0.7], [-0.2, 0.0, -1.0], -1.0),
+            ],
+        }
+    }
+
+    /// How fully the arm has left the gait `t` through the stroke, where
+    /// the stroke has it, and which way the blade's edge leads.
+    fn at(self, t: f32) -> (f32, Key, Vec3) {
+        let [from, to] = Stroke::CUT;
+        let weight = smooth(t / from).min(smooth((1.0 - t) / (1.0 - to)));
+        let s = smooth((t - from) / (to - from));
+        // The curve through all three keys, and how it turns there.
+        let [a, b, c] = self.keys();
+        let w = [(2.0 * s - 1.0) * (s - 1.0), 4.0 * s * (1.0 - s), s * (2.0 * s - 1.0)];
+        let dw = [4.0 * s - 3.0, 4.0 - 8.0 * s, 4.0 * s - 1.0];
+        let mix = |w: [f32; 3], f: fn(&Key) -> Vec3| f(&a) * w[0] + f(&b) * w[1] + f(&c) * w[2];
+        let blade = mix(w, |k| k.blade).normalize();
+        let turning = mix(dw, |k| k.blade).reject_from_normalized(blade);
+        let edge = if turning.length() > 0.25 {
+            turning.normalize()
+        } else {
+            Vec3::Y.reject_from_normalized(blade).normalize_or(Vec3::Z)
+        };
+        let k = Key {
+            hand: mix(w, |k| k.hand),
+            blade,
+            twist: a.twist * w[0] + b.twist * w[1] + c.twist * w[2],
+        };
+        (weight, k, edge)
+    }
+}
+
+/// Eases `x`, clamped to [0, 1], in and out.
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// How a hand weapon in the right hand of `figure` is turned, in the
+/// world: its first column the way it points, its third the way its edge
+/// leads, the second across its flats.
+pub fn blade(figure: &Figure) -> Mat3 {
+    let carried = CARRIED.normalize();
+    let ahead = Vec3::Z.reject_from_normalized(carried).normalize();
+    let (dir, edge) = match figure.pose.hands {
+        Hands::Stroke { kind, t } => {
+            let (weight, k, edge) = kind.at(t.clamp(0.0, 1.0));
+            (carried.lerp(k.blade, weight).normalize(), ahead.lerp(edge, weight))
+        }
+        _ => (carried, ahead),
+    };
+    let edge = edge
+        .reject_from_normalized(dir)
+        .normalize_or(dir.any_orthonormal_vector());
+    let turn = Mat3::from(toppled(figure).matrix3) * Mat3::from_rotation_y(figure.yaw);
+    turn * Mat3::from_cols(dir, edge.cross(dir), edge)
 }
 
 /// A joint other code may place things at.
@@ -223,6 +396,11 @@ const CHEEK: Vec3 = Vec3::new(-0.05, 0.03, 0.07);
 /// string arm's out to the right and back.
 const BOW_ELBOW: Vec3 = Vec3::new(1.0, -1.0, 0.0);
 const STRING_ELBOW: Vec3 = Vec3::new(-1.0, 0.15, -0.8);
+/// Where the bow hand holds the bow to nock, from its shoulder in arm
+/// lengths: low before the belly, where the string hand reaches it.
+const BOW_LOW: Vec3 = Vec3::new(-0.5, -0.55, 0.75);
+/// How far behind the bow hand the string is nocked.
+const BOW_NOCK: f32 = 0.054;
 
 /// How many stride cycles cover a metre for `character` at `speed`, so the
 /// planted foot keeps pace with the ground.
@@ -962,10 +1140,16 @@ impl Figures {
                 rest + (t - self.reference[j].1) * ratio,
             );
         }
-        if pose.aim > 0.0
-            && let Some(rig) = self.rig
-        {
-            self.draw_bow(rig, &mut out, pose.aim.min(1.0));
+        if let Some(rig) = self.rig {
+            let unit = |x: f32| x.clamp(0.0, 1.0);
+            match pose.hands {
+                Hands::Free => {}
+                Hands::Sheath { at, t } => self.sheath(rig, &mut out, at, unit(t)),
+                Hands::Bow { raise, pull, fetch } => {
+                    self.draw_bow(rig, &mut out, unit(raise), unit(pull), unit(fetch));
+                }
+                Hands::Stroke { kind, t } => self.stroke(rig, &mut out, kind, unit(t)),
+            }
         }
         out
     }
@@ -1028,32 +1212,84 @@ impl Figures {
         self.turn(locals, arm.lower, arc(wrist - elbow, want_wrist - elbow));
     }
 
-    /// Blends the upper body toward full draw by `aim`: the chest turned
-    /// side-on, the head still ahead, the bow arm straight out at shoulder
-    /// height, and the string hand at the cheek.
-    fn draw_bow(&self, rig: Rig, locals: &mut [(Quat, Vec3); JOINTS], aim: f32) {
+    /// Where joint `j` is in the figure's frame on `locals`.
+    fn at(&self, locals: &[(Quat, Vec3); JOINTS], j: usize) -> Vec3 {
+        self.posed(locals, Affine3A::IDENTITY)[j].translation.into()
+    }
+
+    /// How long `arm` is from shoulder to wrist on `locals`.
+    fn length(&self, locals: &[(Quat, Vec3); JOINTS], arm: Arm) -> f32 {
+        let posed = self.posed(locals, Affine3A::IDENTITY);
+        let p = |j: usize| Vec3::from(posed[j].translation);
+        p(arm.upper).distance(p(arm.lower)) + p(arm.lower).distance(p(arm.hand))
+    }
+
+    /// Turns `joints` of `locals` `by` of the way to how `to` has them.
+    fn blend(locals: &mut [(Quat, Vec3); JOINTS], to: &[(Quat, Vec3); JOINTS], joints: &[usize], by: f32) {
+        if by <= 0.0 {
+            return;
+        }
+        for &j in joints {
+            locals[j].0 = locals[j].0.slerp(to[j].0, by);
+        }
+    }
+
+    /// Takes a hand `t` of the way from the gait to what is carried at
+    /// `sling`.
+    fn sheath(&self, rig: Rig, locals: &mut [(Quat, Vec3); JOINTS], sling: Sling, t: f32) {
+        let right = Vec3::new(-1.0, 1.0, 1.0);
+        let (arm, spot, pole) = match sling {
+            Sling::RightShoulder => (rig.right, OVER_SHOULDER * right, UP_ELBOW * right),
+            Sling::LeftShoulder => (rig.left, OVER_SHOULDER, UP_ELBOW),
+            Sling::Hip => (rig.right, ON_HIP, STROKE_ELBOW),
+        };
+        let mut full = *locals;
+        let target = self.at(locals, arm.upper) + spot * self.length(locals, arm);
+        self.reach(&mut full, arm, target, pole);
+        Self::blend(locals, &full, &[arm.upper, arm.lower], smooth(t));
+    }
+
+    /// Sets the upper body for a bow: the chest turned side-on and the bow
+    /// arm out by `raise`, the string hand at the nock, the cheek, or the
+    /// quiver as `pull` and `fetch` say.
+    fn draw_bow(&self, rig: Rig, locals: &mut [(Quat, Vec3); JOINTS], raise: f32, pull: f32, fetch: f32) {
+        let mut low = *locals;
+        let length = self.length(locals, rig.left);
+        self.reach(&mut low, rig.left, self.at(locals, rig.left.upper) + BOW_LOW * length, BOW_ELBOW);
         let mut full = *locals;
         self.turn(&mut full, rig.chest, Quat::from_rotation_y(DRAW_TWIST));
         self.turn(&mut full, rig.neck, Quat::from_rotation_y(-DRAW_TWIST));
-        let posed = self.posed(&full, Affine3A::IDENTITY);
-        let shoulder = Vec3::from(posed[rig.left.upper].translation);
-        let length = Vec3::from(posed[rig.left.lower].translation).distance(shoulder)
-            + Vec3::from(posed[rig.left.hand].translation)
-                .distance(posed[rig.left.lower].translation.into());
-        let bow = shoulder + BOW_ARM.normalize() * length;
-        self.reach(&mut full, rig.left, bow, BOW_ELBOW);
-        let cheek = Vec3::from(posed[rig.head].translation) + CHEEK;
-        self.reach(&mut full, rig.right, cheek, STRING_ELBOW);
-        for j in [
-            rig.chest,
-            rig.neck,
-            rig.left.upper,
-            rig.left.lower,
-            rig.right.upper,
-            rig.right.lower,
-        ] {
-            locals[j].0 = locals[j].0.slerp(full[j].0, aim);
+        let out = self.at(&full, rig.left.upper) + BOW_ARM.normalize() * length;
+        self.reach(&mut full, rig.left, out, BOW_ELBOW);
+        let bow_arm = [rig.chest, rig.neck, rig.left.upper, rig.left.lower];
+        if raise <= BOW_READY {
+            Self::blend(locals, &low, &bow_arm, raise / BOW_READY);
+        } else {
+            Self::blend(&mut low, &full, &bow_arm, (raise - BOW_READY) / (1.0 - BOW_READY));
+            Self::blend(locals, &low, &bow_arm, 1.0);
         }
+
+        let right = Vec3::new(-1.0, 1.0, 1.0);
+        let nock = self.at(locals, rig.left.hand) - Vec3::Z * BOW_NOCK;
+        let cheek = self.at(locals, rig.head) + CHEEK;
+        let quiver = self.at(locals, rig.right.upper) + OVER_SHOULDER * right * self.length(locals, rig.right);
+        let mut full = *locals;
+        let target = nock.lerp(cheek, pull).lerp(quiver, fetch);
+        self.reach(&mut full, rig.right, target, STRING_ELBOW.lerp(UP_ELBOW * right, fetch));
+        let on = (raise / BOW_READY).max(fetch).min(1.0);
+        Self::blend(locals, &full, &[rig.right.upper, rig.right.lower], on);
+    }
+
+    /// Sets the chest and sword arm `t` of the way through `kind`, the head
+    /// kept partly toward ahead.
+    fn stroke(&self, rig: Rig, locals: &mut [(Quat, Vec3); JOINTS], kind: Stroke, t: f32) {
+        let (weight, k, _) = kind.at(t);
+        let mut full = *locals;
+        self.turn(&mut full, rig.chest, Quat::from_rotation_y(k.twist));
+        self.turn(&mut full, rig.neck, Quat::from_rotation_y(-k.twist * 0.5));
+        let target = self.at(&full, rig.right.upper) + k.hand * self.length(&full, rig.right);
+        self.reach(&mut full, rig.right, target, STROKE_ELBOW);
+        Self::blend(locals, &full, &[rig.chest, rig.neck, rig.right.upper, rig.right.lower], weight);
     }
 
     /// Each joint's transform in the world for `figure`.
@@ -1204,6 +1440,29 @@ mod tests {
         }
     }
 
+    fn holding(hands: Hands, pose: Pose) -> Pose {
+        Pose { hands, ..pose }
+    }
+
+    /// The arms in a spread of everything they do.
+    fn every_hands() -> Vec<Hands> {
+        let mut out = vec![Hands::Free];
+        for t in [0.3, 1.0] {
+            for at in [Sling::RightShoulder, Sling::LeftShoulder, Sling::Hip] {
+                out.push(Hands::Sheath { at, t });
+            }
+        }
+        for (raise, pull, fetch) in [(0.0, 0.0, 0.0), (0.3, 0.1, 0.0), (1.0, 1.0, 0.0), (1.0, 0.0, 1.0), (0.5, 0.5, 0.5)] {
+            out.push(Hands::Bow { raise, pull, fetch });
+        }
+        for kind in Stroke::ALL {
+            for t in [0.1, 0.25, 0.5, 0.7, 0.9] {
+                out.push(Hands::Stroke { kind, t });
+            }
+        }
+        out
+    }
+
     fn phases() -> impl Iterator<Item = f32> {
         (0..40).map(|i| i as f32 / 40.0)
     }
@@ -1225,10 +1484,10 @@ mod tests {
                 .flat_map(|p| [walking(p, 1.4), walking(p, 4.0), walking(p, 7.0)])
                 .chain([0.0, 0.5, 1.0].map(|t| Pose {
                     air: t,
-                    aim: t,
                     fallen: t,
                     ..Pose::default()
-                }));
+                }))
+                .chain(every_hands().into_iter().map(|h| holding(h, walking(0.2, 3.0))));
             for pose in poses {
                 for yaw in [0.0, 1.0, -2.5] {
                     for outfit in worn(c) {
@@ -1668,7 +1927,7 @@ mod tests {
                 let at = |k: usize| m.body(c).inverse_bind[k].inverse().translation;
                 at(j).distance(at(p))
             };
-            for pose in [
+            let poses = [
                 Pose::default(),
                 walking(0.3, 1.5),
                 walking(0.7, 3.6),
@@ -1677,15 +1936,10 @@ mod tests {
                     speed: 4.0,
                     ..Pose::default()
                 },
-                Pose {
-                    aim: 1.0,
-                    ..walking(0.4, 2.0)
-                },
-                Pose {
-                    aim: 0.5,
-                    ..Pose::default()
-                },
-            ] {
+            ]
+            .into_iter()
+            .chain(every_hands().into_iter().map(|h| holding(h, walking(0.4, 2.0))));
+            for pose in poses {
                 let f = figure(c, Vec3::ZERO, 1.0, pose);
                 // A root's children move freely: the pelvis bobs.
                 let held = |j: usize| m.parents[j].is_some_and(|p| m.parents[p].is_some());
@@ -1715,8 +1969,17 @@ mod tests {
         }
     }
 
-    fn drawing(aim: f32, pose: Pose) -> Pose {
-        Pose { aim, ..pose }
+    fn bow(raise: f32, pull: f32, fetch: f32) -> Hands {
+        Hands::Bow { raise, pull, fetch }
+    }
+
+    /// Where `j` of a `c` facing `yaw` is, with its arms at `hands` over
+    /// `gait`, in its own frame: +Z ahead, +X its left.
+    fn own(c: Character, yaw: f32, gait: Pose, hands: Hands, j: Joint) -> Vec3 {
+        let feet = Vec3::new(1.0, 0.0, -2.0);
+        let f = figure(c, feet, yaw, holding(hands, gait));
+        let p = Vec3::from(joint(&f, j).unwrap().translation) - feet;
+        Quat::from_rotation_y(-yaw) * p
     }
 
     #[test]
@@ -1724,54 +1987,127 @@ mod tests {
         for c in Character::HUMANS {
             for yaw in [0.0, 2.0] {
                 for gait in [Pose::default(), walking(0.3, 2.0)] {
-                    let at = |aim: f32, j: Joint| -> Vec3 {
-                        let f = figure(c, Vec3::new(1.0, 0.0, -2.0), yaw, drawing(aim, gait));
-                        joint(&f, j).unwrap().translation.into()
-                    };
-                    let feet = Vec3::new(1.0, 0.0, -2.0);
-                    let ahead = |p: Vec3| (p - feet).dot(facing(yaw));
-                    let (rest, drawn) = (at(0.0, Joint::LeftHand), at(1.0, Joint::LeftHand));
+                    let at = |h: Hands, j: Joint| own(c, yaw, gait, h, j);
+                    let (rest, drawn) = (at(Hands::Free, Joint::LeftHand), at(bow(1.0, 1.0, 0.0), Joint::LeftHand));
                     assert!(
-                        ahead(drawn) > ahead(rest) + 0.12 && ahead(drawn) > 0.18,
+                        drawn.z > rest.z + 0.12 && drawn.z > 0.18,
                         "{c:?} bow hand {} ahead, was {}",
-                        ahead(drawn),
-                        ahead(rest)
+                        drawn.z,
+                        rest.z
                     );
-                    let head = at(1.0, Joint::Head).y;
+                    let head = at(bow(1.0, 1.0, 0.0), Joint::Head).y;
                     assert!(
                         drawn.y > rest.y + 0.15 && drawn.y < head,
                         "{c:?} bow hand raised to {} from {}, under the head at {head}",
                         drawn.y,
                         rest.y
                     );
-                    let face = |aim: f32| at(aim, Joint::RightHand).distance(at(aim, Joint::Head));
+                    let face = |h: Hands| at(h, Joint::RightHand).distance(at(h, Joint::Head));
                     assert!(
-                        face(1.0) < 0.12 && face(1.0) < face(0.0) - 0.1,
+                        face(bow(1.0, 1.0, 0.0)) < 0.12 && face(bow(1.0, 1.0, 0.0)) < face(Hands::Free) - 0.1,
                         "{c:?} string hand {} from the head, was {}",
-                        face(1.0),
-                        face(0.0)
+                        face(bow(1.0, 1.0, 0.0)),
+                        face(Hands::Free)
                     );
+                    let ready = bow(BOW_READY, 0.0, 0.0);
+                    let nocked = at(ready, Joint::RightHand).distance(at(ready, Joint::LeftHand));
+                    assert!(nocked < 0.1, "{c:?} the string hand nocks at the bow, {nocked} off");
                 }
             }
         }
     }
 
     #[test]
-    fn drawing_moves_only_the_upper_body_and_no_draw_changes_nothing() {
+    fn fetching_an_arrow_takes_the_string_hand_up_behind_the_right_shoulder() {
+        for c in Character::HUMANS {
+            let at = |h: Hands, j: Joint| own(c, 0.7, walking(0.3, 2.0), h, j);
+            let hand = at(bow(1.0, 1.0, 1.0), Joint::RightHand);
+            let chest = at(Hands::Free, Joint::Chest);
+            let head = at(Hands::Free, Joint::Head);
+            assert!(hand.x < chest.x, "{c:?} on the right: {hand} by the chest at {chest}");
+            assert!(hand.z < chest.z, "{c:?} behind: {hand} by the chest at {chest}");
+            assert!(hand.y > (chest.y + head.y) / 2.0, "{c:?} over the shoulder: {hand}, the head at {head}");
+        }
+    }
+
+    #[test]
+    fn taking_a_slung_weapon_reaches_over_the_shoulder_on_its_side() {
+        for c in Character::HUMANS {
+            let at = |h: Hands, j: Joint| own(c, -1.0, Pose::default(), h, j);
+            let chest = at(Hands::Free, Joint::Chest);
+            for (sling, hand, side) in [(Sling::RightShoulder, Joint::RightHand, -1.0), (Sling::LeftShoulder, Joint::LeftHand, 1.0)] {
+                let p = at(Hands::Sheath { at: sling, t: 1.0 }, hand);
+                assert!(p.y > chest.y && p.z < chest.z && (p.x - chest.x) * side > 0.0, "{c:?} {sling:?} hand at {p}");
+            }
+            let hip = at(Hands::Sheath { at: Sling::Hip, t: 1.0 }, Joint::RightHand);
+            assert!(hip.y < at(Hands::Free, Joint::Hips).y + 0.1 && hip.x < 0.0, "{c:?} hand on the hip at {hip}");
+        }
+    }
+
+    #[test]
+    fn strokes_start_and_end_in_the_gait_and_a_lowered_bow_leaves_the_hands_free() {
         let m = figures();
         for c in Character::HUMANS {
             let gait = walking(0.6, 2.5);
             let still = m.palette(&figure(c, Vec3::ZERO, 0.8, gait));
-            let unset = m.palette(&figure(c, Vec3::ZERO, 0.8, drawing(-0.5, gait)));
-            assert_eq!(still, unset, "nothing below zero");
-            let drawn = m.palette(&figure(c, Vec3::ZERO, 0.8, drawing(1.0, gait)));
-            for leg in ["thigh_l", "calf_r", "foot_l", "ball_r", "pelvis"] {
-                let j = joint_index(leg);
-                assert_eq!(still[j], drawn[j], "{c:?} {leg} keeps the gait");
+            let with = |h: Hands| m.palette(&figure(c, Vec3::ZERO, 0.8, holding(h, gait)));
+            for kind in Stroke::ALL {
+                for t in [0.0, 1.0] {
+                    assert_eq!(still, with(Hands::Stroke { kind, t }), "{c:?} {kind:?} at {t}");
+                }
             }
-            let hand = joint_index("hand_r");
-            assert_ne!(still[hand], drawn[hand]);
+            assert_eq!(still, with(bow(0.0, 0.0, 0.0)), "{c:?} bow carried");
+            assert_eq!(still, with(Hands::Sheath { at: Sling::Hip, t: 0.0 }), "{c:?} not yet reaching");
         }
+    }
+
+    #[test]
+    fn the_arms_move_only_the_upper_body() {
+        let m = figures();
+        for c in Character::HUMANS {
+            let gait = walking(0.6, 2.5);
+            let still = m.palette(&figure(c, Vec3::ZERO, 0.8, gait));
+            for h in every_hands().into_iter().filter(|&h| h != Hands::Free) {
+                let moved = m.palette(&figure(c, Vec3::ZERO, 0.8, holding(h, gait)));
+                for leg in ["thigh_l", "calf_r", "foot_l", "ball_r", "pelvis"] {
+                    let j = joint_index(leg);
+                    assert_eq!(still[j], moved[j], "{c:?} {leg} keeps the gait in {h:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_stroke_carries_the_hand_its_own_way() {
+        for c in Character::HUMANS {
+            for gait in [Pose::default(), walking(0.3, 3.0)] {
+                let hand = |kind: Stroke, t: f32| own(c, 2.0, gait, Hands::Stroke { kind, t }, Joint::RightHand);
+                let [wound, done] = Stroke::CUT;
+                let (f0, f1) = (hand(Stroke::Forehand, wound), hand(Stroke::Forehand, done));
+                assert!(f0.y > f1.y + 0.15 && f0.x < f1.x, "{c:?} forehand high right {f0} to low left {f1}");
+                let (b0, b1) = (hand(Stroke::Backhand, wound), hand(Stroke::Backhand, done));
+                assert!(b0.y + 0.15 < b1.y && b0.x > b1.x, "{c:?} backhand low left {b0} to high right {b1}");
+                let (t0, t1) = (hand(Stroke::Thrust, wound), hand(Stroke::Thrust, 0.5));
+                assert!(t1.z > t0.z + 0.2, "{c:?} thrust drives from {t0} out to {t1}");
+                let chest = own(c, 2.0, gait, Hands::Stroke { kind: Stroke::Behind, t: 0.5 }, Joint::Chest);
+                let mid = hand(Stroke::Behind, 0.5);
+                assert!(mid.z < chest.z, "{c:?} cutting behind, the hand {mid} is behind the chest {chest}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_blade_is_turned_by_a_true_frame_and_points_behind_for_a_cut_behind() {
+        for kind in Stroke::ALL {
+            for t in [0.0, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0] {
+                let f = figure(Character::Man, Vec3::ZERO, 1.3, holding(Hands::Stroke { kind, t }, Pose::default()));
+                let m = blade(&f);
+                assert!((m.determinant() - 1.0).abs() < 1e-3, "{kind:?} at {t}: {m}");
+                assert!((m.transpose() * m).abs_diff_eq(Mat3::IDENTITY, 1e-3), "{kind:?} at {t}: {m}");
+            }
+        }
+        let behind = blade(&figure(Character::Woman, Vec3::ZERO, 1.3, holding(Hands::Stroke { kind: Stroke::Behind, t: 0.7 }, Pose::default())));
+        assert!(behind.x_axis.dot(facing(1.3)) < -0.3, "{behind}");
     }
 
     /// Every vertex of an animal where the GPU would put it.

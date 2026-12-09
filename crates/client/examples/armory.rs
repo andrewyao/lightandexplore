@@ -21,7 +21,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::path::PathBuf;
 
 use client::draw::{class_color, follow, held};
-use engine::figure::{Character, Figure, Outfit, Pose};
+use engine::figure::{Character, Figure, Hands, Outfit, Pose};
 use engine::{Environment, Instance, Offscreen, SceneDraw, View, write_png};
 use game::item::{Base, Grade};
 use game::stats::Class;
@@ -110,6 +110,10 @@ const KITS: [Kit; 11] = [
     kit(Base::FlameThrower),
     kit(Base::ArcGun),
 ];
+
+fn at_draw(pull: f32) -> Hands {
+    Hands::Bow { raise: 1.0, pull, fetch: 0.0 }
+}
 
 fn hero(i: usize, kit: Kit, pose: Pose) -> Figure {
     let class = Class::ALL.into_iter().find(|c| kit.weapon.usable_by(*c)).unwrap_or(Class::Fighter);
@@ -244,10 +248,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let aims = [0.0, 0.5, 1.0];
     let mut drawn = Sheet::new(aims.len() + 1, 1);
     for (col, &aim) in aims.iter().enumerate() {
-        let f = hero(i, bow, Pose { aim, ..Pose::default() });
+        let f = hero(i, bow, Pose { hands: at_draw(aim), ..Pose::default() });
         drawn.put(col, &stage.close(f, bow, None, -FRAC_PI_2));
     }
-    let f = hero(i, bow, Pose { aim: 1.0, ..Pose::default() });
+    let f = hero(i, bow, Pose { hands: at_draw(1.0), ..Pose::default() });
     drawn.put(aims.len(), &stage.follow(f, bow, None));
     drawn.write(dir.join("bow.png"))?;
     Ok(())

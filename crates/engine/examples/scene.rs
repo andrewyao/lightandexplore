@@ -8,7 +8,7 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_6, PI};
 use std::path::{Path, PathBuf};
 
-use engine::figure::{Character, Figure, Outfit, Pose};
+use engine::figure::{Character, Figure, Hands, Outfit, Pose};
 use engine::{Environment, Grade, Instance, Offscreen, OrbitCamera, SceneDraw, Shape, Wedge, write_png};
 use glam::Vec3;
 
@@ -120,7 +120,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Pose::default()
         },
         Pose {
-            aim: 1.0,
+            hands: Hands::Bow {
+                raise: 1.0,
+                pull: 1.0,
+                fetch: 0.0,
+            },
             ..moving(0.6, 1.2)
         },
     ];

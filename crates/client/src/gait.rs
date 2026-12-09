@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use engine::figure::{Character, Pose, cycles_per_metre};
+use engine::figure::{Character, Hands, Pose, cycles_per_metre};
 use game::beast::Species;
 use game::world::Map;
 use game::{ActorId, ActorState, Look, Vec2};
@@ -128,7 +128,7 @@ impl Gaits {
             speed: g.speed,
             air: g.air,
             clock: g.clock,
-            aim: 0.0,
+            hands: Hands::Free,
             fallen: g.fall * g.fall,
         })
     }
