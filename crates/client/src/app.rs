@@ -279,8 +279,8 @@ fn Home(pending: Option<String>) -> impl IntoView {
                     Some(s) => view! {
                         <p class="saved" data-testid="saved-hero">
                             {format!(
-                                "Welcome back: level {} {}, {} gold, last at town {}.",
-                                s.level, s.class.name(), s.pack.gold, s.town + 1,
+                                "Welcome back: level {} {}, {} gold, last at town {}, gates open to town {} in any room.",
+                                s.level, s.class.name(), s.pack.gold, s.town + 1, s.furthest.max(s.town) + 1,
                             )}
                             <button class="small" on:click=move |_| {
                                 store::forget_hero(&name.get_untracked());

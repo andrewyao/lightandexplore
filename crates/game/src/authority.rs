@@ -277,8 +277,12 @@ impl Room {
         let save = save
             .and_then(CharacterSave::sanitized)
             .unwrap_or_else(|| CharacterSave::new(hero.class, hero.female));
-        let town = if save.world == seed {
-            save.town.min(self.reached)
+        // A hero's progress is its own: the towns it reached in any room
+        // open here too, and it wakes in its own town. One that has never
+        // left the first town starts beside the host instead.
+        self.advance(save.furthest);
+        let town = if save.furthest > 0 {
+            save.town
         } else {
             self.host
                 .and_then(|h| self.actors.get(&h))
@@ -387,6 +391,7 @@ impl Room {
             pack: save.pack.clone(),
             derived: Default::default(),
             saved_town: town,
+            furthest: save.furthest.max(town),
             brain: Brain::default(),
             home,
         };
@@ -1433,7 +1438,10 @@ impl Room {
             }
         }
         for (id, town, human, pos) in saved {
-            self.with_hero(id, |h| h.saved_town = town);
+            self.with_hero(id, |h| {
+                h.saved_town = town;
+                h.furthest = h.furthest.max(town);
+            });
             if let Some(a) = self.actors.get_mut(&id) {
                 a.hp = a.max_hp();
                 a.blood = a.max_blood();
@@ -1800,8 +1808,8 @@ impl Room {
             gear: h.gear.clone(),
             pack: h.pack.clone(),
             companions,
-            world: self.map.as_ref().map_or(0, |m| m.seed),
             town: h.saved_town,
+            furthest: h.furthest,
         })
     }
 

@@ -947,6 +947,40 @@ fn a_room_takes_the_furthest_progress_any_joiner_brings() {
 }
 
 #[test]
+fn a_hero_opens_the_towns_it_reached_in_another_room() {
+    let mut save = CharacterSave::new(Class::Fighter, false);
+    save.town = 2;
+    save.furthest = 3;
+    let mut room = Room::new(21);
+    room.join(
+        ConnId(1),
+        &wire::encode(&ClientMsg::Hello {
+            name: "Ann".into(),
+            hero: NewHero {
+                class: Class::Fighter,
+                female: false,
+            },
+            save: Some(save),
+            world: None,
+            resume: None,
+        }),
+    )
+    .expect("joins");
+    let a = room.host.expect("host");
+    assert_eq!(room.reached, 3);
+    assert!((1..=3).all(|t| room.map().gate_open(t)));
+    assert!(!room.map().gate_open(4));
+    let town = room.map().route.towns[2];
+    assert!(room.actors[&a].body.pos.distance(town) < 8.0, "it wakes in its own town");
+
+    // Saving at an earlier town keeps the furthest one.
+    room.place(a, room.map().route.towns[1]);
+    ticks(&mut room, 2);
+    let back = room.save_of(a).expect("a save");
+    assert_eq!((back.town, back.furthest), (1, 3));
+}
+
+#[test]
 fn an_accepted_player_travels_to_the_host() {
     let mut room = Room::new(12);
     let host = join(&mut room, 1, "Ann", Class::Fighter);

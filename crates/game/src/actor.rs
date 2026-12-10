@@ -65,6 +65,8 @@ pub(crate) struct Hero {
     pub pack: Pack,
     pub derived: Derived,
     pub saved_town: u16,
+    /// The furthest town it has reached in any room.
+    pub furthest: u16,
     pub brain: Brain,
     /// A wild bot's spawn, so it does not spawn twice.
     pub home: Option<(ChunkKey, u8)>,

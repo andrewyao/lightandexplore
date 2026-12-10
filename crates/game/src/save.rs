@@ -34,9 +34,12 @@ pub struct CharacterSave {
     pub gear: Equipment,
     pub pack: Pack,
     pub companions: Vec<Companion>,
-    /// The world seed its saved town belongs to.
-    pub world: u64,
+    /// The town it last saved at, where it wakes in any room.
     pub town: u16,
+    /// The furthest town it has reached in any room. Its gates open for it
+    /// in every room.
+    #[serde(default)]
+    pub furthest: u16,
 }
 
 impl CharacterSave {
@@ -51,8 +54,8 @@ impl CharacterSave {
             gear: crate::item::starter(class),
             pack: Pack::default(),
             companions: Vec::new(),
-            world: 0,
             town: 0,
+            furthest: 0,
         }
     }
 
@@ -103,6 +106,7 @@ impl CharacterSave {
                 && gear_ok(&c.gear, c.class, c.level)
         });
         self.town = self.town.min(MAX_TOWNS as u16 - 1);
+        self.furthest = self.furthest.clamp(self.town, MAX_TOWNS as u16 - 1);
         Some(self)
     }
 }
@@ -135,6 +139,17 @@ pub fn clean_name(raw: &str) -> String {
 mod tests {
     use super::*;
     use crate::item::{Affix, Base, Item, Stat};
+
+    #[test]
+    fn a_save_from_before_furthest_reached_its_own_town() {
+        let mut old = serde_json::to_value(CharacterSave::new(Class::Archer, true)).expect("json");
+        let o = old.as_object_mut().expect("object");
+        o.remove("furthest");
+        o.insert("world".into(), 77.into());
+        o.insert("town".into(), 4.into());
+        let s: CharacterSave = serde_json::from_value(old).expect("an old save loads");
+        assert_eq!(s.sanitized().map(|s| (s.town, s.furthest)), Some((4, 4)));
+    }
 
     #[test]
     fn a_new_save_survives_sanitizing_unchanged() {
