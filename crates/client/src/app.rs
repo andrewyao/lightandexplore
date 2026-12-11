@@ -1026,6 +1026,7 @@ fn Waystone(sv: Sv, ui: Ui) -> impl IntoView {
         sv.with_value(|sh| sh.borrow().act(Action::Travel(to)));
         ui.panel.set(Panel::None);
     };
+    let retrain = move |c: Class| sv.with_value(|sh| sh.borrow().act(Action::Retrain(c)));
     let stops = sv.with_value(|sh| {
         sh.borrow()
             .session
@@ -1043,6 +1044,15 @@ fn Waystone(sv: Sv, ui: Ui) -> impl IntoView {
                     <button class="small" on:click=move |_| travel(to)>"Travel"</button>
                 </div>
             }).collect_view()}
+            <h3>"Change class"</h3>
+            <p class="note">"Keep your level. Your attributes start over and every earned point comes back to spend. Gear your new class can't use goes to your pack."</p>
+            {move || ui.sheet.get().map(|s| Class::ALL.into_iter().filter(|&c| c != s.class).map(|c| view! {
+                <div class="row">
+                    <span class="crest small" style=crest_style(c)>{icon(icons::class(c))}</span>
+                    <span class="label wide">{c.name()}</span>
+                    <button class="small" on:click=move |_| retrain(c)>"Become"</button>
+                </div>
+            }).collect_view())}
         </Pane>
     }
 }
@@ -1197,7 +1207,7 @@ fn Help(ui: Ui) -> impl IntoView {
                 <li><b>"U"</b>" undo your last equip, unequip, discard, sale, purchase, spent point, or health or blood draught, until anything else changes your gear or purse."</li>
                 <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, waystones, and wandering heroes who may join you."</li>
                 <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"O"</b>" sound and music, "<b>"M"</b>" music on or off, "<b>"Esc"</b>" close."</li>
-                <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there, and its waystone takes you to any other town whose gate stands open."</li>
+                <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there, and its waystone takes you to any other town whose gate stands open, or lets you change class."</li>
                 <li>"Fall and an ally can revive you within 20 s. Otherwise you wake in your last town, a little poorer."</li>
                 <li>"Mechanics mine ore and chop wood, then forge at a town anvil: heat, hammer, quench. Time each strike. Rare ore makes railguns and rocket launchers, and the anvil enhances any weapon up to +10."</li>
             </ul>

@@ -36,7 +36,7 @@ impl Interact {
             Interact::Use { label, .. } => format!("F: {label}"),
             Interact::Shop => "F: trade with the merchant".into(),
             Interact::Forge => "F: forge at the anvil".into(),
-            Interact::Waystone => "F: travel from the waystone".into(),
+            Interact::Waystone => "F: use the waystone".into(),
         }
     }
 }

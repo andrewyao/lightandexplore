@@ -695,6 +695,7 @@ impl Room {
             Action::Join(who) => self.join_player(id, who),
             Action::Undo => self.undo(id),
             Action::Travel(to) => self.travel(id, pos, to),
+            Action::Retrain(class) => self.retrain(id, pos, class),
         }
     }
 
@@ -1174,6 +1175,55 @@ impl Room {
         let pos = self.bring_to_town(id, to);
         self.events.push((pos, Event::Respawned { who: id }));
         self.note(id, format!("You travel to town {}.", to + 1));
+    }
+
+    /// In an open town, `id` becomes a `class` of the same level: its
+    /// attributes start over from that class's, every earned point back to
+    /// spend. Worn gear the class can't use goes to the pack, and a hero with
+    /// no weapon it can use gets the class's starting one.
+    fn retrain(&mut self, id: ActorId, pos: Vec2, class: Class) {
+        if self.in_town(pos).is_none() {
+            return self.note(id, "Change class in a town.");
+        }
+        let mut said = None;
+        self.with_hero(id, |h| {
+            if h.class == class {
+                return;
+            }
+            let unfit: Vec<Slot> =
+                h.gear.iter().filter(|(_, i)| !i.base.usable_by(class)).map(|(s, _)| *s).collect();
+            if h.pack.items.len() + unfit.len() > crate::item::BACKPACK {
+                said = Some(format!("Make room in your pack for {} worn items first.", unfit.len()));
+                return;
+            }
+            for s in unfit {
+                if let Some(item) = h.gear.take(s) {
+                    h.pack.items.push(item);
+                }
+            }
+            let armed = h.gear.get(Slot::MainHand).is_some()
+                || h.pack.items.iter().any(|i| i.base.is_weapon() && i.base.usable_by(class));
+            if !armed && let Some(weapon) = crate::item::starter(class).take(Slot::MainHand) {
+                h.gear.put(Slot::MainHand, weapon);
+            }
+            let gained = u16::from(h.level) - 1;
+            h.class = class;
+            h.base = class.base().plus(class.growth(), gained);
+            h.points = gained * POINTS_PER_LEVEL;
+            h.refresh();
+            said = Some(format!(
+                "You are now a {}. Spend your {} points in the Hero panel (I).",
+                class.name(),
+                h.points
+            ));
+        });
+        if let Some(text) = said {
+            self.note(id, text);
+        }
+        if let Some(a) = self.actors.get_mut(&id) {
+            a.hp = a.hp.min(a.max_hp());
+            a.blood = a.blood.min(a.max_blood());
+        }
     }
 
     /// Stands `who` 2 to 5 meters round town `town`'s centre, its companions

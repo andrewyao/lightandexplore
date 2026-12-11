@@ -1478,3 +1478,54 @@ fn a_hero_outside_every_town_cannot_travel() {
     act(&mut room, 1, Action::Travel(1));
     assert_eq!(room.actors[&a].body.pos, far);
 }
+
+#[test]
+fn a_fighter_retrains_as_an_archer_in_town_with_every_point_back() {
+    let (mut room, a) = at_waystone(1);
+    room.with_hero(a, |h| {
+        h.level = 6;
+        h.base = Class::Fighter.base().plus(Class::Fighter.growth(), 5);
+        h.points = 3;
+        h.refresh();
+    });
+    act(&mut room, 1, Action::Retrain(Class::Archer));
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.class, Class::Archer);
+    assert_eq!(h.base, Class::Archer.base().plus(Class::Archer.growth(), 5));
+    assert_eq!(h.points, 5 * POINTS_PER_LEVEL);
+    assert!(h.gear.iter().all(|(_, i)| i.base.usable_by(Class::Archer)));
+    assert_eq!(h.gear.weapon_kind(), Some(Base::Bow));
+    assert!(h.pack.items.iter().any(|i| i.base == Base::Sword));
+    assert!(h.pack.items.iter().any(|i| i.base == Base::Shield));
+    let save = CharacterSave {
+        class: h.class,
+        level: h.level,
+        base: h.base,
+        points: h.points,
+        gear: h.gear.clone(),
+        pack: h.pack.clone(),
+        ..CharacterSave::new(Class::Archer, false)
+    };
+    assert!(save.sanitized().is_some(), "a retrained hero's save loads");
+}
+
+#[test]
+fn a_hero_outside_every_town_cannot_retrain() {
+    let (mut room, a) = at_waystone(1);
+    room.place(a, Vec2::new(200.0, 200.0));
+    room.tick();
+    act(&mut room, 1, Action::Retrain(Class::Healer));
+    assert_eq!(room.actors[&a].hero().expect("hero").class, Class::Fighter);
+}
+
+#[test]
+fn a_hero_whose_pack_cannot_take_its_unfit_gear_keeps_its_class() {
+    let (mut room, a) = at_waystone(1);
+    room.with_hero(a, |h| {
+        h.pack.items = vec![Item::plain(Base::Leather, 1); crate::item::BACKPACK - 1];
+    });
+    act(&mut room, 1, Action::Retrain(Class::Healer));
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.class, Class::Fighter);
+    assert_eq!(h.gear.weapon_kind(), Some(Base::Sword));
+}
