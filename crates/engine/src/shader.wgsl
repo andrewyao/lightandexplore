@@ -955,6 +955,18 @@ fn marking(in: Fan) -> vec4<f32> {
     return vec4<f32>(mix(in.color.rgb, haze, f), alpha);
 }
 
+// One corner of a veil, a triangle given whole in the world: a marking
+// at full strength throughout.
+@vertex
+fn vs_veil(@location(0) world: vec3<f32>, @location(1) color: vec4<f32>) -> Fan {
+    var out: Fan;
+    out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    out.world = world;
+    out.color = color;
+    out.r = 1.0;
+    return out;
+}
+
 // Straight onto an output that the scene is tone mapped into.
 @fragment
 fn fs_wedge(in: Fan) -> @location(0) vec4<f32> {

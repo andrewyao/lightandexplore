@@ -164,6 +164,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let mut gaits = Gaits::default();
         gaits.update(view.me.iter().chain(view.others.iter()), &map, 0.0);
+        // A while on, so a glider has spread its robe.
+        gaits.update(view.me.iter().chain(view.others.iter()), &map, 1000.0);
         let mut painter = Painter::default();
         painter.paint(&view, &gaits, yaw, 0.0, false);
         for (id, land) in painter.land() {
@@ -183,7 +185,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 [
                     follow(me.body, z, yaw, 0.0).view(off.aspect()),
                     View::look(middle - side * 40.0 - ahead * 55.0 + Vec3::Y * 45.0, middle + ahead * 10.0, off.aspect()),
-                    View::look(glider - ahead * 6.0 + side * 2.5 + Vec3::Y * 2.0, glider + Vec3::Y * 1.2 + ahead * 4.0, off.aspect()),
+                    View::look(glider - ahead * 2.2 + side * 0.8 + Vec3::Y * 2.4, glider + Vec3::Y * 0.9, off.aspect()),
                 ]
             }
             None => [

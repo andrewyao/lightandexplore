@@ -59,6 +59,8 @@ struct Globals {
 type GpuInstance = [f32; 20];
 /// Apex and yaw, half angle and radius, then linear colour with alpha.
 type GpuWedge = [f32; 12];
+/// A veil's corner: its position, then linear colour with alpha.
+type GpuVeil = [f32; 7];
 /// `Skeleton` in the shader: the suit colour, then three rows per bone.
 const SKELETON_BYTES: u64 = (16 + JOINTS * 48) as u64;
 
@@ -145,6 +147,7 @@ pub struct Renderer {
     sky: wgpu::RenderPipeline,
     solid: wgpu::RenderPipeline,
     wedge: wgpu::RenderPipeline,
+    veil: wgpu::RenderPipeline,
     figure: wgpu::RenderPipeline,
     figure_shadow: wgpu::RenderPipeline,
     model: wgpu::RenderPipeline,
@@ -171,6 +174,7 @@ pub struct Renderer {
     fan: wgpu::Buffer,
     instances: wgpu::Buffer,
     wedges: wgpu::Buffer,
+    veils: wgpu::Buffer,
     staging: Vec<GpuInstance>,
     /// This frame's figures that fog leaves visible.
     figures: Vec<Figure>,
@@ -636,6 +640,19 @@ impl Renderer {
             None,
             Layer::Marking,
         );
+        let veil_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
+        let veil = pipeline(
+            "veil",
+            "vs_veil",
+            if hdr { "fs_wedge_overlay" } else { "fs_wedge" },
+            &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<GpuVeil>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &veil_attrs,
+            })],
+            None,
+            Layer::Marking,
+        );
 
         let meshes = Shape::ALL.map(|shape| {
             let data = mesh::build(shape);
@@ -721,6 +738,7 @@ impl Renderer {
             sky,
             solid,
             wedge,
+            veil,
             figure,
             figure_shadow,
             model,
@@ -739,6 +757,7 @@ impl Renderer {
             fan,
             instances: vertex_buffer(device, "instances", 256),
             wedges: vertex_buffer(device, "wedges", 256),
+            veils: vertex_buffer(device, "veils", 256),
             staging: Vec::new(),
             figures: Vec::new(),
             terrain: BTreeMap::new(),
@@ -960,6 +979,15 @@ impl Renderer {
             })
             .collect();
         upload(device, queue, &mut self.wedges, "wedges", &wedges);
+        let veils: Vec<GpuVeil> = scene
+            .veils
+            .iter()
+            .flat_map(|v| {
+                let c = linear4([v.color[0], v.color[1], v.color[2]], v.color[3]);
+                v.corners.map(|p| [p.x, p.y, p.z, c[0], c[1], c[2], c[3]])
+            })
+            .collect();
+        upload(device, queue, &mut self.veils, "veils", &veils);
         self.figures.clear();
         let characters = &self.characters;
         self.figures.extend(
@@ -1093,6 +1121,11 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.fan.slice(..));
             pass.set_vertex_buffer(1, self.wedges.slice(..));
             pass.draw(0..FAN_SEGMENTS * 3, 0..wedges.len() as u32);
+        }
+        if !veils.is_empty() {
+            pass.set_pipeline(&self.veil);
+            pass.set_vertex_buffer(0, self.veils.slice(..));
+            pass.draw(0..veils.len() as u32, 0..1);
         }
         drop(pass);
 
@@ -1888,7 +1921,7 @@ mod tests {
     /// GLSL ES 3.00; the native test adapter never takes that path.
     #[test]
     fn every_entry_point_translates_to_glsl_es_300() {
-        for (source, entry_points) in [(SCENE_WGSL, 17), (POST_WGSL, 3), (BLOOM_WGSL, 4)] {
+        for (source, entry_points) in [(SCENE_WGSL, 18), (POST_WGSL, 3), (BLOOM_WGSL, 4)] {
             translates_to_glsl_es_300(source, entry_points);
         }
     }

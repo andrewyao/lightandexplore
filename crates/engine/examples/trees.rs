@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sheet = Vec::new();
     for eye in [Vec3::new(0.0, 3.0, 26.0), Vec3::new(0.0, 30.0, 18.0)] {
         let view = View::look(eye, Vec3::new(0.0, 5.0, 0.0), off.aspect());
-        sheet.extend(off.render(&view, &SceneDraw { instances: &[], models: &models, figures: &[], wedges: &[], lights: &[], env, seconds: 0.0 }));
+        sheet.extend(off.render(&view, &SceneDraw { instances: &[], models: &models, figures: &[], wedges: &[], veils: &[], lights: &[], env, seconds: 0.0 }));
     }
     write_png(std::path::Path::new(&out), [SHOT[0], SHOT[1] * 2], &sheet)?;
     Ok(())

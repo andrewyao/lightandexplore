@@ -190,6 +190,10 @@ pub struct Pose {
     /// `phase` when moving. A body baked without swimming clips keeps to
     /// its land gait.
     pub swim: f32,
+    /// 0 upright, 1 flying a wingsuit: a person lying face down in the
+    /// air, arms spread wide and legs straddled. Bodies without hands
+    /// ignore it.
+    pub glide: f32,
 }
 
 /// What a person's arms are doing.
@@ -379,6 +383,12 @@ pub enum Joint {
     Chest,
     /// Only people.
     Hips,
+    /// Only people: where each arm meets the body.
+    LeftShoulder,
+    RightShoulder,
+    /// Only people: the ankles.
+    LeftFoot,
+    RightFoot,
 }
 
 /// Where `joint` of `figure` is in the world, and how it is turned, if
@@ -391,6 +401,10 @@ pub fn joint(figure: &Figure, joint: Joint) -> Option<Affine3A> {
         (Joint::RightHand, Some(rig)) => rig.right.hand,
         (Joint::Chest, Some(rig)) => rig.chest,
         (Joint::Hips, Some(rig)) => rig.pelvis,
+        (Joint::LeftShoulder, Some(rig)) => rig.left.upper,
+        (Joint::RightShoulder, Some(rig)) => rig.right.upper,
+        (Joint::LeftFoot, Some(rig)) => rig.legs[0].hand,
+        (Joint::RightFoot, Some(rig)) => rig.legs[1].hand,
         (_, None) => return None,
     };
     f.world(figure).get(j).copied()
@@ -401,6 +415,18 @@ pub fn joint(figure: &Figure, joint: Joint) -> Option<Affine3A> {
 pub fn toppled(figure: &Figure) -> Affine3A {
     family(figure.character).map_or(Affine3A::IDENTITY, |f| f.toppled(figure))
 }
+
+/// A flyer pitches forward this far, short of flat so the head rides a
+/// little high, about a point this far above its feet.
+const GLIDE_PITCH: f32 = 1.35;
+const GLIDE_HIPS: f32 = 0.5;
+/// Which way a flyer's left arm and leg reach from the shoulder and hip,
+/// in the standing figure's frame: +Z ahead, +X its left. The right
+/// mirrors them.
+const GLIDE_ARM: Vec3 = Vec3::new(1.0, 0.1, -0.1);
+const GLIDE_LEG: Vec3 = Vec3::new(0.32, -1.0, -0.05);
+/// How far a flyer tips its head back to look ahead.
+const GLIDE_LOOK: f32 = 0.8;
 
 /// How far the chest turns at full draw, side-on to the shot: negative
 /// brings the left shoulder forward.
@@ -638,6 +664,8 @@ struct Rig {
     head: usize,
     left: Arm,
     right: Arm,
+    /// The left leg then the right, each as an arm: thigh, calf, foot.
+    legs: [Arm; 2],
 }
 
 #[derive(Debug)]
@@ -880,11 +908,7 @@ impl Figures {
                 .position(|n| n == name)
                 .ok_or(BadAsset::MissingJoint(name))
         };
-        let arm = |side: &str| -> Result<Arm, BadAsset> {
-            let [upper, lower, hand] = match side {
-                "l" => ["upperarm_l", "lowerarm_l", "hand_l"],
-                _ => ["upperarm_r", "lowerarm_r", "hand_r"],
-            };
+        let limb = |[upper, lower, hand]: [&'static str; 3]| -> Result<Arm, BadAsset> {
             Ok(Arm {
                 upper: find(upper)?,
                 lower: find(lower)?,
@@ -897,8 +921,12 @@ impl Figures {
                 chest: find("spine_03")?,
                 neck: find("neck_01")?,
                 head: find("Head")?,
-                left: arm("l")?,
-                right: arm("r")?,
+                left: limb(["upperarm_l", "lowerarm_l", "hand_l"])?,
+                right: limb(["upperarm_r", "lowerarm_r", "hand_r"])?,
+                legs: [
+                    limb(["thigh_l", "calf_l", "foot_l"])?,
+                    limb(["thigh_r", "calf_r", "foot_r"])?,
+                ],
             })
         } else {
             None
@@ -1138,9 +1166,16 @@ impl Figures {
     /// about its feet, onto its back or side, and raised to rest on the
     /// ground.
     fn toppled(&self, figure: &Figure) -> Affine3A {
+        let turn = Quat::from_rotation_y(figure.yaw);
+        let glide = if self.rig.is_some() { smooth(figure.pose.glide) } else { 0.0 };
+        // A flyer pitches forward about its hips to lie along its flight.
+        let hips = figure.feet + Vec3::Y * (GLIDE_HIPS * figure.scale);
+        let dive = Affine3A::from_translation(hips)
+            * Affine3A::from_quat(turn * Quat::from_rotation_x(glide * GLIDE_PITCH) * turn.inverse())
+            * Affine3A::from_translation(-hips);
         let fallen = figure.pose.fallen.clamp(0.0, 1.0);
         if fallen == 0.0 {
-            return Affine3A::IDENTITY;
+            return dive;
         }
         let body = self.body(figure.character);
         if figure.character == Character::Spider {
@@ -1157,10 +1192,10 @@ impl Figures {
         } else {
             Quat::from_rotation_z(angle)
         };
-        let turn = Quat::from_rotation_y(figure.yaw);
         Affine3A::from_translation(figure.feet + Vec3::Y * (body.lie * figure.scale * fallen))
             * Affine3A::from_quat(turn * tip * turn.inverse())
             * Affine3A::from_translation(-figure.feet)
+            * dive
     }
 
     /// Every vertex of `figure` where the GPU puts it.
@@ -1198,11 +1233,14 @@ impl Figures {
 
     /// Each joint's local rotation and translation on `body` in `pose`.
     fn locals(&self, body: &Body, pose: Pose) -> [(Quat, Vec3); JOINTS] {
-        let swim = if self.swim.is_some() { pose.swim.clamp(0.0, 1.0) } else { 0.0 };
-        let air = pose.air.clamp(0.0, 1.0) * (1.0 - swim);
+        // A flyer holds still: the gait gives way to standing at rest.
+        let glide = if self.rig.is_some() { smooth(pose.glide) } else { 0.0 };
+        let swim = if self.swim.is_some() { pose.swim.clamp(0.0, 1.0) * (1.0 - glide) } else { 0.0 };
+        let air = pose.air.clamp(0.0, 1.0) * (1.0 - swim) * (1.0 - glide);
         let mut weights = self
             .ground(body, pose.speed.max(0.0))
-            .map(|w| w * (1.0 - air) * (1.0 - swim));
+            .map(|w| w * (1.0 - air) * (1.0 - swim) * (1.0 - glide));
+        weights[Clip::Idle as usize] += glide;
         weights[Clip::Jump as usize] = air;
         let looped = |t: &Track| (pose.clock / t.seconds).rem_euclid(1.0);
         let phase = pose.phase.rem_euclid(1.0);
@@ -1235,6 +1273,7 @@ impl Figures {
         }
         if let Some(rig) = self.rig {
             let unit = |x: f32| x.clamp(0.0, 1.0);
+            self.spread(rig, &mut out, glide);
             match pose.hands {
                 Hands::Free => {}
                 Hands::Sheath { at, t } => self.sheath(rig, &mut out, at, unit(t)),
@@ -1325,6 +1364,40 @@ impl Figures {
         for &j in joints {
             locals[j].0 = locals[j].0.slerp(to[j].0, by);
         }
+    }
+
+    /// Spreads the limbs `t` of the way to a wingsuit flyer's, as though
+    /// standing: arms out wide and a little up, legs apart, head back to
+    /// look along the flight once the body pitches forward.
+    fn spread(&self, rig: Rig, locals: &mut [(Quat, Vec3); JOINTS], t: f32) {
+        if t <= 0.0 {
+            return;
+        }
+        let mut full = *locals;
+        self.turn(&mut full, rig.neck, Quat::from_rotation_x(-GLIDE_LOOK));
+        let limbs = [
+            (rig.left, GLIDE_ARM, Vec3::NEG_Z),
+            (rig.right, GLIDE_ARM * Vec3::new(-1.0, 1.0, 1.0), Vec3::NEG_Z),
+            (rig.legs[0], GLIDE_LEG, Vec3::Z),
+            (rig.legs[1], GLIDE_LEG * Vec3::new(-1.0, 1.0, 1.0), Vec3::Z),
+        ];
+        for (limb, way, pole) in limbs {
+            let target = self.at(&full, limb.upper) + way.normalize() * self.length(&full, limb);
+            self.reach(&mut full, limb, target, pole);
+        }
+        let [left_leg, right_leg] = rig.legs;
+        let joints = [
+            rig.neck,
+            rig.left.upper,
+            rig.left.lower,
+            rig.right.upper,
+            rig.right.lower,
+            left_leg.upper,
+            left_leg.lower,
+            right_leg.upper,
+            right_leg.lower,
+        ];
+        Self::blend(locals, &full, &joints, t);
     }
 
     /// Takes a hand `t` of the way from the gait to what is carried at
@@ -2273,6 +2346,44 @@ mod tests {
         }
         packed.sort();
         assert_eq!(packed, Character::PACKED, "every packed body has a pack");
+    }
+
+    #[test]
+    fn a_flyer_lies_face_down_along_its_flight_with_its_limbs_spread() {
+        for c in Character::HUMANS {
+            for yaw in [0.0, 1.0, -2.5] {
+                let feet = Vec3::new(1.0, 2.0, -3.0);
+                let pose = Pose { glide: 1.0, air: 1.0, speed: 12.0, ..Pose::default() };
+                let f = figure(c, feet, yaw, pose);
+                let (ahead, left) = (facing(yaw), Vec3::Y.cross(facing(yaw)));
+                let at = |j| Vec3::from(joint(&f, j).unwrap().translation);
+                let hips = at(Joint::Hips);
+                // Along the flight, across it, and up, from the hips.
+                let rel = |j| {
+                    let d = at(j) - hips;
+                    Vec3::new(d.dot(ahead), d.dot(left), d.y)
+                };
+                let (head, chest) = (rel(Joint::Head), rel(Joint::Chest));
+                let [lh, rh, ls, rs, lf, rf] = [
+                    Joint::LeftHand, Joint::RightHand, Joint::LeftShoulder,
+                    Joint::RightShoulder, Joint::LeftFoot, Joint::RightFoot,
+                ]
+                .map(rel);
+                let say = format!("{c:?} yaw {yaw}: head {head} hands {lh} {rh} feet {lf} {rf}");
+                assert!(head.x > 0.2 && chest.x > 0.1, "head first: {say}");
+                assert!(lf.x < -0.3 && rf.x < -0.3, "feet trail: {say}");
+                for p in [head, lh, rh, lf, rf] {
+                    assert!(p.z.abs() < 0.2, "lying level: {say}");
+                }
+                assert!(lh.y - ls.y > 0.25 && rs.y - rh.y > 0.25, "arms out wide: {say}");
+                assert!(lf.y - rf.y > 0.25, "legs apart: {say}");
+                // Face down: the back is up.
+                let back = Vec3::from(joint(&f, Joint::Chest).unwrap().matrix3.z_axis);
+                let standing = figure(c, feet, yaw, Pose::default());
+                let front = Vec3::from(joint(&standing, Joint::Chest).unwrap().matrix3.z_axis);
+                assert!(front.dot(ahead).abs() > 0.5 && back.dot(Vec3::Y).abs() > 0.5, "{say}");
+            }
+        }
     }
 
     #[test]

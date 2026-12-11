@@ -115,7 +115,7 @@ impl Stage {
                 instances,
                 models: &[],
                 figures: &[],
-                wedges: &[],
+                wedges: &[], veils: &[],
                 lights: &[],
                 env: self.env,
                 seconds,

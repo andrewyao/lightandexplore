@@ -4,7 +4,7 @@ use std::f32::consts::{FRAC_PI_6, PI};
 
 use engine::{
     Environment, Grade, Instance, Material, Model, Offscreen, OrbitCamera, Placed, SceneDraw,
-    Shape, Terrain, View, Wedge,
+    Shape, Terrain, Veil, View, Wedge,
 };
 use glam::Vec3;
 
@@ -20,6 +20,7 @@ fn render(off: &mut Offscreen, view: &View, instances: &[Instance], wedges: &[We
             models: &[],
             figures: &[],
             wedges,
+            veils: &[],
             lights: &[],
             env: Environment::default(),
             seconds: 0.0,
@@ -60,6 +61,39 @@ fn a_wedge_tints_the_ground_it_opens_toward_and_nothing_behind() {
     assert!(g0 > r0, "bare grass is green: {:?}", [r0, g0]);
     for p in [behind, beside] {
         assert_eq!(pixel(&with, &view, p), pixel(&without, &view, p), "{p}");
+    }
+}
+
+#[test]
+fn a_veil_tints_what_lies_behind_it_from_either_side_without_hiding_it() {
+    let mut off = Offscreen::new(SIZE).unwrap();
+    let veil = Veil {
+        corners: [Vec3::new(-2.0, -1.0, 0.0), Vec3::new(2.0, -1.0, 0.0), Vec3::new(0.0, 3.0, 0.0)],
+        color: [1.0, 0.0, 0.0, 0.5],
+    };
+    for side in [1.0f32, -1.0] {
+        let eye = Vec3::new(0.0, 3.0, -6.0 * side);
+        let view = View::look(eye, Vec3::new(0.0, 0.0, 2.0 * side), off.aspect());
+        fn draw(veils: &[Veil]) -> SceneDraw<'_> {
+            SceneDraw {
+                instances: &[],
+                models: &[],
+                figures: &[],
+                wedges: &[],
+                veils,
+                lights: &[],
+                env: Environment::default(),
+                seconds: 0.0,
+            }
+        }
+        let with = off.render(&view, &draw(&[veil]));
+        let without = off.render(&view, &draw(&[]));
+        let ground = Vec3::new(0.0, 0.0, 2.0 * side);
+        let [r, g, _] = pixel(&with, &view, ground);
+        let [r0, g0, _] = pixel(&without, &view, ground);
+        assert!(r > r0 && g > 0 && g < g0 + 1, "grass tinted red, still showing: {:?} from {:?}", [r, g], [r0, g0]);
+        let aside = Vec3::new(4.0, 0.0, 2.0 * side);
+        assert_eq!(pixel(&with, &view, aside), pixel(&without, &view, aside));
     }
 }
 
@@ -162,7 +196,7 @@ fn a_figure_wears_its_colour_keeps_its_skin_and_shades_the_ground_behind_it() {
                 instances: &[],
                 models: &[],
                 figures,
-                wedges: &[],
+                wedges: &[], veils: &[],
                 lights: &[],
                 env: Environment::default(),
                 seconds: 0.0,
@@ -254,7 +288,7 @@ fn figures_wholly_past_the_fog_are_left_out() {
                 instances: &[],
                 models: &[],
                 figures,
-                wedges: &[],
+                wedges: &[], veils: &[],
                 lights: &[],
                 env: Environment::default(),
                 seconds: 0.0,
@@ -332,7 +366,7 @@ fn a_tower_past_the_fog_still_throws_its_shadow_back_into_view() {
                 instances,
                 models: &[],
                 figures: &[],
-                wedges: &[],
+                wedges: &[], veils: &[],
                 lights: &[],
                 env,
                 seconds: 0.0,
@@ -459,7 +493,7 @@ fn a_shadow_lands_a_hundred_metres_out_on_a_large_map() {
                 instances,
                 models: &[],
                 figures: &[],
-                wedges: &[],
+                wedges: &[], veils: &[],
                 lights: &[],
                 env,
                 seconds: 0.0,
@@ -500,7 +534,7 @@ fn a_grade_recolours_the_scene_alike_through_either_target() {
                 instances: &[block],
                 models: &[],
                 figures: &[],
-                wedges: &[],
+                wedges: &[], veils: &[],
                 lights: &[],
                 env: Environment {
                     grade,
@@ -585,7 +619,7 @@ fn ground_seen_between_a_trees_leaves_is_sunlit_from_where_the_sun_is() {
                 instances: &[],
                 models,
                 figures: &[],
-                wedges: &[],
+                wedges: &[], veils: &[],
                 lights: &[],
                 env,
                 seconds: 0.0,
@@ -720,7 +754,7 @@ fn a_packed_body_is_drawn_once_loaded_and_freed_when_dropped() {
                 instances: &[],
                 models: &[],
                 figures,
-                wedges: &[],
+                wedges: &[], veils: &[],
                 lights: &[],
                 env: Environment::default(),
                 seconds: 0.0,
@@ -852,7 +886,7 @@ fn the_wind_sways_grass_by_its_tips_and_leaves_its_roots_still() {
                 instances: &[],
                 models: &[clump],
                 figures: &[],
-                wedges: &[],
+                wedges: &[], veils: &[],
                 lights: &[],
                 env,
                 seconds,

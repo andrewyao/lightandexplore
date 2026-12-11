@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use engine::figure::{self, Figure, Hands, Joint, Outfit, Pose, Sling, Stroke};
 use engine::model::{Model, TreeKind, Weapon};
-use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Terrain, Wedge};
+use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Terrain, Veil, Wedge};
 use game::beast::Species;
 use game::item::{Base, Grade, Potion, ShotLook};
 use game::stats::Class;
@@ -245,30 +245,41 @@ fn robe_rack(art: &mut ChunkArt, at: Vec3, yaw: f32) {
     }
 }
 
-/// A flying robe open over a gliding hero at `feet`: a canopy from the
-/// shoulders and a wing dipping either side, hemmed, rippling in the
-/// air, held down by cords to the hands.
-fn spread_robe(feet: Vec3, yaw: f32, now_s: f32, out: &mut Vec<Instance>) {
-    let turn = Quat::from_rotation_y(yaw);
-    let top = feet + Vec3::Y * 2.3;
-    let cloth = |at: Vec3, roll: f32, size: Vec3, color: [f32; 3]| {
-        // Its leading edge raised a little into the wind.
-        let rot = turn * Quat::from_rotation_z(roll) * Quat::from_rotation_x(-0.2);
-        Instance {
-            model: Mat4::from_scale_rotation_translation(size, rot, at),
-            ..Instance::new(Shape::Box, Vec3::ZERO, Vec3::ONE, 0.0, color)
-        }
-        .with_material(Material::Fabric)
+/// The see-through tint of a flying robe worn open.
+const ROBE_SPREAD: [f32; 4] = [0.5, 0.76, 1.0, 0.16];
+
+/// A flying robe worn open by the flyer `f`, as a wingsuit: a wing from
+/// each wrist to the shoulder and down to the thigh, and one between the
+/// ankles, see-through and billowing in the air, hemmed along their
+/// trailing edges.
+fn wingsuit(f: &Figure, now_s: f32, out: &mut Vec<Veil>, hems: &mut Vec<Instance>) {
+    let at = |j: Joint| figure::joint(f, j).map(|a| Vec3::from(a.translation));
+    let (Some(hips), Some(feet)) = (at(Joint::Hips), at(Joint::LeftFoot).zip(at(Joint::RightFoot))) else {
+        return;
     };
-    out.push(cloth(top, 0.0, Vec3::new(1.2, 0.05, 1.2), ROBE));
-    for side in [-1.0f32, 1.0] {
-        let dip = 0.3 + 0.08 * (now_s * 6.0 + side).sin();
-        let out_along = |r: f32| turn * Vec3::new(side * (0.6 + r * dip.cos()), -r * dip.sin(), 0.0);
-        out.push(cloth(top + out_along(0.6), -side * dip, Vec3::new(1.2, 0.05, 1.05), ROBE));
-        out.push(cloth(top + out_along(1.2), -side * dip, Vec3::new(0.08, 0.07, 1.07), ROBE_HEM));
-        let hand = feet + Vec3::Y * 1.35 + turn * Vec3::new(side * 0.32, 0.0, 0.1);
-        out.push(rod(top + out_along(0.0), hand, [0.025, 0.025], ROBE_HEM, Material::Fabric));
+    let mut hem = |a: Vec3, b: Vec3| hems.push(rod(a, b, [0.012 * f.scale; 2], ROBE_HEM, Material::Fabric));
+    let mut wing = |corners: [Vec3; 3], k: f32| {
+        // Each wing fills with air from below, its middle rising and its
+        // swell rippling.
+        let swell = 0.06 + 0.025 * (now_s * 9.0 + k).sin();
+        let middle = (corners[0] + corners[1] + corners[2]) / 3.0 + Vec3::Y * swell * f.scale;
+        for i in 0..3 {
+            out.push(Veil {
+                corners: [corners[i], corners[(i + 1) % 3], middle],
+                color: ROBE_SPREAD,
+            });
+        }
+    };
+    let sides = [(Joint::LeftShoulder, Joint::LeftHand, feet.0), (Joint::RightShoulder, Joint::RightHand, feet.1)];
+    for (k, (shoulder, hand, foot)) in sides.into_iter().enumerate() {
+        if let (Some(shoulder), Some(hand)) = (at(shoulder), at(hand)) {
+            let thigh = hips.lerp(foot, 0.5);
+            wing([shoulder, hand, thigh], k as f32);
+            hem(hand, thigh);
+        }
     }
+    wing([hips, feet.0, feet.1], 2.0);
+    hem(feet.0, feet.1);
 }
 
 /// A town's dressed stone, for walls, towers, and a city's houses.
@@ -1555,6 +1566,7 @@ pub struct Painter {
     pub models: Vec<Placed>,
     pub figures: Vec<Figure>,
     pub wedges: Vec<Wedge>,
+    pub veils: Vec<Veil>,
 }
 
 impl Painter {
@@ -1590,6 +1602,7 @@ impl Painter {
         self.models.clear();
         self.figures.clear();
         self.wedges.clear();
+        self.veils.clear();
         self.lights.clear();
         let here = view.me.map_or(ChunkKey::new(0, 0), |m| ChunkKey::of(m.body.pos));
         let eye = view.me.map(|m| feet(m.body));
@@ -1665,7 +1678,7 @@ impl Painter {
                         self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.hold(a.id), &mut self.instances, &mut self.models));
                     }
                     if a.body.gliding {
-                        spread_robe(feet, a.body.yaw, now_s + a.id.0 as f32, &mut self.instances);
+                        wingsuit(&f, now_s + a.id.0 as f32, &mut self.veils, &mut self.instances);
                     }
                     self.figures.push(f);
                 }
@@ -1773,6 +1786,7 @@ impl Painter {
             models: &self.models,
             figures: &self.figures,
             wedges: &self.wedges,
+            veils: &self.veils,
             lights: &self.lights,
             env: Environment {
                 grade: engine::Grade::lerp(&env.grade, &engine::Grade::CINEMATIC, t),

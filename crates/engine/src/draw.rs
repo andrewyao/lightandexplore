@@ -175,6 +175,16 @@ pub struct Wedge {
     pub color: [f32; 4],
 }
 
+/// A see-through triangle of cloth or the like, both faces shown. Like a
+/// wedge it keeps its colour, fogged but unlit, and hides nothing behind
+/// it from the depth test.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Veil {
+    pub corners: [Vec3; 3],
+    /// sRGB with straight alpha.
+    pub color: [f32; 4],
+}
+
 /// A look laid over a scene's light, before tone mapping: how a map is
 /// colour graded. `Grade::NONE` leaves the light as it is.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -381,6 +391,7 @@ pub struct SceneDraw<'a> {
     pub models: &'a [Placed],
     pub figures: &'a [Figure],
     pub wedges: &'a [Wedge],
+    pub veils: &'a [Veil],
     pub lights: &'a [PointLight],
     pub env: Environment,
     /// A clock in seconds that water ripples by.

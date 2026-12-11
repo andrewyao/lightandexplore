@@ -17,6 +17,9 @@ const FALL_MS: f64 = 450.0;
 /// How long sliding into the water, or wading out of it, takes to change
 /// stride for stroke.
 const SWIM_MS: f64 = 350.0;
+/// How long a robe opening, or closing on landing, takes to spread the
+/// limbs or bring them in.
+const GLIDE_MS: f64 = 400.0;
 /// How long a blow or a shot's kick lasts.
 const SWING_MS: f64 = 320.0;
 /// Feet this far over the land is a full leap pose.
@@ -67,7 +70,17 @@ struct Gait {
     air: f32,
     /// 0 on land, 1 swimming.
     swim: f32,
+    /// 0 afoot, 1 flying a robe.
+    glide: f32,
     arms: Arms,
+}
+
+/// What a figure's body is about, beyond moving.
+#[derive(Copy, Clone)]
+struct Doing {
+    fallen: bool,
+    swimming: bool,
+    gliding: bool,
 }
 
 impl Gait {
@@ -82,6 +95,7 @@ impl Gait {
             fall: 0.0,
             air: 0.0,
             swim: 0.0,
+            glide: 0.0,
             arms: Arms::default(),
         }
     }
@@ -89,7 +103,8 @@ impl Gait {
     /// `character` is `None` for a beast drawn in shapes, which takes a
     /// stride a metre long; `scale` lengthens the stride. A swimmer's
     /// stroke keeps pace with the water as a stride does with the ground.
-    fn step(&mut self, character: Option<Character>, scale: f32, pos: Vec2, fallen: bool, swimming: bool, now_ms: f64) {
+    fn step(&mut self, character: Option<Character>, scale: f32, pos: Vec2, doing: Doing, now_ms: f64) {
+        let Doing { fallen, swimming, gliding } = doing;
         let dt_ms = now_ms - self.at_ms;
         if dt_ms > 0.0 {
             let toward = |v: f32, on: bool, ms: f64| {
@@ -98,6 +113,7 @@ impl Gait {
             };
             self.fall = toward(self.fall, fallen, FALL_MS);
             self.swim = toward(self.swim, swimming, SWIM_MS);
+            self.glide = toward(self.glide, gliding, GLIDE_MS);
             self.clock += (dt_ms.min(MAX_GAP_MS) / 1000.0) as f32;
         }
         let moved = pos.distance(self.pos);
@@ -331,7 +347,8 @@ impl Gaits {
                 ..Gait::at(a.body.pos, now_ms)
             });
             let swimming = game::physics::swimming(map, a.body);
-            g.step(ch, scale(a.look), a.body.pos, fallen, swimming, now_ms);
+            let doing = Doing { fallen, swimming, gliding: a.body.gliding };
+            g.step(ch, scale(a.look), a.body.pos, doing, now_ms);
             // Afloat, the water bears it up as the land would.
             let land = map.height(a.body.pos).unwrap_or(a.body.z);
             let land = game::physics::float_at(map, a.body.pos).map_or(land, |f| f.max(land));
@@ -355,6 +372,7 @@ impl Gaits {
             hands: g.arms.hands(self.at_ms).0,
             fallen: g.fall * g.fall,
             swim: g.swim,
+            glide: g.glide,
         })
     }
 
