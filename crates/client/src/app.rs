@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use client::draw::{class_color, grade_color};
+use client::draw::{ICON_FRAMES, class_color, grade_color, icon_file};
 use client::input::Key;
 use client::rooms;
 use client::icons;
@@ -764,11 +764,23 @@ fn grade_style(g: Grade) -> String {
     format!("--grade:{}", css(grade_color(g)))
 }
 
-/// A square holding an item, tinted by its grade.
+/// How long an item's icon takes to turn once round.
+const TURN_MS: f64 = 6000.0;
+
+/// A square holding an item, tinted by its grade, the item itself turning
+/// round in it.
 fn tile(item: &game::item::Item, picked: bool) -> impl IntoView + use<> {
+    // Set by the clock, so a tile drawn afresh turns on from where the old
+    // one was, and offset per item, so a bag of them do not turn in step.
+    let phase = (item.base as u32 * 7 + u32::from(item.level) * 5) % ICON_FRAMES;
+    let at = (js_sys::Date::now() + f64::from(phase) * TURN_MS / f64::from(ICON_FRAMES)) % TURN_MS;
+    let turn = format!(
+        "background-image:url(icons/{});--frames:{ICON_FRAMES};animation-duration:{TURN_MS}ms;animation-delay:-{at:.0}ms",
+        icon_file(item.base, item.grade)
+    );
     view! {
         <span class="tile" class:picked=picked style=grade_style(item.grade) title=ui::item_title(item)>
-            {icon(icons::base(item.base))}
+            <span class="turn" style=turn></span>
             <span class="tile-lv">{item.level}</span>
         </span>
     }

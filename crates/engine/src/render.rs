@@ -174,6 +174,8 @@ pub struct Renderer {
     figures: Vec<Figure>,
     terrain: BTreeMap<u64, Land>,
     depth: Option<(wgpu::TextureView, [u32; 2])>,
+    /// A flat linear colour drawn in place of the sky and the ground.
+    backdrop: Option<[f32; 3]>,
 }
 
 impl Renderer {
@@ -738,6 +740,7 @@ impl Renderer {
             figures: Vec::new(),
             terrain: BTreeMap::new(),
             depth: None,
+            backdrop: None,
         }
     }
 
@@ -747,6 +750,14 @@ impl Renderer {
         if let Some(post) = &mut self.post {
             post.bloom = on;
         }
+    }
+
+    /// Draws scenes over a flat linear `colour` in place of the sky and the
+    /// ground, or over them again with `None`. Lighting is unchanged, so
+    /// two renders over different backdrops differ only where nothing
+    /// covers them: how icons are cut out.
+    pub fn set_backdrop(&mut self, colour: Option<[f32; 3]>) {
+        self.backdrop = colour;
     }
 
     /// Lays down land under every frame until `drop_terrain(id)`, in place
@@ -997,7 +1008,8 @@ impl Renderer {
 
         let (depth, _) = self.depth.as_ref().expect("made above");
         // The sky covers the clear; this only matters if it does not.
-        let clear = if self.srgb_target { sky } else { env.sky };
+        let sky = self.backdrop.unwrap_or(sky);
+        let clear = if self.srgb_target || self.backdrop.is_some() { sky } else { env.sky };
         if let Some(post) = &mut self.post {
             post.prepare(device, queue, out.size, &env.grade, scene.seconds);
         }
@@ -1043,10 +1055,12 @@ impl Renderer {
         });
         pass.set_bind_group(0, &self.globals_group, &[]);
         pass.set_bind_group(1, &self.shadow_group, &[]);
-        pass.set_pipeline(&self.sky);
-        pass.draw(0..3, 0..1);
-        pass.set_pipeline(&self.ground);
-        pass.draw(0..6, 0..1);
+        if self.backdrop.is_none() {
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
+            pass.set_pipeline(&self.ground);
+            pass.draw(0..6, 0..1);
+        }
 
         pass.set_pipeline(&self.solid);
         self.draw_terrain(&mut pass);

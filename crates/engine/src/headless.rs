@@ -82,6 +82,11 @@ impl Offscreen {
         self.renderer.set_bloom(on);
     }
 
+    /// See `Renderer::set_backdrop`.
+    pub fn set_backdrop(&mut self, colour: Option<[f32; 3]>) {
+        self.renderer.set_backdrop(colour);
+    }
+
     /// See `Renderer::set_terrain`.
     pub fn set_terrain(&mut self, id: u64, terrain: &Terrain) {
         self.renderer.set_terrain(&self.device, id, terrain);

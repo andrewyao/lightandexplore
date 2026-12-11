@@ -21,7 +21,7 @@ use crate::gait::{self, Arrow, Gaits, Hold, character};
 
 mod loot;
 
-pub use loot::{loot_parts, lying};
+pub use loot::{ICON_FRAMES, ICON_PX, corners, icon_file, look, loot_parts, lying, reach};
 
 /// Chunks drawn around you, in rings.
 pub const DRAW_RINGS: i32 = 3;

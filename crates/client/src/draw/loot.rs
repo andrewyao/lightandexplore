@@ -84,8 +84,35 @@ fn item(base: Base, grade: Grade) -> Vec<Instance> {
     }
 }
 
+/// How many frames an item's turning icon has, side by side in its strip.
+pub const ICON_FRAMES: u32 = 48;
+/// Each icon frame's width and height in pixels.
+pub const ICON_PX: u32 = 128;
+
+/// The lowest grade drawn as `grade` is: most bases look alike at every
+/// grade, so an icon is baked per look, not per grade.
+pub fn look(base: Base, grade: Grade) -> Grade {
+    let parts = item(base, grade);
+    Grade::ALL.into_iter().find(|&g| item(base, g) == parts).unwrap_or(grade)
+}
+
+/// The strip of `base` at `grade` turning round, under the client's
+/// `icons/`, baked by `examples/icons.rs`.
+pub fn icon_file(base: Base, grade: Grade) -> String {
+    format!("{base:?}-{:?}.webp", look(base, grade)).to_lowercase()
+}
+
+/// The middle of the box `parts` fill, and how far from the upright
+/// through it they reach: turned about that line, they stay within it.
+pub fn reach(parts: &[Instance]) -> (Vec3, f32) {
+    let (lo, hi) = corners(parts).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), c| (lo.min(c), hi.max(c)));
+    let mid = (lo + hi) / 2.0;
+    let r = corners(parts).map(|c| (c - mid).length()).fold(0.0, f32::max);
+    (mid, r)
+}
+
 /// The corners of the box each part fills, in the parts' frame.
-fn corners(parts: &[Instance]) -> impl Iterator<Item = Vec3> + '_ {
+pub fn corners(parts: &[Instance]) -> impl Iterator<Item = Vec3> + '_ {
     parts.iter().flat_map(|p| {
         let half = match p.shape {
             Shape::Capsule => Vec3::new(0.5, 1.0, 0.5),
@@ -455,6 +482,21 @@ mod tests {
             let parts = loot_parts(kind);
             assert!(parts.len() >= 2, "{kind:?} is {} parts", parts.len());
         }
+    }
+
+    #[test]
+    fn an_icon_is_baked_per_look_and_each_look_draws_its_grades() {
+        let mut files = std::collections::BTreeSet::new();
+        for base in Base::ALL {
+            for grade in Grade::ALL {
+                assert!(look(base, grade) <= grade);
+                assert_eq!(item(base, look(base, grade)), item(base, grade), "{base:?} {grade:?}");
+                files.insert(icon_file(base, grade));
+            }
+        }
+        assert_eq!(icon_file(Base::Cap, Grade::Divine), "cap-crude.webp");
+        assert_ne!(icon_file(Base::Ring, Grade::Fine), icon_file(Base::Ring, Grade::Spirit));
+        assert!(files.len() < Base::ALL.len() * 3, "{} icons", files.len());
     }
 
     #[test]
