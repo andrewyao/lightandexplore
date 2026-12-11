@@ -1732,7 +1732,9 @@ impl Painter {
                     color: [0.3, 0.9, 0.5, 0.3],
                 });
             }
-            let show_bar = a.hp < 100 || guards(a) || party.contains(&a.id);
+            // Your party and companions show their health in the corner.
+            let helper = a.flags & flag::COMPANION != 0 || party.contains(&a.id);
+            let show_bar = (a.hp < 100 || guards(a)) && !helper;
             if show_bar && !a.downed() && view.me.is_none_or(|m| m.id != a.id) {
                 bar(a, ally, cam_yaw, &mut self.instances);
             }
