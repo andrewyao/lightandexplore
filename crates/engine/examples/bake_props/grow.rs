@@ -4,15 +4,22 @@
 use engine::Material;
 use glam::Vec3;
 
-use super::{Layers, Model, Result, Vertex, paint, snorm};
+use super::{Layers, Model, Result, Vertex, paint, snorm, tree};
 
 type Make = fn(&mut Layers) -> Result<Model>;
 
-/// Every generated model, by the name `@NAME` gives it on the command line.
+/// Every generated model but the trees, by the name `@NAME` gives it on
+/// the command line.
 const GENERATED: [(&str, Make); 3] = [("grass", grass), ("stump", stump), ("log", log)];
 
-pub(crate) fn find(name: &str) -> Option<Make> {
-    GENERATED.iter().find(|(n, _)| *n == name).map(|&(_, make)| make)
+/// Makes the model `@NAME` names: one of `GENERATED`, or a tree as
+/// `SPECIES-VARIANT`, such as `birch-0`.
+pub(crate) fn make(name: &str, layers: &mut Layers) -> Option<Result<Model>> {
+    if let Some(&(_, make)) = GENERATED.iter().find(|(n, _)| *n == name) {
+        return Some(make(layers));
+    }
+    let (species, variant) = name.split_once('-')?;
+    Some(tree::tree(tree::Species::named(species)?, variant.parse().ok()?, layers))
 }
 
 /// SplitMix64: the same seed paints and grows the same bytes on every
@@ -42,7 +49,7 @@ impl Rng {
 /// normal points up, so the clump takes the light just as the land under
 /// it does and its roots melt into the ground.
 fn grass(layers: &mut Layers) -> Result<Model> {
-    let layer = layers.painted("grass blades", paint::blades())?;
+    let layer = layers.painted("grass blades", paint::blades)?;
     const WIDE: f32 = 1.0;
     const TALL: f32 = 0.6;
     // How far each half of a card folds back from flat.
@@ -91,8 +98,8 @@ struct WoodLayers {
 impl WoodLayers {
     fn brown(layers: &mut Layers) -> Result<WoodLayers> {
         Ok(WoodLayers {
-            bark: layers.painted("furrowed bark", paint::furrowed_bark())?,
-            end: layers.painted("end grain", paint::end_grain())?,
+            bark: layers.painted("furrowed bark", paint::furrowed_bark)?,
+            end: layers.painted("end grain", paint::end_grain)?,
         })
     }
 }
@@ -100,7 +107,7 @@ impl WoodLayers {
 /// A length of wood: rings along its path, each a centre and a radius,
 /// skinned with `sides` faces around. Each ring's frame is carried along
 /// from the last, so the wood never twists.
-fn tube(out: &mut Model, rings: &[(Vec3, f32)], sides: usize, layer: u8) -> Result<()> {
+pub(crate) fn tube(out: &mut Model, rings: &[(Vec3, f32)], sides: usize, layer: u8) -> Result<()> {
     let tangent = |i: usize| {
         let (a, b) = (rings[i.saturating_sub(1)].0, rings[(i + 1).min(rings.len() - 1)].0);
         (b - a).normalize_or(Vec3::Y)

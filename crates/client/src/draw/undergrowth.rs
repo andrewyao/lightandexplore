@@ -265,6 +265,13 @@ fn hash(parts: [i32; 5]) -> u64 {
     parts.iter().fold(0x5eed_9a55, |h, &p| mix((h ^ u64::from(p as u32)).wrapping_add(GOLDEN)))
 }
 
+/// Three numbers in [0, 1) belonging to the point `p`, for choices that
+/// must come out the same on every client.
+pub fn roll(p: Vec2) -> [f32; 3] {
+    let mut r = Roll(hash([p.x.to_bits() as i32, p.y.to_bits() as i32, 0x7e, 0, 0]));
+    [r.unit(), r.unit(), r.unit()]
+}
+
 fn unit(h: u64) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }

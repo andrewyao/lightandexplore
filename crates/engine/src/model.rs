@@ -3,7 +3,8 @@
 //! texture array, leaves cut out of their texture's alpha.
 //!
 //! The assets are the committed `assets/props.bin`, baked by
-//! `examples/bake_props.rs` from Quaternius's Stylized Nature MegaKit, and
+//! `examples/bake_props/`, its trees grown there and the rest from
+//! Quaternius's Stylized Nature MegaKit, and
 //! `assets/weapons.bin`, baked by `examples/bake_weapons.rs` from CC0
 //! weapon models (see `assets/README.md`). Both share one layout, every
 //! number little-endian:
@@ -31,12 +32,10 @@ use crate::figure::{BadAsset, Image, Reader, decode};
 /// A model, scenery or weapon, in `Model::ALL` order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Model {
-    /// Broadleaf trees, about 9 m tall, their base at the origin.
-    TreeA,
-    TreeB,
-    TreeC,
-    PineA,
-    PineB,
+    /// A tree of `TreeKind`, variant 0 to `TreeKind::VARIANTS - 1` (see
+    /// `Model::tree`), 9 to 12 m tall, its base at the origin. Its tint
+    /// colours its leaves; its wood keeps its own.
+    Tree(TreeKind, u8),
     /// The flowering bush without its flowers.
     Bush,
     FlowerBush,
@@ -57,6 +56,22 @@ pub enum Model {
     /// A fallen trunk 3 m long, lying along X, half sunk at its origin.
     Log,
     Weapon(Weapon),
+}
+
+/// A kind of tree the bake grows, each in `VARIANTS` variants.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TreeKind {
+    /// White-barked and slender.
+    Birch,
+    /// A beech or a maple, round-crowned.
+    Broadleaf,
+    /// A spruce or a fir, its boughs in drooping tiers.
+    Spruce,
+}
+
+impl TreeKind {
+    pub const ALL: [TreeKind; 3] = [TreeKind::Birch, TreeKind::Broadleaf, TreeKind::Spruce];
+    pub const VARIANTS: u8 = 3;
 }
 
 /// A weapon as a hand holds it: the grip at the origin, pointing along +X
@@ -102,12 +117,16 @@ impl Weapon {
 
 impl Model {
     /// The models `assets/props.bin` holds, in its order.
-    pub const SCENERY: [Model; 17] = [
-        Model::TreeA,
-        Model::TreeB,
-        Model::TreeC,
-        Model::PineA,
-        Model::PineB,
+    pub const SCENERY: [Model; 21] = [
+        Model::Tree(TreeKind::Birch, 0),
+        Model::Tree(TreeKind::Birch, 1),
+        Model::Tree(TreeKind::Birch, 2),
+        Model::Tree(TreeKind::Broadleaf, 0),
+        Model::Tree(TreeKind::Broadleaf, 1),
+        Model::Tree(TreeKind::Broadleaf, 2),
+        Model::Tree(TreeKind::Spruce, 0),
+        Model::Tree(TreeKind::Spruce, 1),
+        Model::Tree(TreeKind::Spruce, 2),
         Model::Bush,
         Model::FlowerBush,
         Model::RockA,
@@ -124,7 +143,7 @@ impl Model {
 
     /// The scenery, then the weapons: the library's order.
     pub const ALL: [Model; Model::SCENERY.len() + Weapon::ALL.len()] = {
-        let mut all = [Model::TreeA; Model::SCENERY.len() + Weapon::ALL.len()];
+        let mut all = [Model::Bush; Model::SCENERY.len() + Weapon::ALL.len()];
         let mut i = 0;
         while i < all.len() {
             all[i] = if i < Model::SCENERY.len() {
@@ -136,6 +155,11 @@ impl Model {
         }
         all
     };
+
+    /// Variant `n` of `species`, any `n` standing for one of them.
+    pub fn tree(species: TreeKind, n: u8) -> Model {
+        Model::Tree(species, n % TreeKind::VARIANTS)
+    }
 
     fn mesh(self) -> &'static Mesh {
         let i = Model::ALL
@@ -177,7 +201,8 @@ pub struct Placed {
     pub turn: Quat,
     /// Along its own axes, before `turn`: 1 is the size it was modelled at.
     pub scale: Vec3,
-    /// Multiplies its texture: 1 keeps the model's own colours.
+    /// Multiplies its leaves' and grass's texture, the rest keeping its
+    /// own colours: 1 keeps the model's own.
     pub tint: [f32; 3],
     /// Its edges forged dark and split by glowing cracks, as
     /// `Material::Ember` draws.
@@ -424,9 +449,19 @@ mod tests {
             assert!(m.height() > 0.2, "{m:?} stands {}", m.height());
             assert!(m.reach() >= m.height());
         }
-        assert!(Model::TreeA.height() > 5.0 && Model::RockA.height() < 3.0);
-        // A tree's leaves start well above its base; a rock is all crown.
-        assert!(Model::TreeA.crown().0.y > 1.0);
+        for s in TreeKind::ALL {
+            for n in 0..TreeKind::VARIANTS {
+                let tree = Model::tree(s, n);
+                assert!(tree.height() > 7.0, "{tree:?} stands {}", tree.height());
+                // Its leaves stay off the ground: a broadleaf's well above
+                // it, a spruce's boughs sweeping down nearly to it.
+                let lowest = if s == TreeKind::Spruce { 0.0 } else { 1.5 };
+                assert!(tree.crown().0.y > lowest, "{tree:?}'s leaves reach {}", tree.crown().0.y);
+            }
+        }
+        assert_eq!(Model::tree(TreeKind::Birch, TreeKind::VARIANTS), Model::Tree(TreeKind::Birch, 0));
+        // A rock is all crown.
+        assert!(Model::RockA.height() < 3.0);
         assert!(Model::RockA.crown().0.y < 0.0);
     }
 

@@ -98,9 +98,9 @@ them against pinned hashes, and bakes them again.
 
 ## props.bin
 
-The scenery models: three broadleaf trees, two pines, a bush with and
-without flowers, three rocks, and a mushroom, a fern, clover, and a plant
-for the forest floor, from Quaternius's Stylized Nature MegaKit
+The scenery models. A bush with and without flowers, three rocks, and a
+mushroom, a fern, clover, and a plant for the forest floor are from
+Quaternius's Stylized Nature MegaKit
 (<https://poly.pizza/bundle/Stylized-Nature-MegaKit-T34GZFA0fm>), released
 under CC0 1.0 (public domain), so it is committed. Each model keeps its own
 mesh in metres; every base colour texture becomes one 512 x 512 layer of a
@@ -108,10 +108,14 @@ shared texture array, its alpha cutting the leaves out. The models' grey
 vertex colours, baked shade, are kept per vertex. `crates/engine/src/model.rs`
 describes the byte layout.
 
-The clump of grass, the stump, and the fallen log are not from the kit:
-the bake makes them, and paints their layers itself (grass blades, bark,
-and end grain; `examples/bake_props/`), so they are ours, under the
-repository's licence.
+The trees, the clump of grass, the stump, and the fallen log are not from
+the kit: the bake grows them, and paints their layers itself (bark, birch
+bark, a cluster of leaves, a spray of needles, grass blades, and end
+grain; `examples/bake_props/`), so they are ours, under the repository's
+licence. Each tree is three variants of a birch, a broadleaf, and a spruce,
+grown from a seed: wood as tapered tubes, and leaves as cards, three
+crossed through one another to a cluster or laid along a spruce's boughs.
+`cargo run --release -p engine --example trees -- out.png` shows them.
 
 `scripts/fetch-nature.sh` downloads the GLBs from poly.pizza, checks them
 against pinned hashes, and bakes them again (`examples/bake_props/`).

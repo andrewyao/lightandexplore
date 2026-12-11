@@ -198,7 +198,9 @@ fn vs_model(
     var out: Lit;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
     out.world = world;
-    out.color = tint.rgb * (f32(extra.y) / 255.0);
+    // The tint colours what grows: leaves and grass.
+    let grows = extra.z == FOLIAGE || extra.z == GRASS;
+    out.color = select(vec3<f32>(1.0), tint.rgb, grows) * (f32(extra.y) / 255.0);
     out.uv = uv;
     out.layer = extra.x;
     // As in `vs_solid`: scaling by s scales normals by 1 / s.

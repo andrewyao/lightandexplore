@@ -200,3 +200,100 @@ pub(crate) fn end_grain() -> Rgba {
         [r, g, b, 1.0]
     })
 }
+
+/// Birch bark: chalk white, crossed by short dark lenticels and broken by
+/// black scars. It repeats both ways.
+pub(crate) fn birch_bark() -> Rgba {
+    const WHITE: [f32; 3] = [0.72, 0.7, 0.64];
+    const SCAR: [f32; 3] = [0.03, 0.03, 0.03];
+    const ROWS: u32 = 18;
+    const DASHES: u32 = 5;
+    texels(|at| {
+        let tone = 0.85 + 0.15 * tiled(at, [6, 10], 31);
+        // One dash at most to a cell of a grid that wraps.
+        let cell = (at * Vec2::new(DASHES as f32, ROWS as f32)).floor();
+        let mut roll = Rng(0xb17c ^ ((cell.x as u64) << 8) ^ ((cell.y as u64) << 24));
+        let inside = at * Vec2::new(DASHES as f32, ROWS as f32) - cell;
+        let (cx, cy, long) = (roll.range(0.2, 0.8), roll.range(0.3, 0.7), roll.range(0.15, 0.4));
+        let dash = smoothstep(1.0, 0.7, ((inside.x - cx) / long).powi(2) + ((inside.y - cy) / 0.12).powi(2));
+        let dash = dash * f32::from(u8::from(roll.unit() < 0.7));
+        let scar = smoothstep(0.7, 0.76, tiled(at, [4, 7], 32));
+        let [r, g, b] = mix3(mix3(WHITE.map(|c| c * tone), [0.12, 0.1, 0.09], dash), SCAR, scar);
+        [r, g, b, 1.0]
+    })
+}
+
+/// One leaf's colour as `value` over the tint the leaves are drawn in:
+/// paler along its midrib.
+fn leaf_shade(value: f32, across: f32) -> [f32; 3] {
+    let v = value * (1.08 - 0.15 * across);
+    [v, v, v]
+}
+
+/// A cluster of broad leaves seen as one: some sixty, pointing out from
+/// its middle, those inside darker for the shade of the rest. Neutral in
+/// colour: the tree's tint makes it green, gold, or red.
+pub(crate) fn leaf_cluster() -> Rgba {
+    let mut rng = Rng(0x1eaf);
+    let mut canvas = Canvas::new();
+    let side = LAYER as f32;
+    let middle = Vec2::splat(side / 2.0);
+    const LEAVES: usize = 64;
+    for i in 0..LEAVES {
+        // Inner leaves first, so the outer ones lie over them.
+        let out = (i as f32 / LEAVES as f32).sqrt() * 0.34 * side;
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let dir = Vec2::new(a.cos(), a.sin());
+        let base = middle + dir * out;
+        let turn = a + rng.range(-0.6, 0.6);
+        let long = rng.range(0.11, 0.17) * side;
+        let tip = base + Vec2::new(turn.cos(), turn.sin()) * long;
+        let wide = long * rng.range(0.45, 0.6);
+        let value = 0.5 + 0.45 * out / (0.34 * side) + rng.range(-0.08, 0.08);
+        canvas.stroke(
+            |t| base + (tip - base) * t,
+            |t| wide * (std::f32::consts::PI * t).sin().powf(0.7),
+            |_, across| leaf_shade(value, across),
+        );
+    }
+    canvas.image()
+}
+
+/// A spray of conifer needles along a twig that runs up the layer from
+/// its bottom edge, the needles sweeping toward the tip and shortening
+/// there. Neutral in colour, like `leaf_cluster`.
+pub(crate) fn needle_spray() -> Rgba {
+    let mut rng = Rng(0x5eed1e);
+    let mut canvas = Canvas::new();
+    let side = LAYER as f32;
+    let stem = |t: f32| Vec2::new(side / 2.0 + (t * 3.0).sin() * 6.0, side * (0.98 - 0.94 * t));
+    // Side shoots first, then the main stem's needles over them.
+    const SHOOTS: usize = 10;
+    for shoot in 0..SHOOTS {
+        let t0 = 0.04 + shoot as f32 * 0.085;
+        let lean = if shoot % 2 == 0 { -1.0 } else { 1.0 };
+        let from = stem(t0);
+        let long = side * 0.42 * (1.0 - t0 * 0.75);
+        let to = from + Vec2::new(lean * 0.8, -0.6) * long;
+        needles(&mut canvas, &mut rng, |t| from + (to - from) * t, side * 0.1, 0.5 + 0.03 * shoot as f32);
+    }
+    needles(&mut canvas, &mut rng, stem, side * 0.13, 0.75);
+    canvas.image()
+}
+
+/// Needles off both sides of the twig `along`, each up to `long` texels,
+/// at light `value`.
+fn needles(canvas: &mut Canvas, rng: &mut Rng, along: impl Fn(f32) -> Vec2, long: f32, value: f32) {
+    const NEEDLES: usize = 90;
+    canvas.stroke(&along, |s| 6.0 * (1.0 - 0.6 * s), |_, _| [0.25, 0.18, 0.12]);
+    for i in 0..NEEDLES {
+        let t = i as f32 / NEEDLES as f32;
+        let at = along(t);
+        let ahead = (along((t + 0.02).min(1.0)) - along((t - 0.02).max(0.0))).normalize_or(Vec2::NEG_Y);
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let sweep = ahead * 0.5 + Vec2::new(-ahead.y, ahead.x) * side;
+        let tip = at + sweep.normalize() * long * (1.0 - 0.5 * t) * rng.range(0.75, 1.0);
+        let v = value + rng.range(-0.1, 0.25);
+        canvas.stroke(|s| at + (tip - at) * s, |s| 9.0 * (1.0 - s * 0.7), |_, across| leaf_shade(v, across));
+    }
+}

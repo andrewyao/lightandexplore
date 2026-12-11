@@ -574,7 +574,10 @@ fn ground_seen_between_a_trees_leaves_is_sunlit_from_where_the_sun_is() {
         fog: [200.0, 300.0],
         ..Environment::default()
     };
-    let pine = Placed::new(Model::PineB, Vec3::ZERO, 0.0, Vec3::ONE);
+    let pine = Placed {
+        tint: [0.26, 0.42, 0.24],
+        ..Placed::new(Model::tree(engine::model::TreeKind::Spruce, 1), Vec3::ZERO, 0.0, Vec3::ONE)
+    };
     let mut draw = |models: &[Placed]| {
         off.render(
             &view,

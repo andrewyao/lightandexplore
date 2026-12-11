@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use engine::figure::{self, Figure, Hands, Joint, Outfit, Pose, Sling, Stroke};
-use engine::model::{Model, Weapon};
+use engine::model::{Model, TreeKind, Weapon};
 use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Terrain, Wedge};
 use game::beast::Species;
 use game::item::{Base, Grade, Potion, ShotLook};
@@ -275,6 +275,63 @@ struct ChunkArt {
     lights: Vec<PointLight>,
 }
 
+/// How a biome's trees look: how many of its broadleaved trees are
+/// birches, and the colours their leaves and a spruce's needles turn.
+struct Canopy {
+    birch: f32,
+    broadleaf_leaves: &'static [[f32; 3]],
+    birch_leaves: &'static [[f32; 3]],
+    needles: [f32; 3],
+}
+
+/// The colours leaves turn.
+mod leaf {
+    pub const GREEN: [f32; 3] = [0.42, 0.62, 0.2];
+    pub const DEEP_GREEN: [f32; 3] = [0.3, 0.48, 0.16];
+    pub const LIGHT_GREEN: [f32; 3] = [0.58, 0.72, 0.26];
+    pub const GOLD: [f32; 3] = [0.9, 0.68, 0.18];
+    pub const ORANGE: [f32; 3] = [0.92, 0.45, 0.1];
+    pub const RED: [f32; 3] = [0.75, 0.2, 0.08];
+    pub const NEEDLES: [f32; 3] = [0.26, 0.42, 0.24];
+}
+
+/// The forest is in its autumn colours; the rest is still green.
+fn canopy(biome: Biome) -> Canopy {
+    match biome {
+        Biome::Forest => Canopy {
+            birch: 0.35,
+            broadleaf_leaves: &[leaf::GREEN, leaf::GOLD, leaf::ORANGE, leaf::ORANGE, leaf::RED],
+            birch_leaves: &[leaf::GOLD, leaf::GOLD, leaf::LIGHT_GREEN],
+            needles: leaf::NEEDLES,
+        },
+        Biome::Meadow => Canopy {
+            birch: 0.2,
+            broadleaf_leaves: &[leaf::GREEN, leaf::GREEN, leaf::DEEP_GREEN, leaf::LIGHT_GREEN],
+            birch_leaves: &[leaf::LIGHT_GREEN],
+            needles: leaf::NEEDLES,
+        },
+        Biome::Hills => Canopy {
+            birch: 0.5,
+            broadleaf_leaves: &[leaf::GREEN, leaf::GOLD, leaf::LIGHT_GREEN],
+            birch_leaves: &[leaf::GOLD, leaf::LIGHT_GREEN],
+            needles: leaf::NEEDLES,
+        },
+        Biome::Marsh => Canopy {
+            birch: 0.6,
+            broadleaf_leaves: &[leaf::DEEP_GREEN, leaf::GREEN],
+            birch_leaves: &[leaf::LIGHT_GREEN, leaf::GREEN],
+            needles: leaf::DEEP_GREEN,
+        },
+        // Snow dusts the needles pale.
+        Biome::Snow => Canopy {
+            birch: 0.8,
+            broadleaf_leaves: &[leaf::GOLD],
+            birch_leaves: &[leaf::GOLD],
+            needles: [0.62, 0.74, 0.7],
+        },
+    }
+}
+
 /// A cave's own colours: its spires' rock, how they are finished, and its
 /// crystals' glow.
 fn cave_colors(theme: Theme) -> ([f32; 3], Material, [f32; 3]) {
@@ -314,16 +371,21 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
         let at = ground(p.pos);
         let s = Vec3::new(p.size.x, p.size.y, p.size.z);
         match p.kind {
-            PropKind::Tree(v) => {
-                let m = [Model::TreeA, Model::TreeB, Model::TreeC][usize::from(v % 3)];
-                art.models.push(Placed::new(m, at, p.yaw, Vec3::splat(s.x)));
-            }
-            PropKind::Pine(v) => {
-                let m = [Model::PineA, Model::PineB][usize::from(v % 2)];
-                let mut placed = Placed::new(m, at, p.yaw, Vec3::splat(s.x));
-                if c.biome == Biome::Snow {
-                    placed.tint = [0.85, 0.92, 0.95];
-                }
+            PropKind::Tree(v) | PropKind::Pine(v) => {
+                let canopy = canopy(c.biome);
+                let roll = undergrowth::roll(p.pos);
+                let species = match p.kind {
+                    PropKind::Pine(_) => TreeKind::Spruce,
+                    _ if roll[0] < canopy.birch => TreeKind::Birch,
+                    _ => TreeKind::Broadleaf,
+                };
+                let leaves = match species {
+                    TreeKind::Birch => canopy.birch_leaves,
+                    TreeKind::Broadleaf => canopy.broadleaf_leaves,
+                    TreeKind::Spruce => &[canopy.needles][..],
+                };
+                let mut placed = Placed::new(Model::tree(species, v.wrapping_add((roll[1] * 255.0) as u8)), at, p.yaw, Vec3::splat(s.x));
+                placed.tint = leaves[(roll[2] * leaves.len() as f32) as usize % leaves.len()];
                 art.models.push(placed);
             }
             PropKind::Bush => art.models.push(Placed::new(Model::Bush, at, p.yaw, Vec3::splat(s.x))),

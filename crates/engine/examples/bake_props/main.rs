@@ -29,6 +29,7 @@ use gltf::Gltf;
 
 mod grow;
 mod paint;
+mod tree;
 
 /// Every layer's side. The models' textures are 1024 square or near it,
 /// and mostly flat colour; half that is ample at the sizes they draw.
@@ -49,8 +50,7 @@ fn main() -> Result<()> {
     for spec in inputs {
         let spec = spec.to_str().ok_or("a model argument that is not UTF-8")?;
         if let Some(name) = spec.strip_prefix('@') {
-            let make = grow::find(name).ok_or_else(|| format!("no generated model {name}"))?;
-            let model = make(&mut layers)?;
+            let model = grow::make(name, &mut layers).ok_or_else(|| format!("no generated model {name}"))??;
             report(name, &model);
             models.push((name.to_owned(), model));
             continue;
@@ -149,12 +149,13 @@ struct Layers {
 }
 
 impl Layers {
-    /// The layer holding `image`, painted by the baker and named `name`, a
+    /// The layer `paint` paints, named `name`, painted the first time; a
     /// cutout where it is clear.
-    fn painted(&mut self, name: &str, mut image: Rgba) -> Result<u8> {
+    fn painted(&mut self, name: &str, paint: fn() -> Rgba) -> Result<u8> {
         if let Some(&layer) = self.by_name.get(name) {
             return Ok(layer);
         }
+        let mut image = paint();
         if image.width != LAYER || image.height != LAYER {
             return Err(format!("{name} is not {LAYER} square").into());
         }
