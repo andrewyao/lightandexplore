@@ -206,6 +206,17 @@ impl Species {
             .map_or(Species::Wolf, |(_, e)| e)
     }
 
+    /// How strong a venom its bite carries at level 1, if any: spiders
+    /// poison, the bigger the stronger.
+    pub fn venom(self) -> Option<f32> {
+        match self {
+            Species::Spiderling => Some(1.0),
+            Species::GiantSpider => Some(2.0),
+            Species::BroodMother => Some(3.5),
+            _ => None,
+        }
+    }
+
     /// Whether it guards a town's road, its fall opening the gate.
     pub fn is_guardian(self) -> bool {
         matches!(

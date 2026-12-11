@@ -135,6 +135,7 @@ fn a_downed_hero_goes_back_to_its_saved_town_poorer() {
         attack: 100_000,
         crit: 0.0,
         hero: false,
+        venom: 0.0,
     };
     room.strike(s, a, 1.0);
     assert!(!room.actors[&a].alive());
@@ -1679,4 +1680,62 @@ fn swimming_wears_a_hero_down_slowly_but_never_drowns_it() {
     alone(&mut room, 3 * TICK_HZ);
     assert_eq!(room.actors[&a].hp, 1, "the water alone never downs it");
     assert!(room.actors[&a].alive());
+}
+
+/// Bitten by `species` at `level` until a bite lands, then left alone: the
+/// hero's speed, dexterity, and health, and the seconds left.
+fn bitten(room: &mut Room, a: ActorId, species: Species, level: u8) -> (f32, u16, u32) {
+    let at = room.actors[&a].body.pos + Vec2::new(1.0, 0.0);
+    let spider = put_beast(room, species, level, at);
+    let bite = crate::actor::Striker { attack: 1, ..room.actors[&spider].striker(room.now) };
+    let before = room.actors[&a].hero().expect("hero").poison;
+    for _ in 0..100 {
+        if room.actors[&a].hero().expect("hero").poison != before {
+            break;
+        }
+        room.strike(bite, a, 1.0);
+    }
+    assert_ne!(room.actors[&a].hero().expect("hero").poison, before, "a bite lands");
+    room.actors.retain(|id, _| *id == a);
+    let h = room.actors[&a].hero().expect("hero");
+    (h.derived.speed, h.derived.attrs.dex, room.actors[&a].hp)
+}
+
+#[test]
+fn a_spiders_bite_poisons_slowing_and_numbing_the_more_the_stronger_the_spider() {
+    let mut room = Room::new(4);
+    let a = join(&mut room, 1, "Ann", Class::Archer);
+    let alone = |room: &mut Room, n: u32| {
+        for _ in 0..n {
+            room.actors.retain(|id, _| *id == a);
+            room.tick();
+        }
+    };
+    alone(&mut room, 6 * TICK_HZ);
+    let whole = room.actors[&a].hero().expect("hero").derived;
+
+    let (slow, dex, hp) = bitten(&mut room, a, Species::Spiderling, 1);
+    assert!(slow < whole.speed && slow > whole.speed * 0.9, "a spiderling slows a little: {slow} of {}", whole.speed);
+    assert!(dex < whole.attrs.dex, "and numbs: {dex} of {}", whole.attrs.dex);
+    alone(&mut room, 10 * TICK_HZ);
+    assert!(room.actors[&a].hp < hp, "poison drains and nothing heals: {} of {hp}", room.actors[&a].hp);
+    assert!(room.vitals(a).expect("vitals").poisoned > 15, "the bite's seconds count down");
+
+    let (slower, number, _) = bitten(&mut room, a, Species::GiantSpider, 5);
+    assert!(slower < slow, "a stronger spider slows more: {slower} against {slow}");
+    assert!(number < dex, "and numbs more: {number} against {dex}");
+
+    alone(&mut room, (crate::actor::POISON_SECONDS + 1) * TICK_HZ);
+    let h = room.actors[&a].hero().expect("hero");
+    assert!(h.poison.is_none(), "it wears off");
+    assert_eq!((h.derived.speed, h.derived.attrs.dex), (whole.speed, whole.attrs.dex), "and the hero is whole again");
+    assert_eq!(room.vitals(a).expect("vitals").poisoned, 0);
+    let hp = room.actors[&a].hp;
+    alone(&mut room, 2 * TICK_HZ);
+    assert!(room.actors[&a].hp > hp, "healing comes back");
+
+    bitten(&mut room, a, Species::BroodMother, 10);
+    room.actors.get_mut(&a).expect("a").hp = 1;
+    alone(&mut room, 5 * TICK_HZ);
+    assert!(room.actors[&a].alive() && room.actors[&a].hp == 1, "poison alone downs no one");
 }

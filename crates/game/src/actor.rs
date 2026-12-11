@@ -63,7 +63,9 @@ pub(crate) struct Hero {
     pub points: u16,
     pub gear: Equipment,
     pub pack: Pack,
+    /// `derived` with any poison it suffers worked in.
     pub derived: Derived,
+    pub poison: Option<Poison>,
     pub saved_town: u16,
     /// The furthest town it has reached in any room.
     pub furthest: u16,
@@ -72,9 +74,62 @@ pub(crate) struct Hero {
     pub home: Option<(ChunkKey, u8)>,
 }
 
+/// A spider's venom in a hero: it drains health and slows the step and
+/// the hand, the more the stronger the spider, until it wears off.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct Poison {
+    pub until: u32,
+    /// The biter's venom at its level: 1 for a young spiderling.
+    pub strength: f32,
+}
+
+/// How long a bite's poison lasts, in seconds.
+pub const POISON_SECONDS: u32 = 30;
+
+impl Poison {
+    /// Share of full health it drains each second.
+    pub fn drain(self) -> f32 {
+        (0.003 * self.strength).min(0.012)
+    }
+
+    /// Share of walking speed it takes.
+    pub fn slow(self) -> f32 {
+        (0.04 * self.strength).min(0.35)
+    }
+
+    /// Share of dexterity it takes.
+    pub fn numb(self) -> f32 {
+        (0.05 * self.strength).min(0.4)
+    }
+}
+
 impl Hero {
     pub fn refresh(&mut self) {
-        self.derived = derive(self.class, self.level, self.base, &self.gear);
+        let mut base = self.base;
+        if let Some(p) = self.poison {
+            let whole = derive(self.class, self.level, base, &self.gear).attrs.dex;
+            base.dex = base.dex.saturating_sub((f32::from(whole) * p.numb()).round() as u16);
+        }
+        self.derived = derive(self.class, self.level, base, &self.gear);
+        if let Some(p) = self.poison {
+            self.derived.speed *= 1.0 - p.slow();
+        }
+    }
+
+    /// Poisoned by a bite of venom `strength`: for `POISON_SECONDS` more
+    /// from `now`, at the strongest venom still in it.
+    pub fn bitten(&mut self, strength: f32, now: u32) {
+        let until = now + POISON_SECONDS * crate::TICK_HZ;
+        let strength = self.poison.map_or(strength, |p| p.strength.max(strength));
+        self.poison = Some(Poison { until, strength });
+        self.refresh();
+    }
+
+    /// Rids it of poison, as time or a fall does.
+    pub fn cure(&mut self) {
+        if self.poison.take().is_some() {
+            self.refresh();
+        }
     }
 
     pub fn item(&self, at: ItemAt) -> Option<&Item> {
@@ -134,6 +189,8 @@ pub(crate) struct Striker {
     pub attack: u32,
     pub crit: f32,
     pub hero: bool,
+    /// The venom its bite carries, 0 for none.
+    pub venom: f32,
 }
 
 impl Actor {
@@ -238,11 +295,16 @@ impl Actor {
             ),
             Kind::Turret(t) => (t.attack, t.crit),
         };
+        let venom = match &self.kind {
+            Kind::Beast(b) => b.species.venom().map_or(0.0, |v| v * Species::scale(b.level)),
+            _ => 0.0,
+        };
         Striker {
             by: self.id,
             attack: (attack as f32 * bless).round() as u32,
             crit,
             hero: self.friendly(),
+            venom,
         }
     }
 

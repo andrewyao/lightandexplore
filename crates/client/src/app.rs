@@ -547,6 +547,9 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
                     {move || ui.hud.with(|h| h.as_ref().filter(|h| h.blessed > 0).map(|_| view! {
                         <span class="blessed">"Blessed"</span>
                     }))}
+                    {move || ui.hud.with(|h| h.as_ref().filter(|h| h.poisoned > 0).map(|h| view! {
+                        <span class="poisoned" data-testid="poisoned">{format!("Poisoned {}s", h.poisoned)}</span>
+                    }))}
                 </span>
             </div>
         </section>

@@ -67,6 +67,11 @@ impl Room {
         t.hp = t.hp.saturating_sub(amount);
         t.hurt_at = now;
         t.pulse |= flag::HURT;
+        if let Kind::Hero(h) = &mut t.kind
+            && s.venom > 0.0
+        {
+            h.bitten(s.venom, now);
+        }
         if let Kind::Beast(b) = &mut t.kind
             && s.hero
         {
@@ -98,6 +103,9 @@ impl Room {
                     until: self.now + DOWNED_TICKS,
                 };
                 t.guard_until = 0;
+                if let Kind::Hero(h) = &mut t.kind {
+                    h.cure();
+                }
                 self.events.push((pos, Event::Downed { who: target }));
             }
             Kind::Turret(_) => {

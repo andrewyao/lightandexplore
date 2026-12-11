@@ -265,4 +265,6 @@ pub struct Vitals {
     pub downed: Option<u8>,
     /// Tenths of a second left on a leap draught.
     pub leap: u16,
+    /// Seconds left on a spider's poison.
+    pub poisoned: u16,
 }

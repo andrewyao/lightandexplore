@@ -392,6 +392,7 @@ impl Room {
             gear: save.gear.clone(),
             pack: save.pack.clone(),
             derived: Default::default(),
+            poison: None,
             saved_town: town,
             furthest: save.furthest.max(town),
             brain: Brain::default(),
@@ -1498,7 +1499,8 @@ impl Room {
     }
 
     /// Health and blood come back slowly out of combat, and the water
-    /// tires a swimming hero; downed heroes not revived in time go back to
+    /// tires a swimming hero; poison drains a hero, and heals nothing,
+    /// till it wears off; downed heroes not revived in time go back to
     /// town.
     fn recover(&mut self) {
         let now = self.now;
@@ -1517,8 +1519,20 @@ impl Room {
             if !now.is_multiple_of(TICK_HZ) {
                 continue;
             }
-            let calm = now.saturating_sub(a.hurt_at) > 5 * TICK_HZ;
             let (mh, mb) = (a.max_hp(), a.max_blood());
+            let mut poisoned = false;
+            if let Kind::Hero(h) = &mut a.kind
+                && let Some(p) = h.poison
+            {
+                if p.until <= now {
+                    h.cure();
+                } else {
+                    poisoned = true;
+                    // Like the water, it wears a hero to 1 but downs no one.
+                    a.hp = a.hp.saturating_sub((mh as f32 * p.drain()).round().max(1.0) as u32).max(1);
+                }
+            }
+            let calm = now.saturating_sub(a.hurt_at) > 5 * TICK_HZ && !poisoned;
             // Wearing on a hero rather than wounding it: it never downs
             // one, and healing goes on through it.
             if a.hero().is_some() && map.is_some_and(|m| crate::physics::swimming(m, a.body)) {
@@ -1949,6 +1963,10 @@ impl Room {
             leap: (a.leap_until.saturating_sub(now) * 10)
                 .div_ceil(TICK_HZ)
                 .min(u32::from(u16::MAX)) as u16,
+            poisoned: a
+                .hero()
+                .and_then(|h| h.poison)
+                .map_or(0, |p| p.until.saturating_sub(now).div_ceil(TICK_HZ).min(u32::from(u16::MAX)) as u16),
             downed: match a.status {
                 Status::Downed { until } => Some((until.saturating_sub(now) / TICK_HZ).min(255) as u8),
                 Status::Alive => None,
