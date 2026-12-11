@@ -1,0 +1,18 @@
+// A fire and a chest among bones, held by the leg's own beasts and their
+// leader.
+(
+    site: Some(Camp),
+    place: Scatter(weight: 2),
+    clear: 9.0,
+    props: [
+        (make: Prop(Campfire), at: (0.0, 0.0)),
+        (make: Prop(Chest), at: (2.5, 0.0)),
+        (make: Prop(Bones), at: (0.0, 4.0)),
+        (make: Prop(Bones), at: (3.45, -2.02)),
+        (make: Prop(Bones), at: (-3.49, -1.96)),
+    ],
+    spawns: [
+        (at: (-3.0, 3.0), who: CampFollower, count: 3, level: 1),
+        (at: (3.0, -3.0), who: CampLeader, level: 1),
+    ],
+)

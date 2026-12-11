@@ -1,0 +1,11 @@
+// Three ore rocks, of what the land's danger turns up (see sites.ron).
+(
+    site: Some(Vein),
+    place: Scatter(weight: 2),
+    clear: 9.0,
+    props: [
+        (make: VeinOre, at: (0.0, 3.0)),
+        (make: VeinOre, at: (2.59, -1.51)),
+        (make: VeinOre, at: (-2.61, -1.47)),
+    ],
+)

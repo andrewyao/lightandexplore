@@ -1,0 +1,18 @@
+// How thickly each chunk grows its scenery: the chance that one 4 m cell
+// holds each kind. Out in the open the chunk's biome decides; on a cave's
+// floor by the road, its theme.
+(
+    open: {
+        Meadow: (trees: 0.05, bushes: 0.06, rocks: 0.02),
+        Forest: (trees: 0.32, bushes: 0.08, rocks: 0.03),
+        Hills:  (trees: 0.06, bushes: 0.03, rocks: 0.12),
+        Marsh:  (trees: 0.1,  bushes: 0.12, rocks: 0.01),
+        Snow:   (trees: 0.14, bushes: 0.01, rocks: 0.06),
+    },
+    cave: (trees: 0.0, bushes: 0.0, rocks: 0.04),
+    floor: {
+        SpiderCave: (spires: 0.05, crystals: 0.025, webs: 0.06),
+        LavaCave:   (spires: 0.07, crystals: 0.02,  webs: 0.0),
+        IceCave:    (spires: 0.09, crystals: 0.04,  webs: 0.0),
+    },
+)

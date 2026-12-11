@@ -1,0 +1,7 @@
+// A lone shrine that blesses whoever touches it.
+(
+    site: Some(Shrine),
+    place: Scatter(weight: 1),
+    clear: 9.0,
+    props: [(make: Prop(Shrine), at: (0.0, 0.0))],
+)

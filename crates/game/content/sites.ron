@@ -1,0 +1,14 @@
+// Side goals away from the road. A chunk at least `min_town` metres from
+// any town holds one by `chance`, if its spot is `min_road` from the road:
+// a scattered piece from `pieces/`, picked by its weight. A vein's ore
+// comes from the first row whose `up_to` reaches the spot's level.
+(
+    chance: 0.16,
+    min_town: 70.0,
+    min_road: 18.0,
+    ores: [
+        (up_to: 4, ores: [PigIron, CloudIron, ColdCopper]),
+        (up_to: 10, ores: [CloudIron, ColdCopper, RedCopper]),
+        (up_to: 255, ores: [BlackIron, DarkCrystal, RedCopper]),
+    ],
+)

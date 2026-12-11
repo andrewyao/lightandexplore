@@ -1,0 +1,8 @@
+// A hero by a campfire, to recruit.
+(
+    site: Some(Wanderer),
+    place: Scatter(weight: 2),
+    clear: 9.0,
+    props: [(make: Prop(Campfire), at: (0.0, 0.0))],
+    spawns: [(at: (1.8, 0.0), who: Wanderer)],
+)

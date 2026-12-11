@@ -4,6 +4,7 @@
 //! - `geom`       ground-plane vectors, footprints, the yaw convention.
 //! - `rng`        a seeded PCG32. The only source of randomness.
 //! - `world`      the endless chunked world, the road and its towns.
+//! - `content`    the world's tuning tables, read from `content/*.ron`.
 //! - `stats`      classes, attributes, skills, and `derive`.
 //! - `item`       gear, potions, materials, and forging.
 //! - `beast`      the animals and their numbers.
@@ -26,6 +27,7 @@ mod authority;
 pub mod beast;
 mod brain;
 mod combat;
+pub mod content;
 pub mod geom;
 pub mod item;
 pub mod model;

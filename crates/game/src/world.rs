@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::beast::Species;
+use crate::content::{self, Make, Place, SetPiece, Who};
 use crate::geom::{Aabb2, Footprint, Vec2, Vec3, facing, finite};
 use crate::item::Material;
 use crate::rng::Rng;
@@ -108,7 +109,7 @@ impl ChunkKey {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Biome {
     Meadow,
     Forest,
@@ -118,6 +119,8 @@ pub enum Biome {
 }
 
 impl Biome {
+    pub const ALL: [Biome; 5] = [Biome::Meadow, Biome::Forest, Biome::Hills, Biome::Marsh, Biome::Snow];
+
     /// What a chunk of `theme`'s leg grows, from the noise's `wild` pick.
     /// Snow belongs to snow peaks, so grassland never turns white.
     pub fn within(theme: Theme, wild: Biome) -> Biome {
@@ -639,6 +642,20 @@ impl Route {
         }
         let (into, _) = self.openings(n);
         Some(*self.towns.get(n)? + into? * LAIR_OUT)
+    }
+
+    /// The spot `off` metres to the right of the road, walking toward town
+    /// `leg`, `along` the way through that leg; and which way is away from
+    /// the road there.
+    pub fn beside(&self, leg: usize, along: f32, off: f32) -> Option<(Vec2, Vec2)> {
+        let first = 4 * leg.checked_sub(1)?;
+        let f = along.clamp(0.0, 1.0) * 4.0;
+        let i = (f.floor() as usize).min(3);
+        let (a, b) = (*self.path.get(first + i)?, *self.path.get(first + i + 1)?);
+        let on = a.lerp(b, f - i as f32);
+        let right = crate::geom::right(yaw_of(b - a));
+        let away = if off < 0.0 { -right } else { right };
+        Some((on + right * off, away))
     }
 
     /// How dangerous the wild is at `p`: deeper along the road and farther
@@ -1167,40 +1184,42 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
     };
 
     // A side goal, now and then, away from road and town.
-    let mut site_at = None;
-    if town_dist > 70.0 && rng.chance(0.16) {
+    // Set pieces: each pinned one whose props reach this chunk, and now and
+    // then a scattered side goal away from road and town.
+    let content = content::get();
+    let mut cleared: Vec<(Vec2, f32)> = Vec::new();
+    let mut set_down = |piece: &SetPiece, anchor: Vec2, yaw: f32, rng: &mut Rng, cleared: &mut Vec<(Vec2, f32)>| {
+        let laid = lay(piece, anchor, yaw, rng, route.level_at(anchor), (theme, biome), &content.sites);
+        props.extend(laid.props.into_iter().filter(|p| ChunkKey::of(p.pos) == key));
+        if ChunkKey::of(anchor) == key {
+            spawns.extend(laid.spawns);
+            sites.extend(piece.site.map(|kind| Site { kind, pos: anchor }));
+        }
+        cleared.push((anchor, piece.clear));
+    };
+    for piece in &content.pieces {
+        if let Place::Pinned { leg, along, off } = piece.place
+            && let Some((anchor, away)) = route.beside(leg, along, off)
+            && anchor.distance(center) < CHUNK + piece.reach()
+        {
+            let mut prng = Rng::new(mix(seed, PINNED_SALT, piece.name.bytes().fold(0, |h, b| h * 31 + i64::from(b))));
+            set_down(piece, anchor, yaw_of(away), &mut prng, &mut cleared);
+        }
+    }
+    if town_dist > content.sites.min_town && rng.chance(content.sites.chance) {
         let p = center + Vec2::new(rng.range(-6.0, 6.0), rng.range(-6.0, 6.0));
-        if road_dist(p) > 18.0 && town_clear(p) && dry(p) {
-            let level = route.level_at(p);
-            let kind = match rng.below(10) {
-                0..=2 => SiteKind::Ruin,
-                3..=4 => SiteKind::Camp,
-                5 => SiteKind::Shrine,
-                6..=7 => SiteKind::Vein,
-                _ => SiteKind::Wanderer,
-            };
-            site_at = Some(p);
-            sites.push(Site { kind, pos: p });
-            site(&mut rng, kind, p, level, (theme, biome), &mut props, &mut spawns);
+        let pinned_clear = cleared.iter().all(|(q, r)| q.distance(p) > r + content::SCATTER_REACH);
+        if road_dist(p) > content.sites.min_road && town_clear(p) && dry(p) && pinned_clear {
+            let piece = content.scattered(rng.below(content.scatter_weight()));
+            let mut prng = Rng::new(mix(seed ^ SCATTER_SALT, i64::from(key.x), i64::from(key.z)));
+            set_down(piece, p, 0.0, &mut prng, &mut cleared);
         }
     }
 
     // Scenery on a jittered grid: trees, bushes, and rocks in the open;
     // spires, crystals, and webs on a cave's floor.
-    let (trees, bushes, rocks) = match (theme.cave(), biome) {
-        (true, _) => (0.0, 0.0, 0.04),
-        (_, Biome::Meadow) => (0.05, 0.06, 0.02),
-        (_, Biome::Forest) => (0.32, 0.08, 0.03),
-        (_, Biome::Hills) => (0.06, 0.03, 0.12),
-        (_, Biome::Marsh) => (0.1, 0.12, 0.01),
-        (_, Biome::Snow) => (0.14, 0.01, 0.06),
-    };
-    let (spires, crystals, webs) = match theme {
-        Theme::SpiderCave => (0.05, 0.025, 0.06),
-        Theme::LavaCave => (0.07, 0.02, 0.0),
-        Theme::IceCave => (0.09, 0.04, 0.0),
-        _ => (0.0, 0.0, 0.0),
-    };
+    let content::Growth { trees, bushes, rocks } = content.scenery.growth(theme, biome);
+    let content::Floor { spires, crystals, webs } = content.scenery.floor(theme);
     let cell = 4.0;
     let cells = (CHUNK / cell) as i32;
     for gz in 0..cells {
@@ -1215,7 +1234,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
             let s = rng.range(0.75, 1.25);
             if road_dist(p) < ROAD_WIDTH + 2.5
                 || !town_clear(p)
-                || site_at.is_some_and(|q| q.distance(p) < 9.0)
+                || cleared.iter().any(|(q, r)| q.distance(p) < *r)
                 || !dry(p)
             {
                 continue;
@@ -1263,9 +1282,9 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
 
     // A pack of beasts roams most chunks outside town: in a cave, on its
     // floor by the road; by a river, in the water.
-    if town_dist > TOWN_RADIUS + 25.0 && near_town < MAX_TOWNS && rng.chance(0.45) {
+    if town_dist > TOWN_RADIUS + 25.0 && near_town < MAX_TOWNS && rng.chance(content.packs.chance) {
         let jitter = Vec2::new(rng.range(-10.0, 10.0), rng.range(-10.0, 10.0));
-        let roll = rng.below(6);
+        let roll = rng.below(content::PACK_ROLLS);
         let extra = rng.below(3);
         let at = if theme.cave() {
             roads
@@ -1285,7 +1304,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
             Some(center + jitter).filter(|p| dry(*p))
         };
         if let Some(p) = at.filter(|p| town_clear(*p)) {
-            let (species, count) = pack(theme, biome, river.is_some(), roll, extra);
+            let (species, count) = content.packs.pick(theme, biome, river.is_some(), roll, extra);
             spawns.push(Spawn::Pack {
                 species,
                 count: count as u8,
@@ -1308,115 +1327,75 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
     }
 }
 
-/// Who roams a chunk of `theme`'s leg growing `biome`, by a `roll` below 6,
-/// and how many, `extra` (below 3) adding to some.
-fn pack(theme: Theme, biome: Biome, river: bool, roll: usize, extra: usize) -> (Species, usize) {
-    match (theme, biome, roll) {
-        (Theme::River, _, _) if river => (Species::Crocodile, 1 + extra.min(1)),
-        (Theme::SnowPeak, _, 0..=4) => (Species::SnowLeopard, 1 + extra.min(1)),
-        (Theme::SnowPeak, _, _) => (Species::Wolf, 2 + extra),
-        (Theme::SpiderCave, _, 0..=2) => (Species::Spiderling, 3 + extra),
-        (Theme::SpiderCave, _, _) => (Species::GiantSpider, 1 + extra.min(1)),
-        (Theme::LavaCave, _, _) => (Species::LavaGuardian, 1 + extra.min(1)),
-        (Theme::IceCave, _, _) => (Species::IceSoldier, 2 + extra.min(1)),
-        (_, Biome::Meadow, 0..=2) => (Species::Deer, 2 + extra),
-        (_, Biome::Meadow, _) => (Species::Fox, 1 + extra.min(1)),
-        (_, Biome::Forest | Biome::Snow, 0..=3) => (Species::Wolf, 2 + extra),
-        (_, Biome::Forest | Biome::Snow, _) => (Species::DireWolf, 1),
-        (_, Biome::Hills, 0..=2) => (Species::Stag, 1 + extra.min(1)),
-        (_, Biome::Hills, _) => (Species::Wolf, 2 + extra.min(1)),
-        (_, Biome::Marsh, 0..=2) => (Species::Fox, 2 + extra.min(1)),
-        (_, Biome::Marsh, _) => (Species::Wolf, 2 + extra.min(1)),
+const PINNED_SALT: i64 = 0x0091_ece5;
+const SCATTER_SALT: u64 = 0x5ca7_7e12;
+
+/// What a piece puts down, wherever it falls.
+struct Laid {
+    props: Vec<Prop>,
+    spawns: Vec<Spawn>,
+}
+
+/// Who keeps a camp on `theme`'s leg in `biome`: its leader, then the rest.
+/// By a river, the grassland's, since crocodiles keep to the water.
+fn camp(theme: Theme, biome: Biome) -> (Species, Species) {
+    match theme {
+        Theme::Grassland | Theme::River if matches!(biome, Biome::Hills) => (Species::DireWolf, Species::Stag),
+        Theme::Grassland | Theme::River => (Species::DireWolf, Species::Wolf),
+        t => (Species::guardian_of(t).1, Species::guardian_of(t).1),
     }
 }
 
-fn site(
-    rng: &mut Rng,
-    kind: SiteKind,
-    p: Vec2,
-    level: u8,
-    (theme, biome): (Theme, Biome),
-    props: &mut Vec<Prop>,
-    spawns: &mut Vec<Spawn>,
-) {
-    let mut put = |kind: PropKind, at: Vec2, size: Vec3| {
-        props.push(Prop::new(kind, at, 0.0, size));
-    };
-    match kind {
-        SiteKind::Ruin => {
-            for i in 0..6 {
-                let a = i as f32 / 6.0 * std::f32::consts::TAU;
-                let h = rng.range(1.0, 4.0);
-                put(PropKind::Pillar, p + facing(a) * 6.0, Vec3::new(1.0, h, 1.0));
-            }
-            put(PropKind::Chest, p, Vec3::new(1.0, 1.0, 1.0));
-        }
-        SiteKind::Camp => {
-            put(PropKind::Campfire, p, Vec3::new(1.0, 1.0, 1.0));
-            put(
-                PropKind::Chest,
-                p + Vec2::new(2.5, 0.0),
-                Vec3::new(1.0, 1.0, 1.0),
-            );
-            for i in 0..3 {
-                put(
-                    PropKind::Bones,
-                    p + facing(i as f32 * 2.1) * 4.0,
-                    Vec3::new(1.0, 1.0, 1.0),
-                );
-            }
-            // A camp of the leg's own beasts on dry land: by a river, the
-            // grassland's, since crocodiles keep to the water.
-            let (leader, species) = match theme {
-                Theme::Grassland | Theme::River if matches!(biome, Biome::Hills) => (Species::DireWolf, Species::Stag),
-                Theme::Grassland | Theme::River => (Species::DireWolf, Species::Wolf),
-                t => (Species::guardian_of(t).1, Species::guardian_of(t).1),
+/// Every prop and spawn of `piece` set down at `anchor` and turned by `yaw`,
+/// drawing from `rng` in the same order whichever chunk is being built.
+fn lay(piece: &SetPiece, anchor: Vec2, yaw: f32, rng: &mut Rng, level: u8, (theme, biome): (Theme, Biome), sites: &content::Sites) -> Laid {
+    let ahead = facing(yaw);
+    let side = Vec2::new(ahead.y, -ahead.x);
+    let place = |(x, z): (f32, f32)| anchor + side * x + ahead * z;
+    let props = piece
+        .props
+        .iter()
+        .map(|p| {
+            let kind = match p.make {
+                Make::Prop(kind) => kind,
+                Make::VeinOre => {
+                    let ores = sites.ores(level);
+                    PropKind::Ore(ores[rng.below(ores.len())])
+                }
             };
-            spawns.push(Spawn::Pack {
+            let (x, y, z) = p.size;
+            let y = p.tall.map_or(y, |(lo, hi)| rng.range(lo, hi));
+            Prop::new(kind, place(p.at), p.yaw + yaw, Vec3::new(x, y, z))
+        })
+        .collect();
+    let (leader, follower) = camp(theme, biome);
+    let spawns = piece
+        .spawns
+        .iter()
+        .map(|s| {
+            let at = place(s.at);
+            let level = level.saturating_add(s.level);
+            let pack = |species| Spawn::Pack {
                 species,
-                count: 3,
-                level: level.saturating_add(1),
-                at: p + Vec2::new(-3.0, 3.0),
-            });
-            spawns.push(Spawn::Pack {
-                species: leader,
-                count: 1,
-                level: level.saturating_add(1),
-                at: p + Vec2::new(3.0, -3.0),
-            });
-        }
-        SiteKind::Shrine => put(PropKind::Shrine, p, Vec3::new(1.0, 1.0, 1.0)),
-        SiteKind::Vein => {
-            let ores: &[Material] = match level {
-                0..=4 => &[Material::PigIron, Material::CloudIron, Material::ColdCopper],
-                5..=10 => &[Material::CloudIron, Material::ColdCopper, Material::RedCopper],
-                _ => &[
-                    Material::BlackIron,
-                    Material::DarkCrystal,
-                    Material::RedCopper,
-                ],
+                count: s.count,
+                level,
+                at,
             };
-            for i in 0..3 {
-                let m = ores[rng.below(ores.len())];
-                put(
-                    PropKind::Ore(m),
-                    p + facing(i as f32 * 2.1) * 3.0,
-                    Vec3::new(1.0, 1.0, 1.0),
-                );
+            match s.who {
+                Who::Beast(species) => pack(species),
+                Who::CampLeader => pack(leader),
+                Who::CampFollower => pack(follower),
+                Who::Wanderer => Spawn::Hero {
+                    class: Class::ALL[rng.below(Class::ALL.len())],
+                    level: level.max(1),
+                    at,
+                    name: rng.below(usize::from(NAMES)) as u16,
+                    female: rng.chance(0.5),
+                },
             }
-        }
-        SiteKind::Wanderer => {
-            put(PropKind::Campfire, p, Vec3::new(1.0, 1.0, 1.0));
-            spawns.push(Spawn::Hero {
-                class: Class::ALL[rng.below(4)],
-                level: level.max(1),
-                at: p + Vec2::new(1.8, 0.0),
-                name: rng.below(usize::from(NAMES)) as u16,
-                female: rng.chance(0.5),
-            });
-        }
-        SiteKind::Lair => {}
-    }
+        })
+        .collect();
+    Laid { props, spawns }
 }
 
 /// Recruitable heroes' names, indexed by `Spawn::Hero::name`.
@@ -1809,6 +1788,77 @@ mod tests {
             if theme.cave() {
                 assert!(seen.iter().all(|s| !strays.contains(s)), "{theme:?}: {seen:?}");
             }
+        }
+    }
+
+    /// Every chunk within three of the road through the first `legs` legs
+    /// of `seed`'s world: towns, lairs, every theme, rivers, and sites.
+    fn road_band(seed: u64, legs: usize) -> (Route, BTreeSet<ChunkKey>) {
+        let route = Route::new(seed);
+        let keys = route.path[..=4 * legs]
+            .iter()
+            .flat_map(|&p| ChunkKey::of(p).around(3))
+            .collect();
+        (route, keys)
+    }
+
+    /// FNV-1a over everything a chunk holds, spawns included.
+    fn fingerprint(chunks: impl Iterator<Item = Chunk>) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for c in chunks {
+            for b in format!("{c:?}").bytes() {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+
+    #[test]
+    fn the_world_generates_exactly_as_it_always_has() {
+        let mut themes = BTreeSet::new();
+        let mut sites = BTreeSet::new();
+        let mut got = Vec::new();
+        for seed in [1, 7, 42] {
+            let (route, keys) = road_band(seed, 8);
+            let chunks: Vec<Chunk> = keys.iter().map(|&k| generate(seed, k, &route)).collect();
+            themes.extend(chunks.iter().map(|c| c.theme));
+            sites.extend(chunks.iter().flat_map(|c| c.sites.iter().map(|s| s.kind.name())));
+            let wild = fingerprint(chunks.iter().filter(|c| c.sites.is_empty()).cloned());
+            got.push((wild, fingerprint(chunks.into_iter())));
+        }
+        assert_eq!(themes.len(), Theme::ALL.len(), "the sample covers every theme: {themes:?}");
+        assert_eq!(sites.len(), 6, "the sample covers every site kind: {sites:?}");
+        // Per seed: the chunks without a site, then every chunk. Change these
+        // only on purpose: a new piece, or a changed table, moves the world
+        // under every saved seed.
+        let want = [
+            (17_615_124_803_260_635_804, 9_669_429_160_978_434_717),
+            (2_291_718_297_009_891_088, 17_036_348_740_634_581_751),
+            (16_108_307_820_943_900_562, 11_590_036_559_521_530_856),
+        ];
+        assert_eq!(got, want, "saved worlds would change");
+    }
+
+    #[test]
+    fn a_pinned_piece_stands_whole_beside_the_road_once_per_world() {
+        for seed in [1, 7, 42] {
+            let route = Route::new(seed);
+            let content = content::get();
+            let gate = content.pieces.iter().find(|p| p.name == "fallen_gate").expect("embedded");
+            let Place::Pinned { leg, along, off } = gate.place else { panic!("pinned") };
+            let (anchor, _) = route.beside(leg, along, off).expect("on the road");
+            let road = route.piece(anchor).distance;
+            assert!((road - off).abs() < 1.0, "{off} m from the road, not {road}");
+            let chunks: Vec<Chunk> = ChunkKey::of(anchor).around(2).into_iter().map(|k| generate(seed, k, &route)).collect();
+            let near = |kind: PropKind| {
+                chunks.iter().flat_map(|c| &c.props).filter(|p| p.kind == kind && p.pos.distance(anchor) <= gate.reach() + 0.01).count()
+            };
+            assert_eq!(near(PropKind::Pillar), 4, "every column, across chunk edges (seed {seed})");
+            assert_eq!(near(PropKind::Chest), 1);
+            let sites: Vec<&Site> = chunks.iter().flat_map(|c| &c.sites).filter(|s| s.pos == anchor).collect();
+            assert_eq!(sites.len(), 1, "one site on the map");
+            let trees = chunks.iter().flat_map(|c| &c.props).filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Bush));
+            assert!(trees.into_iter().all(|t| t.pos.distance(anchor) >= gate.clear), "its ground stays clear");
         }
     }
 

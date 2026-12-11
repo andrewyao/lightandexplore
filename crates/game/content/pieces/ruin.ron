@@ -1,0 +1,15 @@
+// A ring of broken columns about a chest.
+(
+    site: Some(Ruin),
+    place: Scatter(weight: 3),
+    clear: 9.0,
+    props: [
+        (make: Prop(Pillar), at: (0.0, 6.0), tall: Some((1.0, 4.0))),
+        (make: Prop(Pillar), at: (5.2, 3.0), tall: Some((1.0, 4.0))),
+        (make: Prop(Pillar), at: (5.2, -3.0), tall: Some((1.0, 4.0))),
+        (make: Prop(Pillar), at: (0.0, -6.0), tall: Some((1.0, 4.0))),
+        (make: Prop(Pillar), at: (-5.2, -3.0), tall: Some((1.0, 4.0))),
+        (make: Prop(Pillar), at: (-5.2, 3.0), tall: Some((1.0, 4.0))),
+        (make: Prop(Chest), at: (0.0, 0.0)),
+    ],
+)

@@ -1,0 +1,25 @@
+// Who roams a chunk outside town. A chunk holds a pack by `chance`; then
+// the first row that fits the chunk's leg, biome, and a roll below 6 picks
+// the species. A row with no themes or no biomes fits any; `river: true`
+// fits only by a river's water. The pack is `count` strong, plus up to
+// `extra` more.
+(
+    chance: 0.45,
+    rows: [
+        (themes: [River], river: true, species: Crocodile, count: 1, extra: 1),
+        (themes: [SnowPeak], roll: (0, 4), species: SnowLeopard, count: 1, extra: 1),
+        (themes: [SnowPeak], species: Wolf, count: 2, extra: 2),
+        (themes: [SpiderCave], roll: (0, 2), species: Spiderling, count: 3, extra: 2),
+        (themes: [SpiderCave], species: GiantSpider, count: 1, extra: 1),
+        (themes: [LavaCave], species: LavaGuardian, count: 1, extra: 1),
+        (themes: [IceCave], species: IceSoldier, count: 2, extra: 1),
+        (biomes: [Meadow], roll: (0, 2), species: Deer, count: 2, extra: 2),
+        (biomes: [Meadow], species: Fox, count: 1, extra: 1),
+        (biomes: [Forest, Snow], roll: (0, 3), species: Wolf, count: 2, extra: 2),
+        (biomes: [Forest, Snow], species: DireWolf, count: 1),
+        (biomes: [Hills], roll: (0, 2), species: Stag, count: 1, extra: 1),
+        (biomes: [Hills], species: Wolf, count: 2, extra: 1),
+        (biomes: [Marsh], roll: (0, 2), species: Fox, count: 2, extra: 1),
+        (biomes: [Marsh], species: Wolf, count: 2, extra: 1),
+    ],
+)

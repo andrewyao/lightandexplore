@@ -1,0 +1,16 @@
+// Hand-placed: the ruin of an older gate beside the first leg's road,
+// halfway to the first walled town, with a chest in its shelter.
+(
+    site: Some(Ruin),
+    place: Pinned(leg: 1, along: 0.5, off: 14.0),
+    clear: 10.0,
+    props: [
+        (make: Prop(Pillar), at: (-3.0, 0.0), size: (1.2, 4.5, 1.2)),
+        (make: Prop(Pillar), at: (3.0, 0.0), size: (1.2, 3.2, 1.2)),
+        (make: Prop(Pillar), at: (-5.5, 1.5), size: (1.0, 1.4, 1.0)),
+        (make: Prop(Pillar), at: (6.0, -1.0), size: (1.0, 0.8, 1.0)),
+        (make: Prop(Rock(1)), at: (1.0, 2.5), yaw: 0.7),
+        (make: Prop(Bones), at: (-1.5, -2.0), yaw: 2.0),
+        (make: Prop(Chest), at: (0.0, -1.0), yaw: 3.14),
+    ],
+)

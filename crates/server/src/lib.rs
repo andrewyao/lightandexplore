@@ -3,7 +3,9 @@
 //! `GET /ws/{room}` upgrades to a WebSocket that speaks binary `game` frames.
 //! `GET /rooms` is the room list as JSON (`game::rooms::Listing`).
 //! Everything else is served from the client's `dist` directory.
+//! `content` reads the world's content from disk, for editing it live.
 
+pub mod content;
 pub mod room;
 
 use std::io;
