@@ -1739,3 +1739,107 @@ fn a_spiders_bite_poisons_slowing_and_numbing_the_more_the_stronger_the_spider()
     alone(&mut room, 5 * TICK_HZ);
     assert!(room.actors[&a].alive() && room.actors[&a].hp == 1, "poison alone downs no one");
 }
+
+fn give_robe(room: &mut Room, who: ActorId, level: u8) {
+    room.with_hero(who, |h| {
+        assert!(h.pack.add_item(Item::plain(Base::FlyingRobe, level)));
+    });
+}
+
+/// Lifts `who`, whole, `h` metres over where it stands and ticks until it
+/// lands, attacking all the way: how far it came down from where it rose,
+/// and each tick aloft whether it glided, swung, and its dexterity.
+fn glide_down(room: &mut Room, who: ActorId, h: f32) -> (f32, Vec<(bool, bool, u16)>) {
+    let x = room.actors.get_mut(&who).expect("hero");
+    x.hp = x.max_hp();
+    x.body.z += h;
+    x.input.attack = true;
+    let from = x.body.pos;
+    let mut aloft = Vec::new();
+    for _ in 0..60 * TICK_HZ {
+        room.tick();
+        let a = &room.actors[&who];
+        if a.body.vz == 0.0 {
+            return (a.body.pos.distance(from), aloft);
+        }
+        let dex = a.hero().expect("hero").derived.attrs.dex;
+        aloft.push((a.body.gliding, a.pulse & flag::SWING != 0, dex));
+    }
+    panic!("never landed");
+}
+
+#[test]
+fn a_flying_robe_sets_its_bearer_down_far_off_and_unhurt_from_a_height_that_downs_the_bare() {
+    let mut bare = Room::new(19);
+    let a = join(&mut bare, 1, "Ann", Class::Fighter);
+    bare.tick();
+    drop_from(&mut bare, a, 30.0);
+    assert!(!bare.actors[&a].alive(), "30 m downs a bare-handed hero");
+
+    let mut room = Room::new(19);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    give_robe(&mut room, a, 1);
+    let full = room.actors[&a].max_hp();
+    let (far, aloft) = glide_down(&mut room, a, 30.0);
+    assert!(aloft.iter().any(|t| t.0), "it glided");
+    assert_eq!(room.actors[&a].hp, full, "and landed unhurt");
+    assert!(far > 40.0, "far off: {far} m");
+    assert!(!room.actors[&a].body.gliding);
+}
+
+#[test]
+fn a_low_robe_ties_the_hands_and_numbs_aloft_and_a_high_one_far_less() {
+    let mut room = Room::new(19);
+    let a = join(&mut room, 1, "Ann", Class::Archer);
+    room.tick();
+    let whole = room.actors[&a].hero().expect("hero").derived.attrs.dex;
+
+    give_robe(&mut room, a, 1);
+    let (_, aloft) = glide_down(&mut room, a, 20.0);
+    let gliding: Vec<_> = aloft.iter().filter(|t| t.0).collect();
+    assert!(gliding.len() > 2 * TICK_HZ as usize);
+    assert!(gliding.iter().all(|t| !t.1), "no shot from a level 1 robe");
+    assert!(gliding.iter().all(|t| t.2 < whole * 3 / 4), "numbed to about half: {:?} of {whole}", gliding[0].2);
+    assert!(aloft.iter().filter(|t| !t.0).any(|t| t.1), "it shoots while falling, before the robe opens");
+    assert_eq!(room.actors[&a].hero().expect("hero").derived.attrs.dex, whole, "whole again on the ground");
+    ticks(&mut room, 2 * TICK_HZ);
+    assert!(room.actors[&a].pulse & flag::SWING != 0 || room.actors[&a].ready > room.now, "and it shoots again");
+
+    give_robe(&mut room, a, 30);
+    let (_, aloft) = glide_down(&mut room, a, 20.0);
+    let gliding: Vec<_> = aloft.iter().filter(|t| t.0).collect();
+    assert!(gliding.iter().any(|t| t.1), "a level 30 robe frees the hands");
+    let dex = gliding[0].2;
+    assert!(dex < whole && dex > whole * 3 / 4, "and numbs a little: {dex} of {whole}");
+    assert_eq!(room.actors[&a].hero().expect("hero").derived.attrs.dex, whole);
+}
+
+#[test]
+fn a_flying_robe_is_carried_and_never_worn() {
+    let mut room = Room::new(19);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    room.with_hero(a, |h| {
+        h.gear.put(Slot::Body, Item::plain(Base::Robe, 1));
+    });
+    give_robe(&mut room, a, 1);
+    let at = room.actors[&a].hero().expect("hero").pack.items.len() - 1;
+    act(&mut room, 1, Action::Equip(at as u8));
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.pack.items[at].base, Base::FlyingRobe, "still in the pack");
+    assert_eq!(h.gear.get(Slot::Body).map(|i| i.base), Some(Base::Robe), "the armour stays on");
+    assert_eq!(h.pack.robe(), Some(1));
+}
+
+#[test]
+fn a_robes_glide_off_a_cliff_and_the_replica_knows() {
+    let mut m = Mirror::new(15);
+    let you = m.replica.you();
+    give_robe(&mut m.room, you, 1);
+    let (top, down) = find_cliff(m.room.map());
+    m.room.place(you, top - down * 3.0);
+    let (low, high, fastest) = m.walk(crate::geom::yaw_toward(down), 0.0, 200, |_| false);
+    assert!(high - low > 6.0, "came down from {high} to {low}");
+    assert!(fastest < 10.0, "borne down, never falling freely: {fastest}");
+}

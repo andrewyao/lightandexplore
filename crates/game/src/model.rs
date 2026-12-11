@@ -33,8 +33,12 @@ pub struct Body {
     #[serde(deserialize_with = "finite")]
     pub vz: f32,
     /// Way on, metres per second, while sliding on skis or ice or flying
-    /// off either; zero underfoot anywhere else.
+    /// off either, or borne on a flying robe; zero underfoot anywhere else.
     pub glide: Vec2,
+    /// A flying robe is open over it. `physics::step` alone sets it, so
+    /// the room and its replicas agree on every tick of a glide.
+    #[serde(default)]
+    pub gliding: bool,
 }
 
 /// One tick of a player's intent.

@@ -293,7 +293,8 @@ impl Replica {
         let s = self.sheet.as_ref().map_or(1.0, |s| s.derived.speed);
         let picks = self.sheet.as_ref().is_some_and(|s| s.gear.climbs());
         let leaping = self.vitals.is_some_and(|v| v.leap > 0);
-        Motion::hero(BASE_SPEED * s, leaping, picks)
+        let robe = self.sheet.as_ref().and_then(|s| s.pack.robe());
+        Motion::hero(BASE_SPEED * s, leaping, picks, robe)
     }
 
     /// One client tick of intent. Moves the prediction and returns the
@@ -451,5 +452,6 @@ fn lerp(a: Body, b: Body, t: f32) -> Body {
         z: a.z + (b.z - a.z) * t,
         vz: b.vz,
         glide: b.glide,
+        gliding: b.gliding,
     }
 }

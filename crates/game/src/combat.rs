@@ -222,6 +222,9 @@ impl Room {
             let Some(a) = self.actors.get(&id) else {
                 continue;
             };
+            if a.hero().is_some_and(|h| !h.armed()) {
+                continue;
+            }
             let input = a.input;
             if (1..=3).contains(&input.skill) {
                 self.use_skill(id, usize::from(input.skill - 1));

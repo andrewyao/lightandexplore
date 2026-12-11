@@ -185,6 +185,9 @@ pub fn item_title(item: &Item) -> String {
 
 /// Whether `class` can wear `item`, and if not, why.
 pub fn wearable(item: &Item, class: Class, level: u8) -> Result<(), String> {
+    if item.base.slot().is_none() {
+        return Err("carried, never worn".into());
+    }
     if !item.base.usable_by(class) {
         return Err(format!("{}s can't use this", class.name()));
     }
@@ -194,8 +197,9 @@ pub fn wearable(item: &Item, class: Class, level: u8) -> Result<(), String> {
     Ok(())
 }
 
-pub fn slot_label(s: Slot) -> &'static str {
-    s.name()
+/// Where an item of a base with `slot` goes: worn there, or carried.
+pub fn slot_label(slot: Option<Slot>) -> &'static str {
+    slot.map_or("Carried", Slot::name)
 }
 
 /// The derived stats as the character panel lists them.

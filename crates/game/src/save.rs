@@ -80,8 +80,8 @@ impl CharacterSave {
         let level = self.level;
         let gear_ok = |gear: &Equipment, class: Class, level: u8| {
             gear.iter().all(|(slot, item)| {
-                let fits = item.base.slot() == *slot
-                    || (*slot == Slot::Ring2 && item.base.slot() == Slot::Ring1);
+                let fits = item.base.slot() == Some(*slot)
+                    || (*slot == Slot::Ring2 && item.base.slot() == Some(Slot::Ring1));
                 fits && item.base.usable_by(class)
                     && item.plausible()
                     && item.level <= level.saturating_add(5)

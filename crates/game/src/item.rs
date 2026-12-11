@@ -93,6 +93,9 @@ pub enum Base {
     RocketLauncher,
     /// Worn on the hands: climbs cliffs at more than twice the pace.
     ClimbingPicks,
+    /// Carried, never worn: opens over a long drop and glides its bearer
+    /// down. Only a valley's rack gives one.
+    FlyingRobe,
 }
 
 /// How a weapon attacks.
@@ -161,7 +164,7 @@ impl Base {
         Base::RocketLauncher,
     ];
 
-    pub const ALL: [Base; 25] = [
+    pub const ALL: [Base; 26] = [
         Base::Sword,
         Base::Axe,
         Base::Blade,
@@ -187,6 +190,7 @@ impl Base {
         Base::Railgun,
         Base::RocketLauncher,
         Base::ClimbingPicks,
+        Base::FlyingRobe,
     ];
 
     pub fn name(self) -> &'static str {
@@ -216,12 +220,14 @@ impl Base {
             Base::Railgun => "Railgun",
             Base::RocketLauncher => "Rocket Launcher",
             Base::ClimbingPicks => "Climbing Picks",
+            Base::FlyingRobe => "Flying Robe",
         }
     }
 
-    /// Where it is worn. Rings go in either ring slot.
-    pub fn slot(self) -> Slot {
-        match self {
+    /// Where it is worn, if it is worn at all. Rings go in either ring
+    /// slot.
+    pub fn slot(self) -> Option<Slot> {
+        Some(match self {
             Base::Shield => Slot::OffHand,
             Base::Cap | Base::Helm => Slot::Head,
             Base::Robe | Base::Leather | Base::Plate => Slot::Body,
@@ -229,12 +235,19 @@ impl Base {
             Base::Boots | Base::Greaves => Slot::Boots,
             Base::Ring => Slot::Ring1,
             Base::Amulet => Slot::Amulet,
+            Base::FlyingRobe => return None,
             _ => Slot::MainHand,
-        }
+        })
     }
 
     pub fn is_weapon(self) -> bool {
-        self.slot() == Slot::MainHand
+        self.slot() == Some(Slot::MainHand)
+    }
+
+    /// Whether beasts drop it, chests hold it, and smiths forge it: all
+    /// that is worn. A flying robe comes only from a valley's rack.
+    pub fn made(self) -> bool {
+        self.slot().is_some()
     }
 
     pub fn ranged(self) -> bool {
@@ -322,7 +335,7 @@ impl Base {
             Base::ClimbingPicks => &[(Stat::Defense, 1)],
             Base::Boots => &[(Stat::Defense, 1), (Stat::Speed, 4)],
             Base::Greaves => &[(Stat::Defense, 3)],
-            Base::Ring | Base::Amulet => &[],
+            Base::Ring | Base::Amulet | Base::FlyingRobe => &[],
         }
     }
 
@@ -936,6 +949,11 @@ impl Pack {
 
     pub fn add_gold(&mut self, n: u32) {
         self.gold = self.gold.saturating_add(n).min(MAX_GOLD);
+    }
+
+    /// The level of the best flying robe it holds: the one that opens.
+    pub fn robe(&self) -> Option<u8> {
+        self.items.iter().filter(|i| i.base == Base::FlyingRobe).map(|i| i.level).max()
     }
 
     pub fn affords(&self, cost: &Cost) -> bool {

@@ -393,6 +393,7 @@ impl Room {
             pack: save.pack.clone(),
             derived: Default::default(),
             poison: None,
+            gliding: false,
             saved_town: town,
             furthest: save.furthest.max(town),
             brain: Brain::default(),
@@ -769,7 +770,10 @@ impl Room {
                 refused = Some(format!("Needs level {}.", item.level));
                 return;
             }
-            let mut slot = item.base.slot();
+            let Some(mut slot) = item.base.slot() else {
+                refused = Some(format!("A {} is carried, not worn.", item.base.name()));
+                return;
+            };
             if slot == Slot::Ring1 && h.gear.get(Slot::Ring1).is_some() && h.gear.get(Slot::Ring2).is_none() {
                 slot = Slot::Ring2;
             }
@@ -902,9 +906,14 @@ impl Room {
         let giver = self.name_of(id);
         let mut worn = false;
         self.with_hero(to, |h| {
-            let slot = item.base.slot();
-            let better = h.gear.get(slot).is_none_or(|old| item.level > old.level || item.grade > old.grade);
-            if bot && item.base.usable_by(h.class) && item.wearable_at(h.level) && better && slot != Slot::OffHand {
+            let slot = item.base.slot().filter(|s| *s != Slot::OffHand);
+            let better = slot.is_some_and(|s| h.gear.get(s).is_none_or(|old| item.level > old.level || item.grade > old.grade));
+            if let Some(slot) = slot
+                && bot
+                && item.base.usable_by(h.class)
+                && item.wearable_at(h.level)
+                && better
+            {
                 if let Some(old) = h.gear.put(slot, item) {
                     h.pack.items.push(old);
                 }
@@ -931,6 +940,9 @@ impl Room {
         let (price, what) = match ware {
             Ware::Potion(p) => (p.price(), p.name().to_string()),
             Ware::Item(b) => {
+                if !b.made() {
+                    return self.note(id, format!("No merchant sells a {}.", b.name()));
+                }
                 if b.recipe().mechanic_only {
                     return self.note(id, "Only a mechanic can forge that.");
                 }
@@ -1115,6 +1127,9 @@ impl Room {
         let Some(h) = me.hero() else { return };
         if h.class != Class::Mechanic {
             return self.note(id, "Only a mechanic can forge.");
+        }
+        if !base.made() {
+            return self.note(id, format!("No anvil makes a {}.", base.name()));
         }
         if self.in_town(me.body.pos).is_none() {
             return self.note(id, "Forge at the anvil in town.");
@@ -1328,7 +1343,7 @@ impl Room {
         if !self.rng.chance(p) {
             return Goods::Gold(u32::from(level) * (2 + self.rng.below(5) as u32));
         }
-        let bases: Vec<Base> = crate::item::Base::ALL.iter().copied().filter(|b| !b.recipe().mechanic_only).collect();
+        let bases: Vec<Base> = crate::item::Base::ALL.iter().copied().filter(|b| b.made() && !b.recipe().mechanic_only).collect();
         let base = bases[self.rng.below(bases.len())];
         let r = self.rng.unit();
         let grade = match r {
@@ -1464,18 +1479,24 @@ impl Room {
         let now = self.now;
         for a in self.actors.values_mut() {
             let Some(h) = a.hero() else { continue };
-            let motion = Motion::hero(crate::stats::BASE_SPEED * h.derived.speed, a.leap_until > now, h.gear.climbs());
+            let motion = Motion::hero(crate::stats::BASE_SPEED * h.derived.speed, a.leap_until > now, h.gear.climbs(), h.pack.robe());
+            // The downed still drop to the ground, unhurt.
+            let still = Input {
+                yaw: a.body.yaw,
+                ..Input::default()
+            };
+            let input = if a.alive() { &a.input } else { &still };
+            let (body, landed) = step(a.body, input, motion, map);
+            a.body = body;
+            if let Kind::Hero(h) = &mut a.kind
+                && h.gliding != body.gliding
+            {
+                h.gliding = body.gliding;
+                h.refresh();
+            }
             if !a.alive() {
-                // The downed still drop to the ground, unhurt.
-                let still = Input {
-                    yaw: a.body.yaw,
-                    ..Input::default()
-                };
-                a.body = step(a.body, &still, motion, map).0;
                 continue;
             }
-            let (body, landed) = step(a.body, &a.input, motion, map);
-            a.body = body;
             let burnt = standing_in(map, body) == Some(crate::world::Pool::Lava) && now.is_multiple_of(TICK_HZ / 2);
             let fell = landed.filter(|h| *h > SAFE_FALL);
             let hurt = match (fell, burnt) {

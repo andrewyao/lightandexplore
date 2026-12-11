@@ -63,9 +63,11 @@ pub(crate) struct Hero {
     pub points: u16,
     pub gear: Equipment,
     pub pack: Pack,
-    /// `derived` with any poison it suffers worked in.
+    /// `derived` with any poison it suffers, and any glide, worked in.
     pub derived: Derived,
     pub poison: Option<Poison>,
+    /// Its body's flying robe is open, as of the last step.
+    pub gliding: bool,
     pub saved_town: u16,
     /// The furthest town it has reached in any room.
     pub furthest: u16,
@@ -106,9 +108,11 @@ impl Poison {
 impl Hero {
     pub fn refresh(&mut self) {
         let mut base = self.base;
-        if let Some(p) = self.poison {
+        // Shares of the whole dexterity each takes, so they add, not compound.
+        let numb = self.poison.map_or(0.0, Poison::numb) + self.grip().map_or(0.0, |g| 1.0 - crate::physics::poise(g));
+        if numb > 0.0 {
             let whole = derive(self.class, self.level, base, &self.gear).attrs.dex;
-            base.dex = base.dex.saturating_sub((f32::from(whole) * p.numb()).round() as u16);
+            base.dex = base.dex.saturating_sub((f32::from(whole) * numb).round() as u16);
         }
         self.derived = derive(self.class, self.level, base, &self.gear);
         if let Some(p) = self.poison {
@@ -123,6 +127,17 @@ impl Hero {
         let strength = self.poison.map_or(strength, |p| p.strength.max(strength));
         self.poison = Some(Poison { until, strength });
         self.refresh();
+    }
+
+    /// Its flying robe's grip while one is open over it.
+    pub fn grip(&self) -> Option<f32> {
+        self.pack.robe().filter(|_| self.gliding).map(crate::physics::grip)
+    }
+
+    /// Whether its hands are free for weapon and skills: always but in a
+    /// glide on a robe of too little grip.
+    pub fn armed(&self) -> bool {
+        self.grip().is_none_or(crate::physics::armed)
     }
 
     /// Rids it of poison, as time or a fall does.

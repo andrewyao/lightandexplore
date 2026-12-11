@@ -72,6 +72,7 @@ fn item(base: Base, grade: Grade) -> Vec<Instance> {
         Base::Cap => cap(),
         Base::Helm => helm(),
         Base::Robe => tunic([0.24, 0.26, 0.5], GOLD, false),
+        Base::FlyingRobe => tunic([0.80, 0.86, 0.93], [0.36, 0.62, 0.86], false),
         Base::Leather => tunic([0.46, 0.29, 0.16], [0.22, 0.13, 0.07], true),
         Base::Plate => cuirass(),
         Base::Gloves => pair(|hand| glove(hand, LEATHER, Material::Fabric, false), 0.15),

@@ -851,7 +851,7 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
                                     let item = s.gear.get(slot).cloned();
                                     let on = picked == Some(Pick::Worn(slot));
                                     view! {
-                                        <button class="worn" title=ui::slot_label(slot)
+                                        <button class="worn" title=ui::slot_label(Some(slot))
                                             on:click=move |_| pick.set(Some(Pick::Worn(slot)))>
                                             {match item {
                                                 Some(i) => tile(&i, on).into_any(),
@@ -1021,7 +1021,7 @@ fn Shop(sv: Sv, ui: Ui) -> impl IntoView {
                         </div>
                     }).collect_view()}
                     <h3>"Gear"</h3>
-                    {Base::ALL.into_iter().filter(|b| b.usable_by(class) && !b.recipe().mechanic_only).map(|b| view! {
+                    {Base::ALL.into_iter().filter(|b| b.made() && b.usable_by(class) && !b.recipe().mechanic_only).map(|b| view! {
                         <div class="row">
                             <span class="label wide">{b.name()}</span>
                             <span class="note">{ui::slot_label(b.slot())}</span>
@@ -1116,7 +1116,7 @@ fn Forge(sv: Sv, ui: Ui) -> impl IntoView {
                             let v = event_target_value(&e);
                             if let Some(b) = Base::ALL.into_iter().find(|b| b.name() == v) { base.set(b); }
                         }>
-                            {Base::ALL.into_iter().map(|b| view! {
+                            {Base::ALL.into_iter().filter(|b| b.made()).map(|b| view! {
                                 <option value=b.name() selected=move || base.get() == b>
                                     {ui::recipe_label(b)}
                                 </option>

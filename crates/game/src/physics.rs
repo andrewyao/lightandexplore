@@ -38,6 +38,27 @@ pub const WADE: f32 = 1.2;
 /// The fastest a body glides, metres per second.
 pub const MAX_GLIDE: f32 = 15.0;
 
+/// A flying robe fills once a fall outpaces the hardest the body could
+/// jump by this much, metres per second: no jump on level ground opens it.
+pub const OPEN_MARGIN: f32 = 1.5;
+/// How fast an open robe brings the fall to its sink, per second.
+const SETTLE: f32 = 3.0;
+/// How fast full grip would turn a glide to the input, per second.
+const TURN: f32 = 2.0;
+/// A flying robe's steady descent and the way it keeps on, metres per
+/// second.
+pub const ROBE_SINK: f32 = 1.2;
+pub const ROBE_AIRSPEED: f32 = 8.0;
+/// The grip a flying robe nears with level but never reaches.
+pub const MAX_GRIP: f32 = 0.9;
+/// Levels over which a robe's grip closes most of the way to `MAX_GRIP`.
+const GRIP_LEVELS: f32 = 20.0;
+/// Higher than this over the ground, nothing standing on it is in the way
+/// of a glide: trees, walls, and houses all stand lower.
+const TREETOPS: f32 = 12.0;
+/// The grip that frees the hands aloft for weapon and skills.
+pub const ARMED_GRIP: f32 = 0.3;
+
 const DT: f32 = 1.0 / TICK_HZ as f32;
 
 /// How a slick footing moves a body: what input pushes, what drags, and
@@ -111,6 +132,46 @@ pub enum Gait {
     Fly { cruise: f32 },
 }
 
+/// How something borne on the air moves once aloft: a flying robe opened
+/// over a drop, or one day an eagle.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Wings {
+    /// Steady descent aloft, metres per second: 0 holds height, and below
+    /// 0 rises.
+    pub sink: f32,
+    /// In [0, 1): how much the input turns and pushes the glide.
+    pub steer: f32,
+    /// The least way kept on along the heading, metres per second.
+    pub airspeed: f32,
+}
+
+impl Wings {
+    /// A flying robe of `level`.
+    pub fn robe(level: u8) -> Wings {
+        Wings {
+            sink: ROBE_SINK,
+            steer: grip(level),
+            airspeed: ROBE_AIRSPEED,
+        }
+    }
+}
+
+/// How well a flying robe of `level` answers its bearer: 0 at level 1,
+/// nearing `MAX_GRIP` and never reaching it.
+pub fn grip(level: u8) -> f32 {
+    MAX_GRIP * (1.0 - (-f32::from(level.saturating_sub(1)) / GRIP_LEVELS).exp())
+}
+
+/// Whether a glide at `grip` leaves the hands free for weapon and skills.
+pub fn armed(grip: f32) -> bool {
+    grip >= ARMED_GRIP
+}
+
+/// The share of dexterity kept while gliding at `grip`.
+pub fn poise(grip: f32) -> f32 {
+    0.5 + 0.5 * grip
+}
+
 /// How fast a body moves, jumps, and climbs.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Motion {
@@ -121,6 +182,8 @@ pub struct Motion {
     /// Share of `speed` kept on a climb.
     pub climb: f32,
     pub gait: Gait,
+    /// What bears it up once it falls fast enough.
+    pub wings: Option<Wings>,
 }
 
 impl Motion {
@@ -130,16 +193,24 @@ impl Motion {
             jump: 1.0,
             climb: CLIMB,
             gait: Gait::Walk,
+            wings: None,
         }
     }
 
-    /// A hero's, the room's and the replica's alike.
-    pub fn hero(speed: f32, leaping: bool, picks: bool) -> Motion {
+    /// A hero's, the room's and the replica's alike, carrying a flying
+    /// robe of level `robe` if any.
+    pub fn hero(speed: f32, leaping: bool, picks: bool, robe: Option<u8>) -> Motion {
         Motion {
             jump: if leaping { LEAP } else { 1.0 },
             climb: if picks { CLIMB_PICKS } else { CLIMB },
+            wings: robe.map(Wings::robe),
             ..Motion::walk(speed)
         }
+    }
+
+    /// The fall past which its wings open.
+    fn opening(self) -> f32 {
+        JUMP_SPEED * self.jump + OPEN_MARGIN
     }
 }
 
@@ -166,7 +237,12 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
     if let Gait::Fly { cruise } = m.gait {
         let pos = slide(body.pos, body.pos + dir * (m.speed * DT), BODY_RADIUS, map);
         let z = hover(body.z, ground(pos, body.z), cruise);
-        return (Body { pos, yaw, z, vz: 0.0, glide: Vec2::ZERO }, None);
+        return (Body { pos, yaw, z, vz: 0.0, glide: Vec2::ZERO, gliding: false }, None);
+    }
+    if body.gliding
+        && let Some(w) = m.wings
+    {
+        return soar(body, dir, yaw, w, map);
     }
     let (mut z, mut vz) = (body.z, body.vz);
     let here = ground(body.pos, z);
@@ -179,7 +255,7 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
             Some(f) => f,
             None => ground(pos, z),
         };
-        return (Body { pos, yaw, z, vz: 0.0, glide: Vec2::ZERO }, None);
+        return (Body { pos, yaw, z, vz: 0.0, glide: Vec2::ZERO, gliding: false }, None);
     }
 
     let standing = vz <= 0.0 && z <= here + ON_GROUND;
@@ -210,7 +286,7 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
         if input.jump {
             vz = JUMP_SPEED * m.jump;
         } else if g >= z - STEP_DOWN {
-            return (Body { pos, yaw, z: g, vz: 0.0, glide }, None);
+            return (Body { pos, yaw, z: g, vz: 0.0, glide, gliding: false }, None);
         }
     }
     vz -= GRAVITY * DT;
@@ -221,16 +297,55 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
         pos = body.pos;
         g = ground(pos, z);
     }
-    // Water breaks a fall.
+    if let Some(end) = alight(pos, yaw, z, vz, glide, g, map) {
+        return end;
+    }
+    match m.wings {
+        Some(w) if vz < -m.opening() => {
+            // The robe catches the way the body had, and never less than
+            // its airspeed along the heading.
+            let way = (pos - body.pos) * (1.0 / DT);
+            let heading = if way.length() > 0.1 { way.normalize_or_zero() } else { facing(yaw) };
+            let glide = capped(way + heading * (w.airspeed - way.dot(heading)).max(0.0));
+            (Body { pos, yaw, z, vz, glide, gliding: true }, None)
+        }
+        _ => (Body { pos, yaw, z, vz, glide, gliding: false }, None),
+    }
+}
+
+/// Where a body coming down to `z` over ground `g` at `pos` ends: afloat
+/// in deep water, which breaks any fall; or on the ground, having fallen
+/// as far as `vz` says. `None` while it is still in the air.
+fn alight(pos: Vec2, yaw: f32, z: f32, vz: f32, glide: Vec2, g: f32, map: &Map) -> Option<(Body, Option<f32>)> {
     if let Some(f) = float_at(map, pos)
         && z <= f
     {
-        return (Body { pos, yaw, z: f, vz: 0.0, glide: Vec2::ZERO }, Some(0.0));
+        return Some((Body { pos, yaw, z: f, vz: 0.0, glide: Vec2::ZERO, gliding: false }, Some(0.0)));
     }
-    if z <= g {
-        return (Body { pos, yaw, z: g, vz: 0.0, glide }, Some(fallen(vz)));
+    (z <= g).then(|| (Body { pos, yaw, z: g, vz: 0.0, glide, gliding: false }, Some(fallen(vz))))
+}
+
+/// One tick borne on `w`: the fall eases to its sink, the way holds, and
+/// the input turns it as far as the wings' steer allows. It comes down so
+/// slowly that landing hurts nothing.
+fn soar(body: Body, dir: Vec2, yaw: f32, w: Wings, map: &Map) -> (Body, Option<f32>) {
+    let mut glide = body.glide;
+    if dir != Vec2::ZERO {
+        glide = glide + (dir * w.airspeed - glide) * (w.steer * TURN * DT);
     }
-    (Body { pos, yaw, z, vz, glide }, None)
+    let vz = body.vz + (-w.sink - body.vz) * (SETTLE * DT);
+    let z = body.z + vz * DT;
+    let to = body.pos + glide * DT;
+    let over = body.z - map.height(body.pos).unwrap_or(body.z);
+    let mut pos = if over > TREETOPS { to } else { slide(body.pos, to, BODY_RADIUS, map) };
+    let mut g = map.height(pos).unwrap_or(z);
+    if g > z + STEP_DOWN {
+        pos = body.pos;
+        g = map.height(pos).unwrap_or(z);
+    }
+    // What a wall took off the slide, it takes off the way on.
+    let glide = (pos - body.pos) * (1.0 / DT);
+    alight(pos, yaw, z, vz, glide, g, map).unwrap_or((Body { pos, yaw, z, vz, glide, gliding: true }, None))
 }
 
 /// Moves a beast of `radius` toward `to`. A walker turns back from any rise
@@ -633,7 +748,7 @@ mod tests {
     #[test]
     fn a_leap_jumps_about_three_times_as_high() {
         let map = land(|_| 0.0);
-        let leap = Motion::hero(5.0, true, false);
+        let leap = Motion::hero(5.0, true, false, None);
         let (_, top, _) = until_landed(standing(&map, 16.0), &east(0.0, true), leap, &map, 80);
         assert!((3.4..4.4).contains(&top), "peak {top}");
     }
@@ -725,6 +840,131 @@ mod tests {
         assert!(b.pos.x > 29.0, "{b:?}");
         assert!(lowest_over >= 3.9, "dipped to {lowest_over} over the ground");
         assert!((b.z - 4.0).abs() < 0.2, "settles at cruise: {}", b.z);
+    }
+
+    /// A strip of `n` chunks east from the origin whose ground at each `x`
+    /// is `rise(x)`.
+    fn strip(n: i32, rise: impl Fn(f32) -> f32) -> Map {
+        let mut map = Map::new(1);
+        for i in 0..n {
+            let key = ChunkKey::new(i, 0);
+            let heights = (0..HEIGHT_SIDE * HEIGHT_SIDE)
+                .map(|j| rise(key.origin().x + (j % HEIGHT_SIDE) as f32 * HEIGHT_STEP))
+                .collect();
+            map.insert(Chunk {
+                key,
+                theme: Theme::Grassland,
+                biome: Biome::Hills,
+                props: Vec::new(),
+                roads: Vec::new(),
+                sites: Vec::new(),
+                spawns: Vec::new(),
+                heights,
+                pool: None,
+            });
+        }
+        map
+    }
+
+    /// Walks east off a 30 m cliff at x = 16 with `robe`, holding `input`
+    /// once the robe opens: where it landed, the fall it landed from, and
+    /// whether it ever glided.
+    fn off_the_cliff(robe: Option<u8>, input: &Input) -> (Body, Option<f32>, bool) {
+        let map = strip(12, |x| if x <= 16.0 { 30.0 } else { 0.0 });
+        let m = Motion::hero(5.0, false, false, robe);
+        let mut b = standing(&map, 12.0);
+        let mut glided = false;
+        for _ in 0..2000 {
+            let input = if b.gliding { input } else { &east(1.0, false) };
+            let (next, landed) = step(b, input, m, &map);
+            b = next;
+            glided |= b.gliding;
+            if landed.is_some() {
+                assert!(!b.gliding, "it closes on landing");
+                return (b, landed, glided);
+            }
+        }
+        panic!("never landed: {b:?}");
+    }
+
+    #[test]
+    fn a_flying_robe_glides_off_a_cliff_far_out_and_down_softly() {
+        let (bare, fell, glided) = off_the_cliff(None, &still(FRAC_PI_2));
+        assert!(!glided && fell.is_some_and(|f| f > 25.0), "bare hands drop like a stone: {fell:?}");
+        assert!(bare.pos.x < 25.0, "{bare:?}");
+
+        let (robed, fell, glided) = off_the_cliff(Some(1), &still(FRAC_PI_2));
+        assert!(glided);
+        assert!(fell.is_some_and(|f| f < 0.5), "a soft landing: {fell:?}");
+        assert!(robed.pos.x > 16.0 + 150.0, "far out: {robed:?}");
+        assert!((robed.pos.y - 16.0).abs() < 1e-3, "straight on: {robed:?}");
+    }
+
+    #[test]
+    fn a_low_robe_will_not_steer_and_a_high_one_steers_but_never_wholly() {
+        let map = strip(12, |_| 0.0);
+        let mut aside = east(0.0, false);
+        aside.mv = Vec2::new(0.0, 1.0);
+        // Two seconds aloft heading east, the input hard aside: how far it
+        // drifts, and how much of its eastward way it keeps.
+        let turned = |level: u8| {
+            let m = Motion::hero(5.0, false, false, Some(level));
+            let mut b = Body {
+                gliding: true,
+                glide: Vec2::new(ROBE_AIRSPEED, 0.0),
+                z: 30.0,
+                ..standing(&map, 40.0)
+            };
+            for _ in 0..2 * TICK_HZ {
+                b = step(b, &aside, m, &map).0;
+            }
+            assert!(b.gliding);
+            ((b.pos.y - 16.0).abs(), b.glide.x)
+        };
+        let (low, _) = turned(1);
+        assert!(low < 1e-4, "level 1 holds its course: {low}");
+        let (mid, _) = turned(20);
+        let (high, kept) = turned(u8::MAX);
+        assert!(mid > 2.0 && high > mid, "higher steers harder: {mid} then {high}");
+        assert!(kept > 0.1, "even the best robe still carries some of its way: {kept}");
+        assert!(grip(1) == 0.0 && grip(u8::MAX) < MAX_GRIP && MAX_GRIP < 1.0);
+    }
+
+    #[test]
+    fn no_jump_on_level_ground_opens_a_robe_but_a_six_metre_drop_does() {
+        let map = land(|_| 3.0);
+        for leaping in [false, true] {
+            let m = Motion::hero(5.0, leaping, false, Some(1));
+            let mut b = standing(&map, 16.0);
+            for _ in 0..80 {
+                b = step(b, &east(0.3, true), m, &map).0;
+                assert!(!b.gliding, "leaping {leaping}: {b:?}");
+            }
+        }
+
+        let ledge = land(|x| if x <= 16.0 { 6.0 } else { 0.0 });
+        let m = Motion::hero(5.0, false, false, Some(1));
+        let mut b = standing(&ledge, 14.0);
+        let mut glided = false;
+        for _ in 0..80 {
+            b = step(b, &east(1.0, false), m, &ledge).0;
+            glided |= b.gliding;
+        }
+        assert!(glided && b.z == 0.0, "{b:?}");
+    }
+
+    #[test]
+    fn wings_that_do_not_sink_hold_their_height() {
+        let map = strip(12, |_| 0.0);
+        let m = Motion {
+            wings: Some(Wings { sink: 0.0, steer: 0.0, airspeed: 6.0 }),
+            ..Motion::walk(5.0)
+        };
+        let mut b = Body { z: 30.0, ..standing(&map, 12.0) };
+        for _ in 0..10 * TICK_HZ {
+            b = step(b, &still(FRAC_PI_2), m, &map).0;
+        }
+        assert!(b.gliding && b.z > 20.0 && b.vz.abs() < 0.01, "{b:?}");
     }
 
     #[test]
