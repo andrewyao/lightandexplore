@@ -825,3 +825,56 @@ fn fallen_leaves_strew_the_land_only_where_it_has_them() {
     assert_eq!(bare, 0, "bare grass has no leaves");
     assert!(strewn > all / 50 && strewn < all / 2, "{strewn} of {all} pixels are fallen leaves");
 }
+
+#[test]
+fn the_wind_sways_grass_by_its_tips_and_leaves_its_roots_still() {
+    const BIG: [u32; 2] = [320, 240];
+    let mut off = Offscreen::new(BIG).unwrap();
+    off.set_bloom(false);
+    // Level with the roots, so every root lies on the same rows however
+    // far back it stands.
+    let mut cam = OrbitCamera::new(Vec3::new(0.0, 0.03, 0.0));
+    cam.pitch = 0.0;
+    cam.distance = 1.6;
+    let view = cam.view(off.aspect());
+    let clump = Placed {
+        tint: [0.3, 0.5, 0.2],
+        ..Placed::new(Model::Grass, Vec3::ZERO, 0.0, Vec3::ONE)
+    };
+    let env = Environment {
+        grade: Grade::NONE,
+        ..Environment::default()
+    };
+    let mut at = |seconds: f32| {
+        off.render(
+            &view,
+            &SceneDraw {
+                instances: &[],
+                models: &[clump],
+                figures: &[],
+                wedges: &[],
+                lights: &[],
+                env,
+                seconds,
+            },
+        )
+    };
+    let (calm, gust) = (at(0.0), at(1.3));
+    if let Some(dir) = std::env::var_os("LIGHTSEEK_DUMP") {
+        engine::write_png(&std::path::Path::new(&dir).join("wind.png"), BIG, &gust).unwrap();
+    }
+    // Pixels that change plainly between the two moments, in the rows
+    // about a height on the clump.
+    let moved = |y: f32| {
+        let [_, row] = view.project(Vec3::new(0.0, y, 0.0), BIG).expect("in view");
+        let row = row as u32;
+        (row.saturating_sub(3)..row + 3)
+            .flat_map(|r| (0..BIG[0]).map(move |x| ((r * BIG[0] + x) * 4) as usize))
+            .filter(|&i| (0..3).any(|c| calm[i + c].abs_diff(gust[i + c]) > 24))
+            .count()
+    };
+    let (roots, tips) = (moved(0.03), moved(0.3));
+    // A root shifts by a fraction of a pixel, flipping only a few edges.
+    assert!(tips > 100, "only {tips} pixels move at the tips");
+    assert!(roots * 10 < tips, "{roots} pixels move at the roots, {tips} at the tips");
+}

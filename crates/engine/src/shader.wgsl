@@ -179,6 +179,35 @@ fn vs_figure_shadow(
     return caster * vec4<f32>(world, 1.0);
 }
 
+// The way the wind blows, over the ground.
+const WIND: vec2<f32> = vec2<f32>(0.93, 0.37);
+// How tall a thing grows for the wind to sway its top the full `reach`
+// below, in metres: a clump of grass, and a tree.
+const GRASS_TALL: f32 = 0.6;
+const TREE_TALL: f32 = 10.0;
+
+// How far the wind moves a vertex of `material` lying `up` metres above
+// its model's origin at `world`, the model's origin at `root`. Only what
+// grows sways, by the square of its height, so roots and the foot of a
+// crown hold still while the top bends; the whole model sways as one, a
+// gust reaching it as it crosses the land. Leaves flutter on top of it.
+fn wind(material: u32, up: f32, root: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    var tall = TREE_TALL;
+    var reach = 0.35;
+    if material == GRASS {
+        tall = GRASS_TALL;
+        reach = 0.12;
+    } else if material != FOLIAGE {
+        return vec3<f32>(0.0);
+    }
+    let h = clamp(up / tall, 0.0, 1.3);
+    let t = g.clock.x;
+    let gust = dot(root.xz, WIND) * 0.08;
+    let sway = 0.7 * sin(t * 1.2 - gust) + 0.3 * sin(t * 2.3 - gust * 1.7) + 0.4;
+    let flutter = sin(t * 6.5 + dot(world, vec3<f32>(2.1, 1.7, 2.9))) * 0.15;
+    return vec3<f32>(WIND.x, 0.0, WIND.y) * (sway * h * h * reach) + vec3<f32>(0.0, flutter * h * reach, 0.0);
+}
+
 // A model, turned and scaled, its vertex shade and the instance's
 // tint carried in `color`.
 @vertex
@@ -194,7 +223,10 @@ fn vs_model(
     @location(8) tint: vec4<f32>,
 ) -> Lit {
     let m = mat4x4<f32>(m0, m1, m2, m3);
-    let world = (m * vec4<f32>(pos, 1.0)).xyz;
+    // As in `vs_solid`: scaling by s scales normals by 1 / s.
+    let s = vec3<f32>(length(m0.xyz), length(m1.xyz), length(m2.xyz));
+    let still = (m * vec4<f32>(pos, 1.0)).xyz;
+    let world = still + wind(extra.z, pos.y * s.y, m3.xyz, still);
     var out: Lit;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
     out.world = world;
@@ -203,8 +235,6 @@ fn vs_model(
     out.color = select(vec3<f32>(1.0), tint.rgb, grows) * (f32(extra.y) / 255.0);
     out.uv = uv;
     out.layer = extra.x;
-    // As in `vs_solid`: scaling by s scales normals by 1 / s.
-    let s = vec3<f32>(length(m0.xyz), length(m1.xyz), length(m2.xyz));
     out.local = pos * s;
     out.local_n = normal.xyz / s;
     out.r0 = m0.xyz / s.x;
@@ -234,8 +264,11 @@ fn vs_model_shadow(
     @location(8) tint: vec4<f32>,
 ) -> Cutout {
     let m = mat4x4<f32>(m0, m1, m2, m3);
+    // Shadows sway with what casts them.
+    let still = (m * vec4<f32>(pos, 1.0)).xyz;
+    let world = still + wind(extra.z, pos.y * length(m1.xyz), m3.xyz, still);
     var out: Cutout;
-    out.clip = caster * m * vec4<f32>(pos, 1.0);
+    out.clip = caster * vec4<f32>(world, 1.0);
     // A light source casts no shadow, as in `vs_shadow`; nor does grass,
     // which would only speckle the land it grows from.
     if extra.z == GLOW || extra.z == GRASS {
