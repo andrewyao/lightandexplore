@@ -1633,3 +1633,50 @@ fn a_companion_puts_on_a_better_gift_at_once() {
     let h = room.actors[&bot].hero().expect("hero");
     assert_eq!(h.gear.get(Slot::MainHand).map(|i| i.level), Some(4), "it wields the gift");
 }
+
+#[test]
+fn swimming_wears_a_hero_down_slowly_but_never_drowns_it() {
+    let mut room = Room::new(3);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let river = *room.map().route.rivers.values().next().expect("a river on the road");
+    // Alone, so no crocodile bites.
+    let alone = |room: &mut Room, n: u32| {
+        for _ in 0..n {
+            room.actors.retain(|id, _| *id == a);
+            room.tick();
+        }
+    };
+    // Health after ten seconds from half, out of a fight or in one.
+    let mend = |room: &mut Room, fighting: bool| {
+        let x = room.actors.get_mut(&a).expect("a");
+        x.hp = x.max_hp() / 2;
+        x.hurt_at = 0;
+        let half = x.hp;
+        for _ in 0..10 {
+            if fighting {
+                let now = room.now;
+                room.actors.get_mut(&a).expect("a").hurt_at = now;
+            }
+            alone(room, TICK_HZ);
+        }
+        (half, room.actors[&a].hp)
+    };
+
+    let town = room.map().route.towns[0];
+    room.place(a, town);
+    alone(&mut room, 6 * TICK_HZ);
+    let (half, ashore) = mend(&mut room, false);
+    room.place(a, river.center);
+    alone(&mut room, TICK_HZ);
+    assert!(crate::physics::swimming(room.map(), room.actors[&a].body), "{:?}", room.actors[&a].body);
+    let (_, afloat) = mend(&mut room, false);
+    assert!(half < afloat && afloat < ashore, "a calm swimmer mends, slower than ashore: {half} -> {afloat}, ashore {ashore}");
+    let (_, fighting) = mend(&mut room, true);
+    assert!(fighting < half, "in a fight the water wears it down: {half} -> {fighting}");
+
+    room.actors.get_mut(&a).expect("a").hp = 1;
+    room.actors.get_mut(&a).expect("a").hurt_at = room.now;
+    alone(&mut room, 3 * TICK_HZ);
+    assert_eq!(room.actors[&a].hp, 1, "the water alone never downs it");
+    assert!(room.actors[&a].alive());
+}

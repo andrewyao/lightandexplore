@@ -28,6 +28,9 @@ pub const FALL_HURT: f32 = 0.12;
 
 /// Share of full health lava burns away each second.
 pub const LAVA_BURN: f32 = 0.1;
+/// Share of full health swimming wears away each second: half what
+/// resting heals, so a swimmer out of a fight still mends, slowly.
+pub const SWIM_TIRE: f32 = 0.01;
 /// Swimming speed as a share of walking speed.
 pub const SWIM: f32 = 0.5;
 /// How far under the surface a swimmer's feet hang.

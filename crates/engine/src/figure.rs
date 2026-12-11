@@ -186,6 +186,10 @@ pub struct Pose {
     /// 0 standing, 1 lying on the ground: a person on its back, an animal
     /// on its side. In between it is toppling about its feet.
     pub fallen: f32,
+    /// 0 on land, 1 swimming: treading water at rest, stroking along at
+    /// `phase` when moving. A body baked without swimming clips keeps to
+    /// its land gait.
+    pub swim: f32,
 }
 
 /// What a person's arms are doing.
@@ -440,6 +444,14 @@ pub fn cycles_per_metre(character: Character, speed: f32) -> f32 {
     1.0 / (travel * body.stride)
 }
 
+/// How many strokes cover a metre for `character` swimming, so its pull
+/// keeps pace with the water; `None` for a body with no swimming clips.
+pub fn strokes_per_metre(character: Character) -> Option<f32> {
+    let f = family(character)?;
+    let [_, forward] = f.swim.as_ref()?;
+    (forward.travel > 0.0).then(|| 1.0 / (forward.travel * f.body(character).stride))
+}
+
 /// The clips, in the order `CLIP_NAMES` names them.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Clip {
@@ -459,6 +471,12 @@ const CLIP_NAMES: [&str; 5] = [
 ];
 /// An animal's clips for the same five: a gallop serves both faster gaits.
 const BEAST_CLIP_NAMES: [&str; 5] = ["Idle", "Walk", "Gallop", "Gallop", "Gallop_Jump"];
+/// Treading water, then swimming forward. Optional: a body baked without
+/// them keeps to its land clips in the water.
+const SWIM_CLIP_NAMES: [&str; 2] = ["Swim_Idle_Loop", "Swim_Fwd_Loop"];
+/// A swimmer this fast, in metres per second, strokes in full; slower, it
+/// eases back to treading water.
+const STROKING: f32 = 1.0;
 /// From slowest to fastest; each is sampled at the shared `Pose::phase`.
 const LOCOMOTION: [Clip; 3] = [Clip::Walk, Clip::Jog, Clip::Sprint];
 
@@ -636,6 +654,8 @@ pub(crate) struct Figures {
     /// The rest the clips were made for.
     reference: Vec<(Quat, Vec3)>,
     clips: Vec<Track>,
+    /// Treading water and swimming forward, if the asset has them.
+    swim: Option<[Track; 2]>,
     bodies: Vec<Body>,
 }
 
@@ -935,6 +955,10 @@ impl Figures {
                 .ok_or(BadAsset::MissingClip(want))?;
             clips.push(track.1.clone());
         }
+        let swim = match SWIM_CLIP_NAMES.map(|want| found.iter().find(|(n, _)| n == want)) {
+            [Some(idle), Some(forward)] => Some([idle.1.clone(), forward.1.clone()]),
+            _ => None,
+        };
 
         let count = usize::from(r.u8()?);
         if count != characters.len() {
@@ -957,6 +981,7 @@ impl Figures {
             parents,
             reference,
             clips,
+            swim,
             bodies,
         };
         for &c in characters {
@@ -1173,26 +1198,34 @@ impl Figures {
 
     /// Each joint's local rotation and translation on `body` in `pose`.
     fn locals(&self, body: &Body, pose: Pose) -> [(Quat, Vec3); JOINTS] {
-        let air = pose.air.clamp(0.0, 1.0);
+        let swim = if self.swim.is_some() { pose.swim.clamp(0.0, 1.0) } else { 0.0 };
+        let air = pose.air.clamp(0.0, 1.0) * (1.0 - swim);
         let mut weights = self
             .ground(body, pose.speed.max(0.0))
-            .map(|w| w * (1.0 - air));
+            .map(|w| w * (1.0 - air) * (1.0 - swim));
         weights[Clip::Jump as usize] = air;
-        let looped = |c: Clip| (pose.clock / self.clips[c as usize].seconds).rem_euclid(1.0);
+        let looped = |t: &Track| (pose.clock / t.seconds).rem_euclid(1.0);
         let phase = pose.phase.rem_euclid(1.0);
-        let at = [looped(Clip::Idle), phase, phase, phase, looped(Clip::Jump)];
+        let at = [looped(&self.clips[Clip::Idle as usize]), phase, phase, phase, looped(&self.clips[Clip::Jump as usize])];
+        let mut parts: Vec<(&Track, f32, f32)> =
+            self.clips.iter().zip(weights).zip(at).map(|((t, w), u)| (t, w, u)).collect();
+        if let Some([idle, forward]) = &self.swim {
+            let along = (pose.speed / STROKING).clamp(0.0, 1.0);
+            parts.push((idle, swim * (1.0 - along), looped(idle)));
+            parts.push((forward, swim * along, phase));
+        }
         let mut out = [(Quat::IDENTITY, Vec3::ZERO); JOINTS];
         for (j, o) in out.iter_mut().enumerate().take(self.joints) {
             let mut q = Vec4::ZERO;
             let mut t = Vec3::ZERO;
-            for (c, track) in self.clips.iter().enumerate() {
-                if weights[c] <= 0.0 {
+            for &(track, w, u) in &parts {
+                if w <= 0.0 {
                     continue;
                 }
-                let (r, p) = track.at(j, at[c]);
+                let (r, p) = track.at(j, u);
                 let r = Vec4::from(r);
-                q += if q.dot(r) < 0.0 { -r } else { r } * weights[c];
-                t += p * weights[c];
+                q += if q.dot(r) < 0.0 { -r } else { r } * w;
+                t += p * w;
             }
             let (turn, rest, ratio) = body.retarget[j];
             *o = (
@@ -1787,6 +1820,30 @@ mod tests {
                     assert!(air > -0.02, "{c:?} {outfit:?} in the air: {air}");
                 }
             }
+        }
+    }
+
+    /// With swimming clips a swimmer lies flat at the surface, its head
+    /// barely over its chest, and strokes as it moves; without them the
+    /// water changes nothing.
+    #[test]
+    fn a_swimmer_lies_flat_and_strokes_if_its_body_can_swim() {
+        for c in Character::HUMANS {
+            let at = |pose: Pose| {
+                let f = figure(c, Vec3::ZERO, 0.0, pose);
+                (joint_at(&f, "Head"), joint_at(&f, "hand_l"))
+            };
+            let swimming = |phase: f32, speed: f32| Pose { swim: 1.0, ..walking(phase, speed) };
+            if figures().swim.is_none() {
+                assert_eq!(at(swimming(0.3, 2.5)), at(walking(0.3, 2.5)), "{c:?}");
+                continue;
+            }
+            let (standing, _) = at(Pose::default());
+            let (head, hand) = at(swimming(0.0, 2.5));
+            assert!(head.y < standing.y * 0.4, "{c:?} lies flat: head at {} of {}", head.y, standing.y);
+            let (_, later) = at(swimming(0.5, 2.5));
+            assert!(hand.distance(later) > 0.1, "{c:?} strokes: {hand} then {later}");
+            assert!(strokes_per_metre(c).is_some_and(|n| n > 0.0));
         }
     }
 

@@ -52,8 +52,10 @@ cargo run --release -p engine --example bake_figures -- \
     crates/engine/assets/elves.bin
 ```
 
-The in-place library file supplies the poses. The root-motion (`_RM`) file
-supplies the distance each locomotion loop travels. The bake reads
+The in-place library file supplies the poses: Idle_Loop, Walk_Loop,
+Jog_Fwd_Loop, Sprint_Loop, Jump_Loop, and the swimming loops Swim_Idle_Loop
+and Swim_Fwd_Loop. The root-motion (`_RM`) file supplies the distance each
+locomotion loop travels, and each swimming stroke. The bake reads
 `{Male,Female}_{Peasant,Ranger}.gltf`, their `.bin` buffers, and
 `T_{Peasant,Ranger}_BaseColor.png` from the outfits directory.
 
@@ -72,7 +74,8 @@ tests run. All of it is the work of Quaternius (<https://quaternius.com>),
 released under CC0 1.0 (public domain), so it is committed.
 
 - **Clips.** Universal Animation Library (Standard): Idle_Loop, Walk_Loop,
-  Jog_Fwd_Loop, Sprint_Loop, and Jump_Loop, sampled at 30 Hz.
+  Jog_Fwd_Loop, Sprint_Loop, and Jump_Loop, sampled at 30 Hz. It has no
+  swimming loops, so its figures keep to their land gait in the water.
 - **Characters.** Two textured human bodies, a man and a woman, rigged to the
   library's 65-joint skeleton, with 512 x 512 skin textures and a dark suit.
   They were recovered from the GLBs embedded in the 2026-11-29 morning

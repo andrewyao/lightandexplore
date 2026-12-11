@@ -1497,10 +1497,12 @@ impl Room {
         }
     }
 
-    /// Health and blood come back slowly out of combat; downed heroes not
-    /// revived in time go back to town.
+    /// Health and blood come back slowly out of combat, and the water
+    /// tires a swimming hero; downed heroes not revived in time go back to
+    /// town.
     fn recover(&mut self) {
         let now = self.now;
+        let map = self.map.as_ref();
         let mut gone = Vec::new();
         for a in self.actors.values_mut() {
             match a.status {
@@ -1517,6 +1519,11 @@ impl Room {
             }
             let calm = now.saturating_sub(a.hurt_at) > 5 * TICK_HZ;
             let (mh, mb) = (a.max_hp(), a.max_blood());
+            // Wearing on a hero rather than wounding it: it never downs
+            // one, and healing goes on through it.
+            if a.hero().is_some() && map.is_some_and(|m| crate::physics::swimming(m, a.body)) {
+                a.hp = a.hp.saturating_sub((mh as f32 * crate::physics::SWIM_TIRE).round().max(1.0) as u32).max(1);
+            }
             if calm {
                 a.hp = (a.hp + (mh / 50).max(1)).min(mh);
             }

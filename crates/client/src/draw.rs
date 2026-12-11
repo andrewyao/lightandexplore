@@ -1599,13 +1599,17 @@ impl Painter {
                         },
                         Look::Turret => ([0.5, 0.5, 0.5], Outfit::Bare),
                     };
+                    let pose = gaits.pose(a.id);
+                    // The feet hang under the water, but a swimmer lies at
+                    // the surface: a swimming clip keeps the chest at the
+                    // figure's origin.
                     let f = Figure {
                         character: ch,
                         outfit,
-                        feet,
+                        feet: feet + Vec3::Y * (game::physics::WADE * pose.swim),
                         yaw: a.body.yaw,
                         color,
-                        pose: gaits.pose(a.id),
+                        pose,
                         scale: gait::scale(a.look),
                     };
                     if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {

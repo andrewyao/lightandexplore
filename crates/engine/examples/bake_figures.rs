@@ -33,12 +33,14 @@ use gltf::animation::util::ReadOutputs;
 use gltf::{Gltf, Node, Primitive};
 
 const RATE: f32 = 30.0;
-const CLIPS: [&str; 5] = [
+const CLIPS: [&str; 7] = [
     "Idle_Loop",
     "Walk_Loop",
     "Jog_Fwd_Loop",
     "Sprint_Loop",
     "Jump_Loop",
+    "Swim_Idle_Loop",
+    "Swim_Fwd_Loop",
 ];
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -85,7 +87,9 @@ fn main() -> Result<()> {
                 frame[r].1.z = rig.rest[r].1.z;
             }
         }
-        if travel > 0.0 {
+        // A stride starts with the left foot forward; a stroke has no
+        // planted foot to start from.
+        if travel > 0.0 && !name.starts_with("Swim") {
             clip.align(&rig, "foot_l", "foot_r")?;
         }
         println!(

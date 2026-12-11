@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use engine::figure::{BOW_READY, Character, Hands, Pose, Sling, Stroke, cycles_per_metre};
+use engine::figure::{BOW_READY, Character, Hands, Pose, Sling, Stroke, cycles_per_metre, strokes_per_metre};
 use game::beast::Species;
 use game::item::{Base, Reach};
 use game::world::Map;
@@ -14,6 +14,9 @@ const MAX_GAP_MS: f64 = 100.0;
 const TELEPORT: f32 = 3.0;
 const SMOOTH_MS: f64 = 100.0;
 const FALL_MS: f64 = 450.0;
+/// How long sliding into the water, or wading out of it, takes to change
+/// stride for stroke.
+const SWIM_MS: f64 = 350.0;
 /// How long a blow or a shot's kick lasts.
 const SWING_MS: f64 = 320.0;
 /// Feet this far over the land is a full leap pose.
@@ -62,6 +65,8 @@ struct Gait {
     clock: f32,
     fall: f32,
     air: f32,
+    /// 0 on land, 1 swimming.
+    swim: f32,
     arms: Arms,
 }
 
@@ -76,21 +81,23 @@ impl Gait {
             clock: 0.0,
             fall: 0.0,
             air: 0.0,
+            swim: 0.0,
             arms: Arms::default(),
         }
     }
 
     /// `character` is `None` for a beast drawn in shapes, which takes a
-    /// stride a metre long; `scale` lengthens the stride.
-    fn step(&mut self, character: Option<Character>, scale: f32, pos: Vec2, fallen: bool, now_ms: f64) {
+    /// stride a metre long; `scale` lengthens the stride. A swimmer's
+    /// stroke keeps pace with the water as a stride does with the ground.
+    fn step(&mut self, character: Option<Character>, scale: f32, pos: Vec2, fallen: bool, swimming: bool, now_ms: f64) {
         let dt_ms = now_ms - self.at_ms;
         if dt_ms > 0.0 {
-            let by = (dt_ms / FALL_MS) as f32;
-            self.fall = if fallen {
-                (self.fall + by).min(1.0)
-            } else {
-                (self.fall - by).max(0.0)
+            let toward = |v: f32, on: bool, ms: f64| {
+                let by = (dt_ms / ms) as f32;
+                if on { (v + by).min(1.0) } else { (v - by).max(0.0) }
             };
+            self.fall = toward(self.fall, fallen, FALL_MS);
+            self.swim = toward(self.swim, swimming, SWIM_MS);
             self.clock += (dt_ms.min(MAX_GAP_MS) / 1000.0) as f32;
         }
         let moved = pos.distance(self.pos);
@@ -106,7 +113,10 @@ impl Gait {
             self.rough += (sample - self.rough) * k;
             self.speed += (self.rough - self.speed) * k;
             let metres = (dt_ms / 1000.0) as f32 * self.speed;
-            let per_metre = character.map_or(1.0, |c| cycles_per_metre(c, self.speed));
+            let per_metre = character.map_or(1.0, |c| match swimming {
+                true => strokes_per_metre(c).unwrap_or_else(|| cycles_per_metre(c, self.speed)),
+                false => cycles_per_metre(c, self.speed),
+            });
             let advance = metres * per_metre / scale.max(0.1);
             self.phase = (self.phase + advance).rem_euclid(1.0);
         }
@@ -320,8 +330,11 @@ impl Gaits {
                 fall: f32::from(u8::from(fallen)),
                 ..Gait::at(a.body.pos, now_ms)
             });
-            g.step(ch, scale(a.look), a.body.pos, fallen, now_ms);
+            let swimming = game::physics::swimming(map, a.body);
+            g.step(ch, scale(a.look), a.body.pos, fallen, swimming, now_ms);
+            // Afloat, the water bears it up as the land would.
             let land = map.height(a.body.pos).unwrap_or(a.body.z);
+            let land = game::physics::float_at(map, a.body.pos).map_or(land, |f| f.max(land));
             g.air = ((a.body.z - land) / AIR_FULL).clamp(0.0, 1.0);
             let weapon = match a.look {
                 Look::Hero { weapon, .. } => weapon.map(|(b, _)| b),
@@ -341,6 +354,7 @@ impl Gaits {
             clock: g.clock,
             hands: g.arms.hands(self.at_ms).0,
             fallen: g.fall * g.fall,
+            swim: g.swim,
         })
     }
 
@@ -399,6 +413,36 @@ mod tests {
             gaits.update(all.iter(), &map, f64::from(frame) * 16.0);
         }
         gaits.hold(ActorId(1)).drawn
+    }
+
+    /// Afloat over a deep river a hero swims, not leaps, and slides back
+    /// to its stride once ashore.
+    #[test]
+    fn a_hero_afloat_swims_rather_than_leaps() {
+        let mut map = Map::new(7);
+        let river = *map.route.rivers.values().next().expect("a river");
+        let town = map.route.towns[0];
+        for k in game::world::ChunkKey::of(river.center).around(1).into_iter().chain(game::world::ChunkKey::of(town).around(1)) {
+            map.ensure(k);
+        }
+        let float = game::physics::float_at(&map, river.center).expect("deep enough to swim");
+        let mut a = actor(1, Look::Hero { class: Class::Fighter, female: false, weapon: None, shield: false, weapon_glow: 0 }, river.center);
+        a.body.z = float;
+        let mut gaits = Gaits::default();
+        let mut t = 0.0;
+        let mut run = |a: &ActorState, gaits: &mut Gaits| {
+            for _ in 0..40 {
+                t += 16.0;
+                gaits.update(std::iter::once(a), &map, t);
+            }
+            gaits.pose(a.id)
+        };
+        let swimming = run(&a, &mut gaits);
+        assert_eq!((swimming.swim, swimming.air), (1.0, 0.0), "{swimming:?}");
+        a.body.pos = town;
+        a.body.z = map.height(town).expect("built");
+        let ashore = run(&a, &mut gaits);
+        assert_eq!(ashore.swim, 0.0, "{ashore:?}");
     }
 
     #[test]
