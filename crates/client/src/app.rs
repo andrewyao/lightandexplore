@@ -550,6 +550,9 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
                     {move || ui.hud.with(|h| h.as_ref().filter(|h| h.poisoned > 0).map(|h| view! {
                         <span class="poisoned" data-testid="poisoned">{format!("Poisoned {}s", h.poisoned)}</span>
                     }))}
+                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.gliding).map(|armed| view! {
+                        <span class="gliding" data-testid="gliding">{if armed { "Gliding" } else { "Gliding, hands full" }}</span>
+                    }))}
                 </span>
             </div>
         </section>
@@ -1222,6 +1225,7 @@ fn Help(ui: Ui) -> impl IntoView {
                 <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, waystones, and wandering heroes who may join you."</li>
                 <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"O"</b>" sound and music, "<b>"M"</b>" music on or off, "<b>"Esc"</b>" close."</li>
                 <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there, and its waystone takes you to any other town whose gate stands open, or lets you change class."</li>
+                <li>"Where the road runs off a cliff over a valley, take a flying robe from the rack on the cliff top, if your backpack has room. Carried, it opens whenever you drop far and glides you down unhurt. A low robe flies straight on, steers not at all, and leaves no hand free to fight; a higher one steers and frees the hands, though never wholly. Fall short and the valley floor is yours to climb out of."</li>
                 <li>"Fall and an ally can revive you within 20 s. Otherwise you wake in your last town, a little poorer."</li>
                 <li>"Mechanics mine ore and chop wood, then forge at a town anvil: heat, hammer, quench. Time each strike. Rare ore makes railguns and rocket launchers, and the anvil enhances any weapon up to +10."</li>
             </ul>

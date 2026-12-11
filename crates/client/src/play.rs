@@ -120,6 +120,8 @@ pub struct Hud {
     pub downed: Option<u8>,
     pub blessed: u16,
     pub poisoned: u16,
+    /// A flying robe is open over you, and whether your hands are free.
+    pub gliding: Option<bool>,
     pub place: String,
     pub next: Option<String>,
     pub is_host: bool,
@@ -616,6 +618,10 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
         downed: vit.downed.filter(|_| me.flags & flag::DOWNED != 0),
         blessed: vit.blessed,
         poisoned: vit.poisoned,
+        gliding: me
+            .body
+            .gliding
+            .then(|| sheet.pack.robe().is_some_and(|l| game::physics::armed(game::physics::grip(l)))),
         place,
         next,
         is_host: view.is_host(),

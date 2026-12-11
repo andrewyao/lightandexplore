@@ -5,7 +5,9 @@
 //!
 //! One row per theme: the follow camera behind a hero on the road, a wide
 //! view from high behind, and a low one from the verge, where what grows
-//! underfoot shows.
+//! underfoot shows. In a valley the hero stands by the robe rack short of
+//! the cliff's lip, another glides over the valley, and its beasts graze
+//! the floor.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -67,6 +69,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             left -= d;
         }
+        let valley = route.valleys.get(&n).copied();
+        if let Some(v) = valley {
+            dir = v.ahead;
+            at = v.center + v.ahead * (v.rims().0 - 8.0);
+        }
         for k in ChunkKey::of(at).around(4) {
             map.ensure(k);
         }
@@ -111,7 +118,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 name: 0,
             }
         };
-        let others = vec![beast(2, kin, 5.0, -2.0), beast(3, kin, 6.0, 2.5), beast(4, guardian, 9.0, 0.0)];
+        let mut others = match valley {
+            Some(_) => vec![beast(2, kin, 34.0, -4.0), beast(3, kin, 37.0, 3.0), beast(4, guardian, 42.0, 0.0)],
+            None => vec![beast(2, kin, 5.0, -2.0), beast(3, kin, 6.0, 2.5), beast(4, guardian, 9.0, 0.0)],
+        };
+        if valley.is_some() {
+            let pos = at + dir * 16.0 + game::Vec2::new(-dir.y, dir.x) * 2.0;
+            others.push(ActorState {
+                id: ActorId(5),
+                look: Look::Hero {
+                    class: Class::Archer,
+                    female: true,
+                    weapon: None,
+                    shield: false,
+                    weapon_glow: 0,
+                },
+                body: Body {
+                    pos,
+                    yaw,
+                    z: z - 3.0,
+                    gliding: true,
+                    ..Body::default()
+                },
+                hp: 100,
+                level: 1,
+                flags: 0,
+                name: 0,
+            });
+        }
         let opened = BTreeSet::new();
         let view = ViewState {
             you: me.id,
@@ -140,11 +174,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let eye = Vec3::new(at.x, z, at.y);
         let ahead = Vec3::new(dir.x, 0.0, dir.y);
         let side = Vec3::new(-dir.y, 0.0, dir.x);
-        let views = [
-            follow(me.body, z, yaw, 0.0).view(off.aspect()),
-            View::look(eye - ahead * 30.0 + Vec3::Y * 22.0, eye + ahead * 25.0, off.aspect()),
-            View::look(eye + side * 3.5 + Vec3::Y * 1.4, eye + side * 9.0 + ahead * 12.0, off.aspect()),
-        ];
+        let views = match valley {
+            // Across the valley from off the road, then close behind the
+            // glider.
+            Some(_) => {
+                let glider = eye + ahead * 16.0 + side * 2.0 - Vec3::Y * 3.0;
+                let middle = eye + ahead * 34.0 - Vec3::Y * 14.0;
+                [
+                    follow(me.body, z, yaw, 0.0).view(off.aspect()),
+                    View::look(middle - side * 40.0 - ahead * 55.0 + Vec3::Y * 45.0, middle + ahead * 10.0, off.aspect()),
+                    View::look(glider - ahead * 6.0 + side * 2.5 + Vec3::Y * 2.0, glider + Vec3::Y * 1.2 + ahead * 4.0, off.aspect()),
+                ]
+            }
+            None => [
+                follow(me.body, z, yaw, 0.0).view(off.aspect()),
+                View::look(eye - ahead * 30.0 + Vec3::Y * 22.0, eye + ahead * 25.0, off.aspect()),
+                View::look(eye + side * 3.5 + Vec3::Y * 1.4, eye + side * 9.0 + ahead * 12.0, off.aspect()),
+            ],
+        };
         for (col, v) in views.iter().enumerate() {
             let rgba = off.render(v, &painter.draw(0.0));
             for y in 0..SHOT[1] {

@@ -245,6 +245,32 @@ fn robe_rack(art: &mut ChunkArt, at: Vec3, yaw: f32) {
     }
 }
 
+/// A flying robe open over a gliding hero at `feet`: a canopy from the
+/// shoulders and a wing dipping either side, hemmed, rippling in the
+/// air, held down by cords to the hands.
+fn spread_robe(feet: Vec3, yaw: f32, now_s: f32, out: &mut Vec<Instance>) {
+    let turn = Quat::from_rotation_y(yaw);
+    let top = feet + Vec3::Y * 2.3;
+    let cloth = |at: Vec3, roll: f32, size: Vec3, color: [f32; 3]| {
+        // Its leading edge raised a little into the wind.
+        let rot = turn * Quat::from_rotation_z(roll) * Quat::from_rotation_x(-0.2);
+        Instance {
+            model: Mat4::from_scale_rotation_translation(size, rot, at),
+            ..Instance::new(Shape::Box, Vec3::ZERO, Vec3::ONE, 0.0, color)
+        }
+        .with_material(Material::Fabric)
+    };
+    out.push(cloth(top, 0.0, Vec3::new(1.2, 0.05, 1.2), ROBE));
+    for side in [-1.0f32, 1.0] {
+        let dip = 0.3 + 0.08 * (now_s * 6.0 + side).sin();
+        let out_along = |r: f32| turn * Vec3::new(side * (0.6 + r * dip.cos()), -r * dip.sin(), 0.0);
+        out.push(cloth(top + out_along(0.6), -side * dip, Vec3::new(1.2, 0.05, 1.05), ROBE));
+        out.push(cloth(top + out_along(1.2), -side * dip, Vec3::new(0.08, 0.07, 1.07), ROBE_HEM));
+        let hand = feet + Vec3::Y * 1.35 + turn * Vec3::new(side * 0.32, 0.0, 0.1);
+        out.push(rod(top + out_along(0.0), hand, [0.025, 0.025], ROBE_HEM, Material::Fabric));
+    }
+}
+
 /// A town's dressed stone, for walls, towers, and a city's houses.
 const STONE: [f32; 3] = [0.62, 0.6, 0.56];
 const SLATE: [f32; 3] = [0.3, 0.33, 0.38];
@@ -1637,6 +1663,9 @@ impl Painter {
                     };
                     if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {
                         self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.hold(a.id), &mut self.instances, &mut self.models));
+                    }
+                    if a.body.gliding {
+                        spread_robe(feet, a.body.yaw, now_s + a.id.0 as f32, &mut self.instances);
                     }
                     self.figures.push(f);
                 }
