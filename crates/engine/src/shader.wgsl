@@ -201,7 +201,7 @@ fn vs_model(
     out.r0 = m0.xyz / s.x;
     out.r1 = m1.xyz / s.y;
     out.r2 = m2.xyz / s.z;
-    out.material = extra.z;
+    out.material = select(extra.z, EMBER, extra.w == 1u && tint.a > 1.5);
     return out;
 }
 

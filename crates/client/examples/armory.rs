@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use client::draw::{class_color, follow, held};
 use client::gait::{Arrow, Hold, shooting};
 use engine::figure::{Character, Figure, Hands, Outfit, Pose, Stroke};
-use engine::{Environment, Instance, Offscreen, SceneDraw, View, write_png};
+use engine::{Environment, Offscreen, SceneDraw, View, write_png};
 use game::item::{Base, Grade};
 use game::stats::Class;
 use game::{Body, Vec2};
@@ -142,14 +142,14 @@ struct Stage {
 
 impl Stage {
     fn draw(&mut self, window: bool, view: &View, f: Figure, kit: Kit, hold: Hold) -> Vec<u8> {
-        let mut instances: Vec<Instance> = Vec::new();
-        let light = held(&f, Some((kit.weapon, self.make)), 0, kit.shielded, hold, &mut instances);
+        let (mut instances, mut models) = (Vec::new(), Vec::new());
+        let light = held(&f, Some((kit.weapon, self.make)), 0, kit.shielded, hold, &mut instances, &mut models);
         let off = if window { &mut self.window } else { &mut self.close };
         off.render(
             view,
             &SceneDraw {
                 instances: &instances,
-                models: &[],
+                models: &models,
                 figures: &[f],
                 wedges: &[],
                 lights: light.as_slice(),

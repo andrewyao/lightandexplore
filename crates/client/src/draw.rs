@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use engine::figure::{self, Figure, Hands, Joint, Outfit, Pose, Sling, Stroke};
-use engine::model::Model;
+use engine::model::{Model, Weapon};
 use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Terrain, Wedge};
 use game::beast::Species;
 use game::item::{Base, Grade, Potion, ShotLook};
@@ -830,8 +830,10 @@ fn bow(nock: Option<Vec3>) -> Vec<Instance> {
 /// From this grade up, a blade or head is forged with glowing cracks.
 const EMBER_FROM: Grade = Grade::Superior;
 
-/// A weapon of `grade` in its own frame: grip at the origin, pointing along
-/// +X. A blade's flats face Y and its edge leads on +Z; a gun's top is +Y.
+/// A weapon of `grade` in shapes, in its own frame: grip at the origin,
+/// pointing along +X. A blade's flats face Y and its edge leads on +Z; a
+/// gun's top is +Y. Heroes hold the baked models in the same frame; loot
+/// and turrets are drawn from these.
 pub fn weapon_parts(base: Base, grade: Grade) -> Vec<Instance> {
     let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
     let edge = if grade >= EMBER_FROM { Material::Ember } else { Material::Metal };
@@ -966,7 +968,6 @@ pub fn weapon_parts(base: Base, grade: Grade) -> Vec<Instance> {
                 shape(Shape::Sphere, Vec3::new(0.426, 0.042, 0.0), Vec3::splat(0.021), 0.0, arc, Material::Glow),
             ]
         }
-        // Interim shapes until the weapon models land.
         Base::Railgun => vec![
             block(Vec3::new(0.1, 0.0, 0.0), Vec3::new(0.4, 0.12, 0.09), DARK, Material::Metal),
             block(Vec3::new(0.62, 0.04, 0.0), Vec3::new(0.7, 0.025, 0.05), STEEL, Material::Metal),
@@ -1047,12 +1048,40 @@ fn trail(f: &Figure, s: Swipe, out: &mut Vec<Instance>) {
     }
 }
 
-/// A round shield whose back rests at `at`, its face turned to `n`,
-/// painted in the bearer's `paint`.
-fn shield(at: Vec3, n: Vec3, paint: [f32; 3], out: &mut Vec<Instance>) {
+/// A shield whose back rests at `at`, its face turned to `n`, point down.
+fn shield(at: Vec3, n: Vec3, models: &mut Vec<Placed>) {
     let n = n.normalize();
-    let across = n.cross(Vec3::Y).normalize_or(Vec3::X);
-    out.extend(round_shield(at + n * 0.048, across, n, paint));
+    models.push(holding(Weapon::Shield, framed(at + n * 0.06, n, Vec3::Y), false));
+}
+
+/// The baked model of `base`. A bow has none: its string bends to the
+/// drawing hand, so it stays in shapes.
+fn weapon_model(base: Base) -> Option<Weapon> {
+    Some(match base {
+        Base::Sword => Weapon::Sword,
+        Base::Axe => Weapon::Axe,
+        Base::Blade => Weapon::Katana,
+        Base::Shield => Weapon::Shield,
+        Base::Staff => Weapon::Staff,
+        Base::Gun => Weapon::Pistol,
+        Base::MachineGun => Weapon::AssaultRifle,
+        Base::Wrench => Weapon::Wrench,
+        Base::FlameThrower => Weapon::FlameThrower,
+        Base::ArcGun => Weapon::LightningGun,
+        Base::Railgun => Weapon::Railgun,
+        Base::RocketLauncher => Weapon::RocketLauncher,
+        _ => return None,
+    })
+}
+
+/// `weapon` in the frame `place`, whose origin is the hand.
+fn holding(weapon: Weapon, place: Mat4, forged: bool) -> Placed {
+    let (scale, turn, at) = place.to_scale_rotation_translation();
+    Placed {
+        scale,
+        forged,
+        ..Placed::held(weapon, at, turn)
+    }
 }
 
 /// A round shield centred on `c`, its face toward `n`, painted in `paint`.
@@ -1073,13 +1102,13 @@ fn round_shield(c: Vec3, across: Vec3, n: Vec3, paint: [f32; 3]) -> Vec<Instance
     parts
 }
 
-/// An aura near a weapon's tip, in the weapon's frame, brighter as `glow`
-/// nears `MAX_GLOW`. Divine work burns gold, spirit work violet.
-fn weapon_aura(parts: &[Instance], glow: u8) -> Vec<Instance> {
+/// An aura near a weapon's tip, `tip` along its frame's X, brighter as
+/// `glow` nears `MAX_GLOW`. Divine work burns gold, spirit work violet.
+fn weapon_aura(tip: f32, glow: u8) -> Vec<Instance> {
     if glow == 0 {
         return Vec::new();
     }
-    let tip = parts.iter().map(|p| p.model.w_axis.x).fold(0.3, f32::max);
+    let tip = tip.max(0.3);
     let t = f32::from(glow) / f32::from(game::item::MAX_GLOW);
     let color = if glow >= 5 { [1.0, 0.8, 0.3] } else { [0.85, 0.5, 1.0] };
     let mut out = vec![shape(Shape::Sphere, Vec3::X * tip, Vec3::splat(0.08 + 0.14 * t), 0.0, color, Material::Glow)];
@@ -1149,8 +1178,17 @@ fn quiver(f: &Figure, out: &mut Vec<Instance>) {
 }
 
 /// What a hero figure holds and how, as `hold` says, and the light a forged
-/// blade's cracks throw.
-pub fn held(f: &Figure, weapon: Option<(Base, Grade)>, glow: u8, shielded: bool, hold: Hold, out: &mut Vec<Instance>) -> Option<PointLight> {
+/// blade's cracks throw. Weapons with a baked model go to `models`, the rest
+/// to `out`.
+pub fn held(
+    f: &Figure,
+    weapon: Option<(Base, Grade)>,
+    glow: u8,
+    shielded: bool,
+    hold: Hold,
+    out: &mut Vec<Instance>,
+    models: &mut Vec<Placed>,
+) -> Option<PointLight> {
     if f.pose.fallen > 0.5 {
         return None;
     }
@@ -1158,9 +1196,9 @@ pub fn held(f: &Figure, weapon: Option<(Base, Grade)>, glow: u8, shielded: bool,
     let ahead = engine::facing(f.yaw);
     let right = ahead.cross(Vec3::Y);
     if shielded && hold.drawn {
-        shield(joint_at(f, Joint::LeftHand) + Vec3::Y * 0.03, ahead - right * 0.35, f.color, out);
+        shield(joint_at(f, Joint::LeftHand) + Vec3::Y * 0.03, ahead - right * 0.35, models);
     } else if shielded {
-        shield(chest + turn * Vec3::new(0.0, -0.02, -0.09), turn * -Vec3::Z, f.color, out);
+        shield(chest + turn * Vec3::new(0.0, -0.02, -0.09), turn * -Vec3::Z, models);
     }
     let (w, grade) = weapon?;
     if w == Base::Bow {
@@ -1189,10 +1227,21 @@ pub fn held(f: &Figure, weapon: Option<(Base, Grade)>, glow: u8, shielded: bool,
         _ if hold.swing.is_some() => aimed(joint_at(f, Joint::RightHand), ahead),
         _ => aimed(joint_at(f, Joint::RightHand), ahead * 0.35 + Vec3::Y * 0.9 + right * 0.15),
     };
-    let mut parts = weapon_parts(w, grade);
-    parts.extend(weapon_aura(&parts, glow));
-    out.extend(placed(place, parts));
-    let s = swipe(w).filter(|_| grade >= EMBER_FROM)?;
+    let forged = swipe(w).is_some() && grade >= EMBER_FROM;
+    let tip = match weapon_model(w) {
+        Some(m) => {
+            models.push(holding(m, place, forged));
+            Model::Weapon(m).bounds().1.x
+        }
+        None => {
+            let parts = weapon_parts(w, grade);
+            let tip = parts.iter().map(|p| p.model.w_axis.x).fold(0.0, f32::max);
+            out.extend(placed(place, parts));
+            tip
+        }
+    };
+    out.extend(placed(place, weapon_aura(tip, glow)));
+    let s = swipe(w).filter(|_| forged)?;
     Some(PointLight {
         pos: place.transform_point3((s.inner + s.outer) / 2.0),
         radius: 0.7,
@@ -1491,7 +1540,7 @@ impl Painter {
                         scale: gait::scale(a.look),
                     };
                     if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {
-                        self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.hold(a.id), &mut self.instances));
+                        self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.hold(a.id), &mut self.instances, &mut self.models));
                     }
                     self.figures.push(f);
                 }
@@ -1721,7 +1770,15 @@ mod tests {
             pose: figure::Pose::default(),
             scale: 1.0,
         };
-        let light = |w: Option<(Base, Grade)>| held(&hero, w, 0, false, Hold::READY, &mut Vec::new());
+        let light = |w: Option<(Base, Grade)>| held(&hero, w, 0, false, Hold::READY, &mut Vec::new(), &mut Vec::new());
+        let forged = |b: Base, g: Grade| {
+            let mut models = Vec::new();
+            held(&hero, Some((b, g)), 0, false, Hold::READY, &mut Vec::new(), &mut models);
+            models.iter().any(|m| m.forged)
+        };
+        assert!(!forged(Base::Sword, Grade::Fine));
+        assert!(forged(Base::Sword, Grade::Superior));
+        assert!(!forged(Base::Gun, Grade::Spirit));
         assert!(light(Some((Base::Sword, Grade::Fine))).is_none());
         assert!(light(Some((Base::Gun, Grade::Spirit))).is_none());
         assert!(light(None).is_none());
@@ -1746,9 +1803,14 @@ mod tests {
             let right = Vec3::from(figure::joint(&hero, Joint::RightHand).expect("a hand").translation);
             for b in [Base::Sword, Base::Axe, Base::Gun, Base::Staff] {
                 let parts = |hold: Hold| {
-                    let mut parts = Vec::new();
-                    held(&hero, Some((b, Grade::Mundane)), 0, false, hold, &mut parts);
-                    parts.iter().map(|p| p.model.w_axis.truncate()).collect::<Vec<Vec3>>()
+                    let (mut parts, mut models) = (Vec::new(), Vec::new());
+                    held(&hero, Some((b, Grade::Mundane)), 0, false, hold, &mut parts, &mut models);
+                    let middles = models.iter().map(|m: &Placed| {
+                        let (lo, hi) = m.model.bounds();
+                        m.at + m.turn * (m.scale * (lo + hi) / 2.0)
+                    });
+                    let grips = models.iter().map(|m| m.at);
+                    parts.iter().map(|p| p.model.w_axis.truncate()).chain(middles).chain(grips).collect::<Vec<Vec3>>()
                 };
                 let to_hand = |at: &[Vec3]| at.iter().map(|p| p.distance(right)).fold(f32::INFINITY, f32::min);
                 let (slung, drawn) = (parts(Hold { drawn: false, ..Hold::READY }), parts(Hold::READY));

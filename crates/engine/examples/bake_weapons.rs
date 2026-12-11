@@ -5,6 +5,9 @@
 //!     'Sword.glb=sword;fwd=+z;up=+x;grip=0.12,0.5;long=1.0;metal=Steel' ... \
 //!     @flamethrower crates/engine/assets/weapons.bin
 //!
+//! Give them in `Weapon::ALL`'s order, `@flamethrower` included: the engine
+//! finds a weapon's model by its place in that list.
+//!
 //! Each GLB becomes one model, in the order given: every primitive of every
 //! mesh node in the default scene, moved by its node's transform, then set
 //! in the frame a hand holds it by. After the name, `;` options say how:
@@ -17,6 +20,8 @@
 //! - `long=M`: the box's longest side, in metres.
 //! - `metal=A,B` and `glow=A`: the materials drawn as metal or as lit from
 //!   within. The rest are plain.
+//! - `edge=A,B`: metal that a forged weapon draws as glowing embers: its
+//!   blade or head, not its fittings.
 //!
 //! `@flamethrower` builds a flamethrower, since no public-domain model fits:
 //! a fuel tank, a finned barrel, a flared nozzle, and a pilot light.
@@ -40,6 +45,9 @@ const CELLS: u32 = 16;
 const PLAIN: u8 = 0;
 const METAL: u8 = 10;
 const GLOW: u8 = 12;
+/// Marks an edge's material, in the bake only: written out as metal with
+/// the vertex's last byte set.
+const EDGE: u8 = 0x80;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -94,8 +102,9 @@ fn main() -> Result<()> {
             for c in palette.uv(v.cell) {
                 bytes.extend(c.to_le_bytes());
             }
-            // Layer 0, the palette; full shade; the material.
-            bytes.extend([0, 255, v.material, 0]);
+            // Layer 0, the palette; full shade; the material; whether it is
+            // an edge.
+            bytes.extend([0, 255, v.material & !EDGE, u8::from(v.material & EDGE != 0)]);
         }
         bytes.extend(u32::try_from(model.indices.len())?.to_le_bytes());
         for i in &model.indices {
@@ -122,6 +131,7 @@ struct Spec {
     grip: Option<[f32; 2]>,
     long: Option<f32>,
     metal: Vec<String>,
+    edge: Vec<String>,
     glow: Vec<String>,
 }
 
@@ -138,6 +148,7 @@ impl Spec {
             grip: None,
             long: None,
             metal: Vec::new(),
+            edge: Vec::new(),
             glow: Vec::new(),
         };
         for option in parts {
@@ -152,6 +163,7 @@ impl Spec {
                 }
                 "long" => out.long = Some(value.parse()?),
                 "metal" => out.metal = list(),
+                "edge" => out.edge = list(),
                 "glow" => out.glow = list(),
                 _ => return Err(format!("{key}: no such option").into()),
             }
@@ -164,7 +176,9 @@ impl Spec {
 
     /// What a vertex of `material` is drawn as.
     fn material(&self, material: &str) -> u8 {
-        if self.metal.iter().any(|m| m == material) {
+        if self.edge.iter().any(|m| m == material) {
+            METAL | EDGE
+        } else if self.metal.iter().any(|m| m == material) {
             METAL
         } else if self.glow.iter().any(|m| m == material) {
             GLOW

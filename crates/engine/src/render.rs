@@ -928,7 +928,8 @@ impl Renderer {
                     .map(|m| {
                         let mut v = [0.0; 20];
                         v[..16].copy_from_slice(&m.matrix().to_cols_array());
-                        v[16..].copy_from_slice(&linear4(m.tint, 1.0));
+                        // The tint's alpha says whether its edges are forged.
+                        v[16..].copy_from_slice(&linear4(m.tint, if m.forged { 2.0 } else { 1.0 }));
                         v
                     }),
             );

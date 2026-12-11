@@ -17,7 +17,8 @@
 //!     u32 vertices, each: f32 x 3 position in metres from the model's
 //!     origin, i8 x 4 normal (w unused), f32 x 2 texture coordinate (it
 //!     may repeat), u8 layer, u8 shade (255: unshaded), u8 `Material` id
-//!     (0: plain), u8 unused;
+//!     (0: plain), u8 1 on an edge (metal a forged weapon draws as
+//!     embers) else 0;
 //!     u32 indices, each u16, three per triangle
 //! ```
 
@@ -160,6 +161,9 @@ pub struct Placed {
     pub scale: Vec3,
     /// Multiplies its texture: 1 keeps the model's own colours.
     pub tint: [f32; 3],
+    /// Its edges forged dark and split by glowing cracks, as
+    /// `Material::Ember` draws.
+    pub forged: bool,
 }
 
 impl Placed {
@@ -171,6 +175,7 @@ impl Placed {
             turn: Quat::from_rotation_y(yaw),
             scale,
             tint: [1.0; 3],
+            forged: false,
         }
     }
 
@@ -182,6 +187,7 @@ impl Placed {
             turn,
             scale: Vec3::ONE,
             tint: [1.0; 3],
+            forged: false,
         }
     }
 
@@ -204,7 +210,8 @@ pub(crate) struct ModelVertex {
     pub position: [f32; 3],
     pub normal: [i8; 4],
     pub uv: [f32; 2],
-    /// Texture layer, shade, `Material` id, unused.
+    /// Texture layer, shade, `Material` id, 1 on an edge a forged weapon
+    /// draws as embers.
     pub extra: [u8; 4],
 }
 
