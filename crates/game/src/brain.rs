@@ -18,6 +18,10 @@ const WILD_RADIUS: f32 = 7.0;
 /// A beast gives up a chase this far from home.
 const LEASH: f32 = 40.0;
 const GUARDIAN_LEASH: f32 = 22.0;
+/// A beast at rest roams this far from home.
+const ROAM: f32 = 6.0;
+/// A leashed beast is home again this near it.
+const HOME: f32 = 2.0;
 
 impl Room {
     pub(crate) fn think_heroes(&mut self) {
@@ -214,7 +218,9 @@ impl Room {
             LEASH
         };
         let home = b.home;
-        let far_from_home = body.pos.distance(home) > leash;
+        // Past the leash it turns for home and keeps on until it is there,
+        // so it does not dither at the leash's edge, turning each tick.
+        let homing = (b.homing || body.pos.distance(home) > leash) && body.pos.distance(home) > HOME;
 
         // Keep a target that is still up and near; else look for one.
         let mut target = b.target.filter(|t| {
@@ -222,10 +228,10 @@ impl Room {
                 x.alive() && x.friendly() && x.body.pos.distance(body.pos) < spec.aggro * 2.5
             })
         });
-        if far_from_home {
+        if homing {
             target = None;
         }
-        if target.is_none() && !far_from_home {
+        if target.is_none() && !homing {
             target = self
                 .actors
                 .values()
@@ -245,25 +251,24 @@ impl Room {
         let mut goal: Option<Vec2> = None;
         let mut speed = spec.speed;
         let mut bite: Option<ActorId> = None;
-        let mut flee = false;
         if let Some(t) = target.and_then(|t| self.actors.get(&t)) {
             let d = t.body.pos.distance(body.pos);
             if spec.timid {
-                flee = true;
                 goal = Some(body.pos + (body.pos - t.body.pos).normalize_or_zero() * 6.0);
             } else if d > spec.reach + t.radius() || (t.body.z - body.z).abs() > REACH_HIGH {
                 goal = Some(t.body.pos);
             } else {
                 bite = Some(t.id);
             }
-        } else if far_from_home || body.pos.distance(home) > 6.0 {
+        } else if homing || body.pos.distance(home) > ROAM {
             goal = Some(home);
         } else {
             let wander = b.wander;
             let due = now >= b.wander_at;
             speed *= 0.3;
             if due {
-                let p = home + Vec2::new(self.rng.range(-6.0, 6.0), self.rng.range(-6.0, 6.0));
+                // Inside the ring it roams, or it would walk out and turn back.
+                let p = home + facing(self.rng.range(0.0, std::f32::consts::TAU)) * self.rng.range(0.0, ROAM - 1.0);
                 let next = now + (self.rng.range(3.0, 7.0) * TICK_HZ as f32) as u32;
                 if let Some(Kind::Beast(b)) = self.actors.get_mut(&id).map(|x| &mut x.kind) {
                     b.wander = Some(p);
@@ -278,7 +283,10 @@ impl Room {
         let map = self.map.as_ref().expect("a room with beasts has a map");
         let Some(a) = self.actors.get_mut(&id) else { return };
         if let Kind::Beast(b) = &mut a.kind {
-            b.target = if flee { None } else { target };
+            // A deer keeps what it flees, or at the edge of its fright it
+            // would turn back each tick.
+            b.target = target;
+            b.homing = homing;
         }
         if let Some(g) = goal {
             let to = g - body.pos;

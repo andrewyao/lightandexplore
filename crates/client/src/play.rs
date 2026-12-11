@@ -128,6 +128,8 @@ pub struct Hud {
     pub requests: Vec<(ActorId, String)>,
     pub players: Vec<PlayerView>,
     pub in_town: bool,
+    /// Heroes near enough to hand an item to, and their names.
+    pub within_reach: Vec<(ActorId, String)>,
     /// A guardian near: its health in percent and its level.
     pub guardian: Option<(u8, u8)>,
 }
@@ -165,6 +167,8 @@ pub struct Ui {
     /// Whether sound effects and music play, as `Audio` keeps them.
     pub sound: RwSignal<bool>,
     pub music: RwSignal<bool>,
+    /// Frames a second and triangles a frame, for the corner readout.
+    pub perf: RwSignal<String>,
 }
 
 impl Ui {
@@ -185,6 +189,7 @@ impl Ui {
             hurt: RwSignal::new(0),
             sound: RwSignal::new(crate::store::sound_on()),
             music: RwSignal::new(crate::store::music_on()),
+            perf: RwSignal::new(String::new()),
         }
     }
 }
@@ -214,7 +219,13 @@ pub struct Play {
     camera: Option<engine::View>,
     /// The camera's eased height, and when it was.
     eye: Option<(f32, f64)>,
+    /// How far the camera has sunk to a swimmer's view, 0 to 1.
+    under: f32,
     hud_at: f64,
+    /// When each frame of the last second was drawn.
+    frames: std::collections::VecDeque<f64>,
+    /// Triangles the last frame drew.
+    triangles: u64,
     banners: u32,
     banner_until: f64,
     voice: ui::SystemVoice,
@@ -262,7 +273,10 @@ impl Play {
             floaters: Vec::new(),
             camera: None,
             eye: None,
+            under: 0.0,
             hud_at: f64::NEG_INFINITY,
+            frames: std::collections::VecDeque::new(),
+            triangles: 0,
             banners: 0,
             banner_until: 0.0,
             voice: ui::SystemVoice::default(),
@@ -428,9 +442,11 @@ impl Play {
         let yaw = self.controls.intent().1;
         let cam = match view.me {
             Some(me) => {
-                let eye = draw::ease_eye(self.eye.map(|e| e.0), me.body.z, self.eye.map_or(0.0, |e| now - e.1));
+                let dt = self.eye.map_or(0.0, |e| now - e.1);
+                let eye = draw::ease_eye(self.eye.map(|e| e.0), me.body.z, dt);
                 self.eye = Some((eye, now));
-                draw::follow(me.body, eye, yaw, self.controls.look())
+                self.under = draw::ease_under(self.under, game::physics::swimming(view.map, me.body), dt);
+                draw::submerge(draw::follow(me.body, eye, yaw, self.controls.look()), self.under)
             }
             None => draw::follow(game::Body::default(), 0.0, yaw, 0.0),
         };
@@ -442,7 +458,16 @@ impl Play {
                 None => gpu.drop_terrain(id),
             }
         }
-        gpu.draw(&camera, &self.painter.draw((now / 1000.0) as f32));
+        let mut scene = self.painter.draw((now / 1000.0) as f32);
+        if draw::under_water(view.map, camera.eye) {
+            scene.env = draw::underwater(scene.env);
+        }
+        gpu.draw(&camera, &scene);
+        self.triangles = gpu.triangles();
+        self.frames.push_back(now);
+        while self.frames.front().is_some_and(|t| now - t > 1000.0) {
+            self.frames.pop_front();
+        }
         self.camera = Some(camera);
     }
 
@@ -625,8 +650,25 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
             })
             .collect(),
         in_town: town.is_some(),
+        within_reach: view
+            .others
+            .iter()
+            .filter(|a| matches!(a.look, Look::Hero { .. }) && !a.downed())
+            .filter(|a| a.body.pos.distance(me.body.pos) <= game::GIVE_REACH)
+            .map(|a| (a.id, view.name_of(a)))
+            .collect(),
         guardian: ui::guardian(view),
     })
+}
+
+/// `fps` frames a second, drawing `triangles` each, as the corner shows it.
+fn perf_line(fps: usize, triangles: u64) -> String {
+    let tris = match triangles {
+        0..1_000 => triangles.to_string(),
+        1_000..1_000_000 => format!("{:.1}k", triangles as f64 / 1e3),
+        _ => format!("{:.2}M", triangles as f64 / 1e6),
+    };
+    format!("{fps} fps · {tris} triangles")
 }
 
 /// Copies app state into the chrome's signals. Call with no borrow held.
@@ -672,6 +714,7 @@ pub fn sync(sh: &Shared) {
     });
     drop(view);
     p.floaters = alive;
+    let perf = due.then(|| perf_line(p.frames.len(), p.triangles));
     if due {
         p.hud_at = now;
     }
@@ -685,6 +728,9 @@ pub fn sync(sh: &Shared) {
         set(ui.sheet, sheet);
         set(ui.minimap, map);
         set(ui.prompt, prompt);
+    }
+    if let Some(perf) = perf {
+        set(ui.perf, perf);
     }
     if ui.panel.get_untracked() == Panel::Forge {
         ui.clock.set(now);

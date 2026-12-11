@@ -492,7 +492,7 @@ mod tests {
         let trees: Vec<Vec2> = map
             .chunks()
             .flat_map(|c| c.props.iter())
-            .filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Post))
+            .filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Post(_)))
             .map(|p| p.pos)
             .take(20)
             .collect();

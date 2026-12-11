@@ -113,6 +113,8 @@ pub(crate) struct Beast {
     pub target: Option<ActorId>,
     pub wander: Option<Vec2>,
     pub wander_at: u32,
+    /// Leashed: it walks home, heedless of prey, until it gets there.
+    pub homing: bool,
     /// The town whose gate it guards.
     pub guards: Option<u16>,
 }

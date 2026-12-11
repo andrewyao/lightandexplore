@@ -67,6 +67,9 @@ pub enum Action {
     Discard(u8),
     /// Sell the backpack item at this index. In town.
     Sell(u8),
+    /// Hand the backpack item at index `item` to the hero `to`, within
+    /// `GIVE_REACH`.
+    Give { item: u8, to: ActorId },
     /// Buy from the merchant. In town.
     Buy(Ware),
     /// Spend a point on an attribute.

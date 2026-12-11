@@ -458,6 +458,7 @@ fn RoomView(room: String) -> impl IntoView {
                 {move || ui.toasts.get().into_iter().map(|t| view! { <li>{t.text}</li> }).collect_view()}
             </ul>
             <footer class="status" data-testid="gpu-status">
+                <div class="perf" data-testid="perf">{move || ui.perf.get()}</div>
                 {move || format!("#{room} · GPU {}", ui.gpu.get())}
             </footer>
         </main>
@@ -807,6 +808,7 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
         <Pane ui title="Hero".into()>
             {move || ui.sheet.get().map(|s| {
                 let in_town = ui.hud.get_untracked().is_some_and(|h| h.in_town);
+                let reach = ui.hud.get_untracked().map(|h| h.within_reach).unwrap_or_default();
                 let (level, class) = (s.level, s.class);
                 let picked = pick.get();
                 let chosen = match picked {
@@ -879,6 +881,10 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
                                                         {in_town.then(|| view! {
                                                             <button on:click=move |_| { act(Action::Sell(i)); pick.set(None); }>{format!("Sell for {value}")}</button>
                                                         })}
+                                                        {reach.iter().cloned().map(|(to, name)| view! {
+                                                            <button data-testid="give"
+                                                                on:click=move |_| { act(Action::Give { item: i, to }); pick.set(None); }>{format!("Give to {name}")}</button>
+                                                        }).collect_view()}
                                                         <button on:click=move |_| { act(Action::Discard(i)); pick.set(None); }>"Drop"</button>
                                                     }.into_any(),
                                                     Pick::Worn(slot) => view! {

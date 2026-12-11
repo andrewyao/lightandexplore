@@ -13,7 +13,7 @@ use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, 
 use game::beast::Species;
 use game::item::{Base, Grade, Potion, ShotLook};
 use game::stats::Class;
-use game::world::{Biome, Chunk, ChunkKey, Theme, HEIGHT_SIDE, HEIGHT_STEP, Map, PropKind, ROAD_WIDTH};
+use game::world::{Biome, Chunk, ChunkKey, Theme, HEIGHT_SIDE, HEIGHT_STEP, Map, PropKind, ROAD_WIDTH, Stage};
 use game::{ActorState, Body, Event, FlightView, Look, LootKind, LootView, Vec2, ViewState, flag};
 use glam::{Mat3, Mat4, Quat, Vec3};
 
@@ -223,6 +223,57 @@ fn shape(shape: Shape, at: Vec3, size: Vec3, yaw: f32, color: [f32; 3], m: Mater
     Instance::new(shape, at, size, yaw, color).with_material(m)
 }
 
+/// A town's dressed stone, for walls, towers, and a city's houses.
+const STONE: [f32; 3] = [0.62, 0.6, 0.56];
+const SLATE: [f32; 3] = [0.3, 0.33, 0.38];
+
+/// A house of `stage` filling the box `s` on `at`: its walls, its roof,
+/// a door on its +Z face, and on a house of storeys a row of windows to
+/// each above the ground.
+fn house(art: &mut ChunkArt, at: Vec3, s: Vec3, stage: Stage) {
+    let (wall, stuff, roof) = match stage {
+        Stage::Hamlet => ([0.86, 0.8, 0.68], Material::Plaster, [0.55, 0.22, 0.16]),
+        Stage::Village => ([0.9, 0.86, 0.76], Material::Plaster, [0.6, 0.26, 0.17]),
+        Stage::Town => ([0.66, 0.36, 0.28], Material::Brick, [0.42, 0.2, 0.15]),
+        Stage::City => (STONE, Material::Stone, SLATE),
+    };
+    art.instances.push(shape(Shape::Box, at + Vec3::Y * (s.y / 2.0), s, 0.0, wall, stuff));
+    let ridge_along_z = s.z >= s.x;
+    let pitch = if stage >= Stage::Town { 2.4 } else { 1.8 };
+    let (span, yaw) = if ridge_along_z {
+        (Vec3::new(s.x + 0.8, pitch, s.z + 0.8), 0.0)
+    } else {
+        (Vec3::new(s.z + 0.8, pitch, s.x + 0.8), std::f32::consts::FRAC_PI_2)
+    };
+    art.instances.push(shape(Shape::Prism, at + Vec3::Y * (s.y + pitch / 2.0), span, yaw, roof, Material::Tile));
+    let face = at + Vec3::Z * (s.z / 2.0 + 0.02);
+    art.instances.push(shape(
+        Shape::Box,
+        face + Vec3::Y * 1.0,
+        Vec3::new(1.0, 2.0, 0.08),
+        0.0,
+        [0.35, 0.22, 0.12],
+        Material::Wood,
+    ));
+    // A storey is about 3 m; the ground one has the door.
+    let storeys = (s.y / 2.9).floor() as i32;
+    let across = ((s.x - 1.0) / 1.8).floor().max(1.0) as i32;
+    for k in 1..storeys {
+        let y = k as f32 * 2.9 + 1.2;
+        for j in 0..across {
+            let x = (j as f32 + 0.5) / across as f32 * (s.x - 1.0) - (s.x - 1.0) / 2.0;
+            art.instances.push(shape(
+                Shape::Box,
+                face + Vec3::new(x, y, 0.0),
+                Vec3::new(0.7, 1.0, 0.08),
+                0.0,
+                [0.12, 0.13, 0.16],
+                Material::Plain,
+            ));
+        }
+    }
+}
+
 fn land_tile(c: &Chunk) -> [f32; 3] {
     environment(c.theme, c.biome).ground
 }
@@ -397,45 +448,22 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                 let m = [Model::RockA, Model::RockB, Model::RockC][usize::from(v % 3)];
                 art.models.push(Placed::new(m, at, p.yaw, Vec3::splat(s.x)));
             }
-            PropKind::House => {
-                let wall = [0.86, 0.8, 0.68];
+            PropKind::House(stage) => house(&mut art, at, s, stage),
+            PropKind::Post(stage) if stage.stone() => {
+                // A stretch of dressed stone, its yaw facing out of town,
+                // a merlon on every other block.
+                let block = Vec3::new(s.z, s.y, s.x);
+                art.instances.push(shape(Shape::Box, at + Vec3::Y * (s.y / 2.0), block, p.yaw, STONE, Material::Stone));
                 art.instances.push(shape(
                     Shape::Box,
-                    at + Vec3::Y * (s.y / 2.0),
-                    s,
-                    0.0,
-                    wall,
-                    Material::Plaster,
-                ));
-                let ridge_along_z = s.z >= s.x;
-                let roof = if ridge_along_z {
-                    Vec3::new(s.x + 0.8, 1.8, s.z + 0.8)
-                } else {
-                    Vec3::new(s.z + 0.8, 1.8, s.x + 0.8)
-                };
-                let yaw = if ridge_along_z {
-                    0.0
-                } else {
-                    std::f32::consts::FRAC_PI_2
-                };
-                art.instances.push(shape(
-                    Shape::Prism,
-                    at + Vec3::Y * (s.y + 0.9),
-                    roof,
-                    yaw,
-                    [0.55, 0.22, 0.16],
-                    Material::Tile,
-                ));
-                art.instances.push(shape(
-                    Shape::Box,
-                    at + Vec3::new(0.0, 1.0, s.z / 2.0 + 0.02),
-                    Vec3::new(1.0, 2.0, 0.08),
-                    0.0,
-                    [0.35, 0.22, 0.12],
-                    Material::Wood,
+                    at + Vec3::Y * (s.y + 0.3) + engine::facing(p.yaw) * (s.x * 0.25),
+                    Vec3::new(s.z * 0.5, 0.6, s.x * 0.5),
+                    p.yaw,
+                    STONE,
+                    Material::Stone,
                 ));
             }
-            PropKind::Post => {
+            PropKind::Post(_) => {
                 art.instances.push(shape(
                     Shape::Cylinder,
                     at + Vec3::Y * (s.y / 2.0),
@@ -451,6 +479,26 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                     0.0,
                     [0.45, 0.32, 0.2],
                     Material::Wood,
+                ));
+            }
+            PropKind::Tower => {
+                art.instances.push(shape(Shape::Cylinder, at + Vec3::Y * (s.y / 2.0), s, 0.0, STONE, Material::Stone));
+                // A jutting parapet, then a slate cap.
+                art.instances.push(shape(
+                    Shape::Cylinder,
+                    at + Vec3::Y * (s.y + 0.4),
+                    Vec3::new(s.x + 0.5, 0.8, s.z + 0.5),
+                    0.0,
+                    STONE,
+                    Material::Stone,
+                ));
+                art.instances.push(shape(
+                    Shape::Cone,
+                    at + Vec3::Y * (s.y + 0.8 + s.x * 0.6),
+                    Vec3::new(s.x + 0.7, s.x * 1.2, s.z + 0.7),
+                    0.0,
+                    SLATE,
+                    Material::Tile,
                 ));
             }
             PropKind::Pillar => art.instances.push(shape(
@@ -1687,6 +1735,46 @@ pub fn follow(body: Body, eye_z: f32, yaw: f32, look: f32) -> FollowCamera {
         distance: 6.5,
         look,
         ..FollowCamera::new(Vec3::new(body.pos.x, eye_z, body.pos.y), yaw)
+    }
+}
+
+/// `cam` sunk toward a swimmer's view by `under`, 0 to 1: at 1 the eye
+/// hangs about a metre under the surface, behind and below the hero,
+/// looking a little up at it.
+pub fn submerge(cam: FollowCamera, under: f32) -> FollowCamera {
+    let under = under.clamp(0.0, 1.0);
+    FollowCamera {
+        pitch: cam.pitch + (SWIM_PITCH - cam.pitch) * under,
+        distance: cam.distance + (SWIM_DISTANCE - cam.distance) * under,
+        ..cam
+    }
+}
+
+/// A swimmer's camera: below the pivot, so under the surface.
+const SWIM_PITCH: f32 = -0.2;
+const SWIM_DISTANCE: f32 = 4.0;
+
+/// `under` eased `dt_ms` on toward 1 while swimming, else toward 0.
+pub fn ease_under(under: f32, swimming: bool, dt_ms: f64) -> f32 {
+    let goal = f32::from(u8::from(swimming));
+    under + (goal - under) * (1.0 - (-dt_ms / 250.0).exp()) as f32
+}
+
+/// Whether `eye` is under water: the view then closes in, murky and green.
+pub fn under_water(map: &Map, eye: Vec3) -> bool {
+    matches!(map.pool_at(Vec2::new(eye.x, eye.z)), Some((game::world::Pool::Water, level)) if eye.y < level)
+}
+
+/// `env` as seen from under water.
+pub fn underwater(env: Environment) -> Environment {
+    const MURK: [f32; 3] = [0.07, 0.24, 0.28];
+    Environment {
+        sky: MURK,
+        haze: [MURK[0], MURK[1], MURK[2], 1.0],
+        sun_color: env.sun_color.map(|c| c * 0.55),
+        fog: [0.5, 16.0],
+        grade: engine::Grade { gain: [0.75, 0.95, 1.0], ..env.grade },
+        ..env
     }
 }
 

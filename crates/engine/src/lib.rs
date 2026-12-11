@@ -159,6 +159,11 @@ impl Gpu {
         self.renderer.drop_pack(&self.device, characters);
     }
 
+    /// Triangles the last frame drew, shadows left out.
+    pub fn triangles(&self) -> u64 {
+        self.renderer.triangles()
+    }
+
     /// Width over height, for a camera's `view`.
     pub fn aspect(&self) -> f32 {
         self.config.width as f32 / self.config.height as f32

@@ -25,6 +25,8 @@ struct Growth {
     patch: f32,
     /// Its scale, least to most.
     scale: [f32; 2],
+    /// Its height against its breadth.
+    height: f32,
     /// It grows only this near a tree, in metres, if it keeps to them.
     by_trees: Option<f32>,
     /// It takes the colour of the land it grows from, as grass does,
@@ -47,6 +49,8 @@ const GROWTH: [Growth; 8] = [
         },
         patch: 7.0,
         scale: [0.7, 1.3],
+        // Ankle high, not knee high.
+        height: 0.5,
         by_trees: None,
         tinted: true,
         lies: 0.0,
@@ -62,6 +66,7 @@ const GROWTH: [Growth; 8] = [
         patch: 6.0,
         // The kit's fern is 9 m across.
         scale: [0.14, 0.24],
+        height: 1.0,
         by_trees: Some(7.0),
         tinted: false,
         lies: 0.0,
@@ -75,6 +80,7 @@ const GROWTH: [Growth; 8] = [
         },
         patch: 5.0,
         scale: [0.25, 0.45],
+        height: 1.0,
         by_trees: None,
         tinted: false,
         lies: 0.0,
@@ -89,6 +95,7 @@ const GROWTH: [Growth; 8] = [
         },
         patch: 9.0,
         scale: [0.35, 0.6],
+        height: 1.0,
         by_trees: None,
         tinted: false,
         lies: 0.0,
@@ -103,6 +110,7 @@ const GROWTH: [Growth; 8] = [
         },
         patch: 3.0,
         scale: [0.4, 0.8],
+        height: 1.0,
         by_trees: Some(5.0),
         tinted: false,
         lies: 0.0,
@@ -116,6 +124,7 @@ const GROWTH: [Growth; 8] = [
         },
         patch: 20.0,
         scale: [0.7, 1.3],
+        height: 1.0,
         by_trees: Some(10.0),
         tinted: false,
         lies: 0.0,
@@ -129,6 +138,7 @@ const GROWTH: [Growth; 8] = [
         },
         patch: 20.0,
         scale: [0.7, 1.2],
+        height: 1.0,
         by_trees: Some(12.0),
         tinted: false,
         lies: 1.5,
@@ -143,6 +153,7 @@ const GROWTH: [Growth; 8] = [
         },
         patch: 8.0,
         scale: [0.08, 0.22],
+        height: 1.0,
         by_trees: None,
         tinted: false,
         lies: 0.0,
@@ -191,7 +202,7 @@ pub fn grow(c: &Chunk, tint: [f32; 3]) -> Vec<Placed> {
                 let model = g.models[(roll.unit() * g.models.len() as f32) as usize % g.models.len()];
                 let s = g.scale[0] + (g.scale[1] - g.scale[0]) * roll.unit();
                 let yaw = roll.unit() * std::f32::consts::TAU;
-                let tall = 0.8 + 0.4 * roll.unit();
+                let tall = g.height * (0.8 + 0.4 * roll.unit());
                 let along = engine::facing(yaw + std::f32::consts::FRAC_PI_2) * g.lies * s;
                 let ground = [-1.0, 0.0, 1.0]
                     .map(|k| c.height(p + Vec2::new(along.x, along.z) * k))

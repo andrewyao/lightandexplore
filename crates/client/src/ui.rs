@@ -188,8 +188,8 @@ pub fn wearable(item: &Item, class: Class, level: u8) -> Result<(), String> {
     if !item.base.usable_by(class) {
         return Err(format!("{}s can't use this", class.name()));
     }
-    if item.level > level.saturating_add(5) {
-        return Err(format!("needs level {}", item.level - 5));
+    if !item.wearable_at(level) {
+        return Err(format!("needs level {}", item.level));
     }
     Ok(())
 }

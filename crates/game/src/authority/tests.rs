@@ -518,6 +518,10 @@ fn range_test(seed: u64, weapon: Base, offsets: &[Vec2]) -> (Room, Vec<ActorId>)
         .map(|o| {
             let s = put_beast(&mut room, Species::Stag, 30, at + *o);
             room.place(s, at + *o);
+            // Still until shot, so where a stag wanders cannot decide a hit.
+            if let Some(Kind::Beast(b)) = room.actors.get_mut(&s).map(|a| &mut a.kind) {
+                b.wander_at = u32::MAX;
+            }
             s
         })
         .collect();
@@ -1073,11 +1077,32 @@ fn undo_ready(room: &mut Room, gold: u32) -> ActorId {
     room.tick();
     room.with_hero(a, |h| {
         h.pack.add_gold(gold);
+        h.level = 2;
         h.pack.add_item(Item::plain(Base::Sword, 2));
         h.pack.add_potion(Potion::Health, 2);
         h.points = 2;
+        h.refresh();
     });
     a
+}
+
+#[test]
+fn a_hero_wears_nothing_above_its_level() {
+    let mut room = Room::new(13);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    room.with_hero(a, |h| {
+        h.level = 3;
+        h.pack.items.clear();
+        h.pack.add_item(Item::plain(Base::Sword, 4));
+        h.pack.add_item(Item::plain(Base::Sword, 3));
+    });
+    act(&mut room, 1, Action::Equip(0));
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.gear.get(Slot::MainHand).map(|i| i.level), Some(1), "a level 4 sword is refused");
+    act(&mut room, 1, Action::Equip(1));
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.gear.get(Slot::MainHand).map(|i| i.level), Some(3), "its own level it wears");
 }
 
 #[test]
@@ -1510,6 +1535,17 @@ fn a_fighter_retrains_as_an_archer_in_town_with_every_point_back() {
 }
 
 #[test]
+fn a_hero_retrained_back_takes_up_its_old_weapon_from_the_pack() {
+    let (mut room, a) = at_waystone(1);
+    act(&mut room, 1, Action::Retrain(Class::Archer));
+    act(&mut room, 1, Action::Retrain(Class::Fighter));
+    let h = room.actors[&a].hero().expect("hero");
+    assert_eq!(h.gear.weapon_kind(), Some(Base::Sword), "not bare-handed with a sword in the pack");
+    assert!(h.pack.items.iter().any(|i| i.base == Base::Bow));
+    assert!(!h.pack.items.iter().any(|i| i.base == Base::Sword));
+}
+
+#[test]
 fn a_hero_outside_every_town_cannot_retrain() {
     let (mut room, a) = at_waystone(1);
     room.place(a, Vec2::new(200.0, 200.0));
@@ -1528,4 +1564,72 @@ fn a_hero_whose_pack_cannot_take_its_unfit_gear_keeps_its_class() {
     let h = room.actors[&a].hero().expect("hero");
     assert_eq!(h.class, Class::Fighter);
     assert_eq!(h.gear.weapon_kind(), Some(Base::Sword));
+}
+
+#[test]
+fn a_beast_at_its_leash_turns_for_home_once_not_every_tick() {
+    let mut room = Room::new(23);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let home = Vec2::new(200.0, 200.0);
+    room.place(a, home + Vec2::new(44.0, 0.0));
+    let wolf = put_beast(&mut room, Species::Wolf, 1, home);
+    room.place(wolf, home + Vec2::new(39.5, 0.0));
+    let mut yaw = room.actors[&wolf].body.yaw;
+    let mut turns = 0;
+    for _ in 0..40 {
+        room.tick();
+        let now = room.actors[&wolf].body.yaw;
+        let turn = (now - yaw).rem_euclid(std::f32::consts::TAU);
+        turns += usize::from(turn > 2.0 && turn < std::f32::consts::TAU - 2.0);
+        yaw = now;
+    }
+    assert!(turns <= 1, "it turned about {turns} times");
+    assert!(room.actors[&wolf].body.pos.distance(home) < 39.0, "it went home");
+}
+
+#[test]
+fn a_hero_hands_an_item_to_another_beside_it_but_not_across_the_field() {
+    let mut room = Room::new(13);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    room.tick();
+    let at = room.actors[&a].body.pos;
+    room.with_hero(a, |h| {
+        h.pack.items.clear();
+        h.pack.add_item(Item::plain(Base::Bow, 1));
+    });
+    room.with_hero(b, |h| h.pack.items.clear());
+
+    room.place(b, at + Vec2::new(30.0, 0.0));
+    act(&mut room, 1, Action::Give { item: 0, to: b });
+    assert_eq!(room.actors[&a].hero().expect("hero").pack.items.len(), 1, "too far to hand over");
+
+    room.place(b, at + Vec2::new(2.0, 0.0));
+    act(&mut room, 1, Action::Give { item: 0, to: b });
+    assert!(room.actors[&a].hero().expect("hero").pack.items.is_empty());
+    let bo = room.actors[&b].hero().expect("hero");
+    assert_eq!(bo.pack.items.iter().map(|i| i.base).collect::<Vec<_>>(), vec![Base::Bow], "a player keeps it in its pack");
+
+    act(&mut room, 1, Action::Give { item: 0, to: a });
+    assert!(room.actors[&a].hero().expect("hero").pack.items.is_empty(), "no giving to yourself, nor what you lack");
+}
+
+#[test]
+fn a_companion_puts_on_a_better_gift_at_once() {
+    let mut room = Room::new(13);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    let at = room.actors[&a].body.pos;
+    let bot = room.spawn_bot(Class::Fighter, 4, at + Vec2::new(2.0, 0.0), 0, false, None);
+    room.with_hero(bot, |h| {
+        h.owner = Some(a);
+        h.gear.put(Slot::MainHand, Item::plain(Base::Sword, 1));
+    });
+    room.with_hero(a, |h| {
+        h.pack.items.clear();
+        h.pack.add_item(Item::plain(Base::Sword, 4));
+    });
+    act(&mut room, 1, Action::Give { item: 0, to: bot });
+    let h = room.actors[&bot].hero().expect("hero");
+    assert_eq!(h.gear.get(Slot::MainHand).map(|i| i.level), Some(4), "it wields the gift");
 }

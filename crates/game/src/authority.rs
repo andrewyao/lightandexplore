@@ -38,6 +38,8 @@ const SLEEP_RINGS: u32 = 3;
 const CHUNKS_PER_TICK: usize = 4;
 /// Actors, shots, and events within this of a player reach them.
 pub const VIEW: f32 = 70.0;
+/// How near another hero must stand to be handed an item.
+pub const GIVE_REACH: f32 = 4.0;
 pub const DOWNED_TICKS: u32 = 20 * TICK_HZ;
 /// How long a leap draught lasts.
 pub const LEAP_TICKS: u32 = 30 * TICK_HZ;
@@ -601,6 +603,16 @@ impl Room {
         }
     }
 
+    /// A player's name, or a bot hero's.
+    fn name_of(&self, id: ActorId) -> String {
+        match self.humans.get(&id) {
+            Some(h) => h.name.clone(),
+            None => self.actors.get(&id).and_then(Actor::hero).map_or_else(String::new, |h| {
+                crate::world::hero_name(h.name).to_string()
+            }),
+        }
+    }
+
     fn note(&mut self, who: ActorId, text: impl Into<String>) {
         self.notices.push((who, text.into()));
     }
@@ -684,6 +696,7 @@ impl Room {
                 }
             }
             Action::Buy(ware) => self.buy(id, ware),
+            Action::Give { item, to } => self.give(id, usize::from(item), to),
             Action::Use { chunk, prop } => self.use_prop(id, chunk, prop),
             Action::Recruit(who) => self.recruit(id, who),
             Action::Forge {
@@ -751,8 +764,8 @@ impl Room {
                 refused = Some(format!("A {} can't use a {}.", h.class.name(), item.base.name()));
                 return;
             }
-            if item.level > h.level.saturating_add(5) {
-                refused = Some(format!("Needs level {}.", item.level.saturating_sub(5)));
+            if !item.wearable_at(h.level) {
+                refused = Some(format!("Needs level {}.", item.level));
                 return;
             }
             let mut slot = item.base.slot();
@@ -857,6 +870,53 @@ impl Room {
     pub(crate) fn in_town(&self, pos: Vec2) -> Option<u16> {
         let map = self.map.as_ref()?;
         map.route.town_at(pos).filter(|t| map.gate_open(*t))
+    }
+
+    /// `id` hands its pack's item `i` to the hero `to` beside it. A bot
+    /// has no hands for its pack, so it puts on what it can wear and beats
+    /// what it has.
+    fn give(&mut self, id: ActorId, i: usize, to: ActorId) {
+        let Some(from) = self.actors.get(&id).filter(|a| a.alive()) else {
+            return;
+        };
+        let Some(r) = self.actors.get(&to).filter(|r| to != id && r.alive()) else {
+            return self.note(id, "There is no one to give it to.");
+        };
+        let Some(rh) = r.hero() else {
+            return self.note(id, "Only a hero can take it.");
+        };
+        if from.body.pos.distance(r.body.pos) > GIVE_REACH {
+            return self.note(id, "Stand closer to give it.");
+        }
+        if rh.pack.items.len() >= crate::item::BACKPACK {
+            return self.note(id, "Their pack is full.");
+        }
+        let bot = !rh.human;
+        let Some(item) = self.actors.get_mut(&id).and_then(Actor::hero_mut).and_then(|h| {
+            (i < h.pack.items.len()).then(|| h.pack.items.remove(i))
+        }) else {
+            return;
+        };
+        let name = item.name();
+        let giver = self.name_of(id);
+        let mut worn = false;
+        self.with_hero(to, |h| {
+            let slot = item.base.slot();
+            let better = h.gear.get(slot).is_none_or(|old| item.level > old.level || item.grade > old.grade);
+            if bot && item.base.usable_by(h.class) && item.wearable_at(h.level) && better && slot != Slot::OffHand {
+                if let Some(old) = h.gear.put(slot, item) {
+                    h.pack.items.push(old);
+                }
+                h.refresh();
+                worn = true;
+            } else {
+                h.pack.items.push(item);
+            }
+        });
+        self.clamp_pools(to);
+        let taker = self.name_of(to);
+        self.note(id, format!("You gave {name} to {taker}{}.", if worn { ", who put it on" } else { "" }));
+        self.note(to, format!("{giver} gave you {name}."));
     }
 
     fn buy(&mut self, id: ActorId, ware: Ware) {
@@ -1179,8 +1239,8 @@ impl Room {
 
     /// In an open town, `id` becomes a `class` of the same level: its
     /// attributes start over from that class's, every earned point back to
-    /// spend. Worn gear the class can't use goes to the pack, and a hero with
-    /// no weapon it can use gets the class's starting one.
+    /// spend. Worn gear the class can't use goes to the pack, and an empty
+    /// hand takes up a weapon from the pack, or the class's starting one.
     fn retrain(&mut self, id: ActorId, pos: Vec2, class: Class) {
         if self.in_town(pos).is_none() {
             return self.note(id, "Change class in a town.");
@@ -1201,10 +1261,19 @@ impl Room {
                     h.pack.items.push(item);
                 }
             }
-            let armed = h.gear.get(Slot::MainHand).is_some()
-                || h.pack.items.iter().any(|i| i.base.is_weapon() && i.base.usable_by(class));
-            if !armed && let Some(weapon) = crate::item::starter(class).take(Slot::MainHand) {
-                h.gear.put(Slot::MainHand, weapon);
+            // An empty hand takes up the mightiest weapon in the pack the
+            // class can use, or else the class's starting one.
+            if h.gear.get(Slot::MainHand).is_none() {
+                let packed = (0..h.pack.items.len())
+                    .filter(|&i| h.pack.items[i].base.is_weapon() && h.pack.items[i].base.usable_by(class))
+                    .max_by_key(|&i| h.pack.items[i].glow());
+                let weapon = match packed {
+                    Some(i) => Some(h.pack.items.remove(i)),
+                    None => crate::item::starter(class).take(Slot::MainHand),
+                };
+                if let Some(weapon) = weapon {
+                    h.gear.put(Slot::MainHand, weapon);
+                }
             }
             let gained = u16::from(h.level) - 1;
             h.class = class;
@@ -1764,6 +1833,7 @@ impl Room {
                 target: None,
                 wander: None,
                 wander_at: 0,
+                homing: false,
                 guards,
             }),
         };

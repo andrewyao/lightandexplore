@@ -878,11 +878,13 @@ fn fs_model(in: Lit) -> @location(0) vec4<f32> {
     if texel.a < CUTOUT {
         discard;
     }
-    if in.material == GRASS {
-        let tip = mix(GRASS_ROOT, GRASS_TIP, smoothstep(0.0, 1.0, 1.0 - in.uv.y));
-        return shade(in, texel.rgb * in.color * tip, 1.0, 0.0, true);
-    }
-    return shade(in, texel.rgb * in.color, contact(in.world.y), 0.0, in.material == FOLIAGE);
+    // Chosen by `select`, not a branch: `shade` takes derivatives, which
+    // WebGPU allows only in uniform control flow.
+    let grass = in.material == GRASS;
+    let tip = mix(GRASS_ROOT, GRASS_TIP, smoothstep(0.0, 1.0, 1.0 - in.uv.y));
+    let base = texel.rgb * in.color * select(vec3<f32>(1.0), tip, grass);
+    let ao = select(contact(in.world.y), 1.0, grass);
+    return shade(in, base, ao, 0.0, grass || in.material == FOLIAGE);
 }
 
 // Plain ground gets faint 2 u checks, so motion over it reads.

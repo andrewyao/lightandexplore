@@ -667,6 +667,11 @@ impl Item {
         format!("{plus}{} {}", self.grade.name(), self.base.name())
     }
 
+    /// Whether a hero of `level` can put it on: none above its own level.
+    pub fn wearable_at(&self, level: u8) -> bool {
+        self.level <= level
+    }
+
     /// Whether a saved or sent item could have come from this game.
     pub fn plausible(&self) -> bool {
         self.level >= 1

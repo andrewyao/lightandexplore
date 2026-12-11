@@ -124,6 +124,8 @@ fn scene_target(hdr: bool, output: wgpu::TextureFormat, layer: Layer) -> wgpu::C
 
 #[derive(Debug)]
 pub struct Renderer {
+    /// Triangles the last frame's scene pass drew, shadows left out.
+    triangles: u64,
     /// Whether the output stores sRGB itself; otherwise the shader encodes.
     srgb_target: bool,
     /// The HDR target and tone-mapping pass, unless the scene draws
@@ -704,6 +706,7 @@ impl Renderer {
         });
 
         Renderer {
+            triangles: 0,
             srgb_target: output.is_srgb(),
             post,
             globals,
@@ -1063,6 +1066,7 @@ impl Renderer {
             pass.draw(0..6, 0..1);
         }
 
+        self.triangles = self.scene_triangles(&runs, &model_runs);
         pass.set_pipeline(&self.solid);
         self.draw_terrain(&mut pass);
         self.draw_instances(&mut pass, &runs);
@@ -1106,6 +1110,29 @@ impl Renderer {
 }
 
 impl Renderer {
+    /// Triangles the last frame's scene pass drew, shadows left out.
+    pub fn triangles(&self) -> u64 {
+        self.triangles
+    }
+
+    /// What the scene pass draws: the land in view, each run of shapes and
+    /// models, and the figures.
+    fn scene_triangles(&self, runs: &[u32; Shape::ALL.len()], model_runs: &[u32; Model::ALL.len()]) -> u64 {
+        let land: u64 = self.terrain.values().filter(|l| l.shown).map(|l| u64::from(l.mesh.count)).sum();
+        let shapes: u64 = self.meshes.iter().zip(runs).map(|(m, &n)| u64::from(m.count) * u64::from(n)).sum();
+        let models: u64 =
+            model::library().models.iter().zip(model_runs).map(|(m, &n)| u64::from(m.count) * u64::from(n)).sum();
+        let figures: u64 = self
+            .figures
+            .iter()
+            .filter_map(|f| {
+                let (dressed, _) = self.characters[f.character as usize].as_ref()?;
+                Some(u64::from(dressed[f.outfit as usize].count))
+            })
+            .sum();
+        (land + shapes + models + figures) / 3
+    }
+
     /// Each shape's run of the uploaded instances, `runs[i]` long.
     fn draw_instances(&self, pass: &mut wgpu::RenderPass<'_>, runs: &[u32; Shape::ALL.len()]) {
         let stride = std::mem::size_of::<GpuInstance>() as u64;

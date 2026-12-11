@@ -28,6 +28,37 @@ pub const CHUNK: f32 = 32.0;
 pub const MAX_TOWNS: usize = 64;
 /// A town's palisade.
 pub const TOWN_RADIUS: f32 = 22.0;
+/// How far a town has come along: each further down the road is built
+/// grander than the last.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Stage {
+    /// Plaster cottages behind a log palisade.
+    Hamlet,
+    /// More and bigger houses, a taller palisade.
+    Village,
+    /// Brick houses of two storeys inside stone walls with towers.
+    Town,
+    /// Tall stone houses under slate, high walls, more towers.
+    City,
+}
+
+impl Stage {
+    /// Town `n`'s, counting from the first.
+    pub fn of(n: usize) -> Stage {
+        match n {
+            0..=1 => Stage::Hamlet,
+            2..=4 => Stage::Village,
+            5..=9 => Stage::Town,
+            _ => Stage::City,
+        }
+    }
+
+    /// Whether its walls are stone, not logs.
+    pub fn stone(self) -> bool {
+        self >= Stage::Town
+    }
+}
+
 /// Within this of a town's centre counts as in town.
 pub const TOWN_SAFE: f32 = 20.0;
 pub const ROAD_WIDTH: f32 = 4.0;
@@ -207,9 +238,11 @@ pub enum PropKind {
     /// A boulder, variant 0 to 2.
     Rock(u8),
     /// A house; `size` is its box, and a roof sits on top.
-    House,
-    /// One log of a town's palisade.
-    Post,
+    House(Stage),
+    /// One stretch of a town's wall: a log, or stone block.
+    Post(Stage),
+    /// A round tower on a town's wall; `size` is its drum.
+    Tower,
     /// Across a town's opening until its guardian falls.
     Gate { town: u16 },
     Chest,
@@ -295,18 +328,19 @@ impl Prop {
         match self.kind {
             PropKind::Tree(_) | PropKind::Pine(_) => circle(0.45 * self.size.x),
             PropKind::Rock(_) => circle(0.9 * self.size.x),
-            PropKind::House => Some(Footprint::Aabb(Aabb2::centered(
+            PropKind::House(_) => Some(Footprint::Aabb(Aabb2::centered(
                 self.pos,
                 Vec2::new(self.size.x / 2.0, self.size.z / 2.0),
             ))),
             // A post faces out of town, so its wall runs across its yaw.
-            PropKind::Post => {
+            PropKind::Post(_) => {
                 let along = facing(self.yaw + std::f32::consts::FRAC_PI_2);
                 self.wall(along)
             }
             // A plank's yaw runs along the gate.
             PropKind::Gate { .. } if !open => self.wall(facing(self.yaw)),
             PropKind::Pillar | PropKind::Shrine | PropKind::Waystone => circle(0.6),
+            PropKind::Tower => circle(0.5 * self.size.x),
             PropKind::Spire => circle(0.5 * self.size.x),
             PropKind::Crystal(_) => circle(0.35 * self.size.x),
             PropKind::Chest | PropKind::Anvil | PropKind::Ore(_) => circle(0.5),
@@ -1001,6 +1035,7 @@ pub fn town_props(seed: u64, route: &Route, n: usize) -> Vec<Prop> {
         return Vec::new();
     };
     let mut rng = Rng::new(mix(seed, 0x70_77, n as i64));
+    let stage = Stage::of(n);
     let (into, out) = route.openings(n);
     let openings: Vec<Vec2> = into.into_iter().chain(out).collect();
     let gap = 3.2 / TOWN_RADIUS;
@@ -1012,16 +1047,38 @@ pub fn town_props(seed: u64, route: &Route, n: usize) -> Vec<Prop> {
         if openings.iter().any(|o| angle_between(*o, dir) < gap) {
             continue;
         }
-        let h = 2.6 + rng.range(-0.3, 0.3);
+        let tall = match stage {
+            Stage::Hamlet => 2.6,
+            Stage::Village => 3.1,
+            Stage::Town => 3.8,
+            Stage::City => 4.6,
+        };
+        // Logs differ; dressed stone runs level.
+        let h = tall + if stage.stone() { 0.0 } else { rng.range(-0.3, 0.3) };
         // `size.z` is the stretch of wall this post holds: as far as the
         // next post, so neighbours' solids overlap into one smooth wall.
         let spacing = std::f32::consts::TAU * TOWN_RADIUS / posts as f32;
         props.push(Prop::new(
-            PropKind::Post,
+            PropKind::Post(stage),
             c + dir * TOWN_RADIUS,
             a,
-            Vec3::new(0.5, h, spacing + 0.1),
+            Vec3::new(if stage.stone() { 0.9 } else { 0.5 }, h, spacing + 0.1),
         ));
+    }
+    // Towers stand evenly round a stone wall, clear of its openings.
+    let towers = match stage {
+        Stage::Hamlet | Stage::Village => 0,
+        Stage::Town => 4,
+        Stage::City => 6,
+    };
+    let turn = rng.range(0.0, std::f32::consts::TAU);
+    for i in 0..towers {
+        let dir = facing(turn + i as f32 / towers as f32 * std::f32::consts::TAU);
+        if openings.iter().any(|o| angle_between(*o, dir) < gap + 0.2) {
+            continue;
+        }
+        let (w, h) = if stage == Stage::City { (3.4, 8.5) } else { (2.8, 6.5) };
+        props.push(Prop::new(PropKind::Tower, c + dir * TOWN_RADIUS, 0.0, Vec3::new(w, h, w)));
     }
     if n > 0 {
         for o in &openings {
@@ -1062,27 +1119,64 @@ pub fn town_props(seed: u64, route: &Route, n: usize) -> Vec<Prop> {
         yaw_of(side),
         Vec3::new(1.0, 0.9, 0.6),
     ));
-    let houses = 4 + rng.below(3);
+    let houses = match stage {
+        Stage::Hamlet => 4 + rng.below(3),
+        Stage::Village => 6 + rng.below(2),
+        Stage::Town => 8 + rng.below(2),
+        Stage::City => 9 + rng.below(2),
+    };
+    // Wider and taller as the town grows; a town's houses have two storeys,
+    // a city's two or three.
+    let (wide, high) = match stage {
+        Stage::Hamlet => ([5.0, 7.5], [3.0, 4.2]),
+        Stage::Village => ([5.5, 8.0], [3.4, 4.8]),
+        Stage::Town => ([5.5, 7.5], [5.6, 6.6]),
+        Stage::City => ([5.5, 7.0], [6.0, 9.0]),
+    };
+    // Crowded rings sit closer to even, and none crowds the one before.
+    let sway = if houses > 7 { 0.2 } else { 0.4 };
+    let mut built: Vec<Aabb2> = Vec::new();
     for i in 0..houses {
-        let a = (i as f32 + rng.range(0.1, 0.9)) / houses as f32 * std::f32::consts::TAU;
+        let mut a = (i as f32 + 0.5 + rng.range(-sway, sway)) / houses as f32 * std::f32::consts::TAU;
+        // One in a road's way steps aside to the road's edge.
+        for o in &openings {
+            let off = wrap_angle(a - yaw_of(*o));
+            if off.abs() < ROAD_CLEAR {
+                a = yaw_of(*o) + ROAD_CLEAR.copysign(off);
+            }
+        }
         let dir = facing(a);
-        if openings.iter().any(|o| angle_between(*o, dir) < 0.55) {
+        if openings.iter().any(|o| angle_between(*o, dir) < ROAD_CLEAR - 0.01) {
             continue;
         }
-        let (w, d) = (rng.range(5.0, 7.5), rng.range(4.5, 6.5));
+        let (w, d) = (rng.range(wide[0], wide[1]), rng.range(4.5, 6.5));
         let (w, d) = if dir.x.abs() > dir.y.abs() {
             (d, w)
         } else {
             (w, d)
         };
+        let room = Aabb2::centered(c + dir * 14.0, Vec2::new(w / 2.0 + 0.5, d / 2.0 + 0.5));
+        if built.iter().any(|b| b.overlaps(&room)) {
+            continue;
+        }
+        built.push(room);
         props.push(Prop::new(
-            PropKind::House,
+            PropKind::House(stage),
             c + dir * 14.0,
             0.0,
-            Vec3::new(w, rng.range(3.0, 4.2), d),
+            Vec3::new(w, rng.range(high[0], high[1]), d),
         ));
     }
     props
+}
+
+/// How far round a town's ring, in radians, its houses keep from a road.
+const ROAD_CLEAR: f32 = 0.55;
+
+/// `a` brought into -π..π.
+fn wrap_angle(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    (a + PI).rem_euclid(TAU) - PI
 }
 
 fn angle_between(a: Vec2, b: Vec2) -> f32 {
@@ -1475,6 +1569,44 @@ mod tests {
         }
         let other = generate(43, ChunkKey::new(2, 2), &Route::new(43));
         assert_ne!(other, *first.iter().find(|c| c.key == ChunkKey::new(2, 2)).expect("in"));
+    }
+
+    #[test]
+    fn each_town_is_built_grander_than_the_one_before() {
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
+        for seed in [3, 7, 11] {
+            let r = Route::new(seed);
+            let mut last: Option<(Stage, f32, f32)> = None;
+            for n in 0..MAX_TOWNS {
+                let props = town_props(seed, &r, n);
+                let heights = |k: fn(PropKind) -> bool| -> Vec<f32> {
+                    props.iter().filter(|p| k(p.kind)).map(|p| p.size.y).collect()
+                };
+                let walls = mean(&heights(|k| matches!(k, PropKind::Post(_))));
+                let houses = mean(&heights(|k| matches!(k, PropKind::House(_))));
+                let stage = Stage::of(n);
+                if let Some((was, w, h)) = last {
+                    assert!(stage >= was, "town {n} is not behind the one before");
+                    if stage > was {
+                        assert!(walls > w && houses > h, "town {n} is grander: walls {walls} > {w}, houses {houses} > {h}");
+                    }
+                }
+                last = Some((stage, walls, houses));
+                let towers = props.iter().filter(|p| p.kind == PropKind::Tower).count();
+                assert_eq!(towers > 0, stage.stone(), "town {n}: stone walls have towers");
+                let boxes: Vec<Aabb2> = props
+                    .iter()
+                    .filter_map(|p| match (p.kind, p.solid(false)) {
+                        (PropKind::House(_), Some(Footprint::Aabb(b))) => Some(b),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(boxes.len() >= 3, "town {n} has houses");
+                for (i, a) in boxes.iter().enumerate() {
+                    assert!(boxes[i + 1..].iter().all(|b| !a.overlaps(b)), "town {n}: houses overlap");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1878,9 +2010,9 @@ mod tests {
         // only on purpose: a new piece, or a changed table, moves the world
         // under every saved seed.
         let want = [
-            (12_016_980_217_661_159_522, 13_512_046_383_313_302_763),
-            (17_433_230_053_762_353_393, 12_045_224_348_219_370_319),
-            (17_519_883_666_006_841_145, 16_199_549_870_510_672_958),
+            (7_807_403_159_591_137_990, 13_720_386_953_649_321_250),
+            (8_479_225_845_277_835_225, 11_226_025_764_099_741_600),
+            (11_447_683_022_610_167_448, 13_618_303_640_256_219_995),
         ];
         assert_eq!(got, want, "saved worlds would change");
     }
