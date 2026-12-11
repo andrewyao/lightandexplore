@@ -8,6 +8,8 @@ use crate::item::{Base, Equipment, Grade, Material, Pack, Potion, ShotLook};
 use crate::stats::{Attributes, Class, Derived};
 
 pub const TICK_HZ: u32 = 20;
+/// A replica sends its inputs this many ticks to a frame.
+pub const INPUT_BUNDLE: usize = 3;
 
 /// One socket. The shell numbers them.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

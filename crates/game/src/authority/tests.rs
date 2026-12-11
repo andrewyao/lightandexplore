@@ -738,6 +738,8 @@ struct Mirror {
     room: Room,
     replica: Replica,
     now: f64,
+    /// Inputs the replica numbered so far.
+    numbered: u32,
 }
 
 impl Mirror {
@@ -758,7 +760,7 @@ impl Mirror {
         for f in frames {
             replica.receive(&f, 0.0).expect("frame");
         }
-        Mirror { room, replica, now: 0.0 }
+        Mirror { room, replica, now: 0.0, numbered: 0 }
     }
 
     fn deliver(&mut self) {
@@ -772,42 +774,54 @@ impl Mirror {
     }
 
     /// Settles, then walks `n` ticks along `yaw` turning by `turn` and
-    /// jumping when `jump` says. Each input reaches the room `LAG` ticks
-    /// after the replica predicted it, and the room must end up where the
-    /// replica said it would. Returns the lowest and highest the room's
-    /// hero stood, and the fastest it rose or fell.
+    /// jumping when `jump` says. Each frame reaches the room `LAG` ticks
+    /// after the replica sent it, and on every tick the room takes an
+    /// input its hero must stand where the replica predicted for it.
+    /// Returns the lowest and highest the room's hero stood, and the
+    /// fastest it rose or fell.
     fn walk(&mut self, yaw: f32, turn: f32, n: u32, jump: impl Fn(u32) -> bool) -> (f32, f32, f32) {
-        const LAG: usize = 3;
+        const LAG: u32 = 3;
         for _ in 0..40 {
             self.deliver();
         }
         let you = self.replica.you();
         let (mut low, mut high, mut fastest) = (f32::INFINITY, f32::NEG_INFINITY, 0.0f32);
+        let mut predicted = BTreeMap::new();
         let mut flying = VecDeque::new();
-        for i in 0..n + LAG as u32 {
+        let mut acked = self.room.humans[&you].ack;
+        let mut checked = 0;
+        for i in 0..n + LAG + INPUT_BUNDLE as u32 {
             if i < n {
                 let yaw = yaw + turn * i as f32;
-                let f = self.replica.input(Vec2::new(1.0, 0.0), yaw, false, 0, jump(i)).expect("a hero");
-                flying.push_back((f, self.replica.view(self.now).me.expect("me").body));
+                let f = self.replica.input(Vec2::new(1.0, 0.0), yaw, false, 0, jump(i));
+                self.numbered += 1;
+                predicted.insert(Tick(self.numbered), self.replica.view(self.now).me.expect("me").body);
+                if let Some(f) = f {
+                    flying.push_back((i + LAG, f));
+                }
             }
-            let mut predicted = None;
-            if flying.len() > LAG || i >= n {
-                let (f, me) = flying.pop_front().expect("in flight");
+            while flying.front().is_some_and(|(due, _)| *due <= i) {
+                let (_, f) = flying.pop_front().expect("in flight");
                 self.room.frame(ConnId(1), f.as_bytes()).expect("input");
-                predicted = Some(me);
             }
             self.deliver();
             let server = self.room.actors[&you].body;
-            if let Some(me) = predicted {
+            let ack = self.room.humans[&you].ack;
+            if ack != acked
+                && let Some(me) = predicted.get(&ack)
+            {
                 assert!(
                     me.pos.distance(server.pos) < 1e-4 && (me.z - server.z).abs() < 1e-4,
-                    "tick {i}: predicted {me:?} vs room {server:?}"
+                    "input {ack:?}: predicted {me:?} vs room {server:?}"
                 );
+                checked += 1;
             }
+            acked = ack;
             low = low.min(server.z);
             high = high.max(server.z);
             fastest = fastest.max(server.vz.abs());
         }
+        assert!(checked + INPUT_BUNDLE as u32 > n, "checked {checked} of {n}");
         (low, high, fastest)
     }
 }
@@ -830,6 +844,80 @@ fn the_replica_predicts_the_rooms_walk_climb_jump_and_fall_exactly() {
     m.room.place(you, top - down * 3.0);
     let (low, high, fastest) = m.walk(crate::geom::yaw_toward(down), 0.0, 60, |_| false);
     assert!(high - low > 6.0 && fastest > 8.0, "fell from {high} to {low} at {fastest}");
+}
+
+#[test]
+fn a_replica_at_rest_sends_nothing_and_the_room_agrees_where_it_stands() {
+    let mut m = Mirror::new(15);
+    let you = m.replica.you();
+    for _ in 0..40 {
+        m.deliver();
+    }
+    let frames = |m: &mut Mirror, ticks: u32, mv: Vec2, attack: bool| {
+        let mut sent = 0;
+        for _ in 0..ticks {
+            if let Some(f) = m.replica.input(mv, 1.0, attack, 0, false) {
+                m.room.frame(ConnId(1), f.as_bytes()).expect("input");
+                sent += 1;
+            }
+            m.deliver();
+        }
+        sent
+    };
+    assert_eq!(frames(&mut m, 2, Vec2::ZERO, false), 1, "the first input goes");
+    assert_eq!(frames(&mut m, 100, Vec2::ZERO, false), 0, "standing still");
+    assert_eq!(frames(&mut m, 100, Vec2::ZERO, true), 1, "only the press of attack");
+    let me = m.replica.view(m.now).me.expect("me").body;
+    assert_eq!(m.room.actors[&you].body, me);
+    assert_eq!(frames(&mut m, 9, Vec2::new(1.0, 0.0), true), 3, "walking, a frame per bundle");
+}
+
+#[test]
+fn a_hero_falling_with_hands_off_still_sends_and_a_backlogged_room_agrees() {
+    let mut m = Mirror::new(15);
+    let you = m.replica.you();
+    for _ in 0..40 {
+        m.deliver();
+    }
+    m.room.actors.get_mut(&you).expect("hero").body.z += 20.0;
+    m.deliver();
+    let mut frames = Vec::new();
+    for i in 0..6 {
+        let mv = if (2..5).contains(&i) { Vec2::ZERO } else { Vec2::new(1.0, 0.0) };
+        frames.extend(m.replica.input(mv, 0.0, false, 0, false));
+    }
+    let me = m.replica.view(m.now).me.expect("me").body;
+    for f in &frames {
+        m.room.frame(ConnId(1), f.as_bytes()).expect("input");
+    }
+    for _ in 0..6 {
+        m.room.tick();
+    }
+    assert_eq!(m.room.humans[&you].ack, Tick(6), "every falling tick was sent");
+    let server = m.room.actors[&you].body;
+    assert!(server.vz < 0.0, "still falling");
+    assert_eq!(server, me);
+}
+
+#[test]
+fn a_bundle_of_inputs_is_taken_one_per_tick() {
+    let mut room = Room::new(11);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let bundle = (1..=INPUT_BUNDLE as u32)
+        .map(|t| Input {
+            tick: Tick(t),
+            mv: Vec2::new(1.0, 0.0),
+            ..Input::default()
+        })
+        .collect();
+    room.frame(ConnId(1), &wire::encode(&ClientMsg::Inputs(bundle)))
+        .expect("a valid bundle");
+    for t in 1..=INPUT_BUNDLE as u32 {
+        room.tick();
+        assert_eq!(room.humans[&a].ack, Tick(t));
+    }
+    room.tick();
+    assert_eq!(room.humans[&a].ack, Tick(INPUT_BUNDLE as u32), "starved, not advanced");
 }
 
 /// Lifts `who`, whole, `h` metres over where it stands and ticks until
@@ -2266,8 +2354,9 @@ fn a_fighter_holding_attack_circles_a_wolf_and_cuts_it_from_its_flanks_and_back(
         let view = m.replica.view(m.now);
         let (mv, yaw, attack) = fight.steer(&view, Vec2::ZERO, 0.0, true);
         stages.extend(fight.stage(&view));
-        let f = m.replica.input(mv, yaw, attack, 0, false).expect("a hero");
-        m.room.frame(ConnId(1), f.as_bytes()).expect("input");
+        if let Some(f) = m.replica.input(mv, yaw, attack, 0, false) {
+            m.room.frame(ConnId(1), f.as_bytes()).expect("input");
+        }
         m.deliver();
         if m.room.events.iter().any(|(_, e)| matches!(*e, Event::Hit { target, .. } | Event::Dodged { target } if target == wolf)) {
             let w = m.room.actors[&wolf].body;

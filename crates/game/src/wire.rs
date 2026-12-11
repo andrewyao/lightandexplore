@@ -140,6 +140,8 @@ pub(crate) enum ClientMsg {
     Act(Action),
     /// The player leaves the room for good.
     Leave,
+    /// Several ticks of `Input`, oldest first.
+    Inputs(Vec<Input>),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -294,6 +296,15 @@ mod tests {
             })
             .collect();
         assert_eq!(decode::<Vec<LootView>>(&encode(&loot)), Ok(loot));
+    }
+
+    #[test]
+    fn a_bundle_of_inputs_round_trips() {
+        let ticks = [Input::default(), Input { tick: Tick(2), jump: true, ..Input::default() }];
+        match decode_client(&encode(&ClientMsg::Inputs(ticks.to_vec()))) {
+            Ok(ClientMsg::Inputs(got)) => assert_eq!(got, ticks),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

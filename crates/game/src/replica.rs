@@ -3,18 +3,22 @@
 //! One `Replica` per connection. It holds what the room last said, the
 //! chunks it was sent, predicts your hero, and interpolates everyone else.
 //! The shell forwards bytes, calls `input` once per 50 ms client tick, and
-//! reads `view`.
+//! reads `view`. Inputs go out `INPUT_BUNDLE` ticks to a frame.
 //!
 //! Prediction: every unacked `Input` stays in `pending`. On each snapshot
 //! your hero restarts from the room's position and replays `pending`
 //! through `physics::step`, the function the room runs.
+//!
+//! Rest: a tick that would change nothing is not sent. A room with no
+//! input keeps your yaw and attack and stands you still, which is the
+//! same tick.
 
 use std::collections::{BTreeSet, VecDeque};
 
 use crate::geom::Vec2;
 use crate::model::{
-    ActorId, ActorState, Body, Event, FlightView, Input, LootView, Member, PartyView, Sheet,
-    TICK_HZ, Tick, Vitals,
+    ActorId, ActorState, Body, Event, FlightView, INPUT_BUNDLE, Input, LootView, Member,
+    PartyView, Sheet, TICK_HZ, Tick, Vitals,
 };
 use crate::physics::{self, Motion};
 use crate::save::{CharacterSave, WorldSave};
@@ -97,6 +101,9 @@ pub struct Replica {
     vitals: Option<Vitals>,
     snapshots: VecDeque<Snap>,
     pending: VecDeque<Input>,
+    /// The last input sent or to be sent; what a resting room holds.
+    last: Option<Input>,
+    outbox: Vec<Input>,
     next_input: u32,
     predicted: Option<Body>,
     clock: Option<f64>,
@@ -155,6 +162,8 @@ impl Replica {
             vitals: None,
             snapshots: VecDeque::new(),
             pending: VecDeque::new(),
+            last: None,
+            outbox: Vec::new(),
             next_input: 1,
             predicted: None,
             clock: None,
@@ -298,10 +307,11 @@ impl Replica {
         Motion::hero(BASE_SPEED * s, leaping, gear, robe)
     }
 
-    /// One client tick of intent. Moves the prediction and returns the
-    /// frame to send, or `None` while you have no hero.
+    /// One client tick of intent. Moves the prediction and returns a
+    /// frame when one is due: a full bundle, or the first tick at rest.
+    /// `None` while you have no hero.
     pub fn input(&mut self, mv: Vec2, yaw: f32, attack: bool, skill: u8, jump: bool) -> Option<Frame> {
-        let body = self.predicted?;
+        let before = self.predicted?;
         let input = Input {
             tick: Tick(self.next_input),
             mv,
@@ -311,17 +321,38 @@ impl Replica {
             jump,
         }
         .clamped();
-        self.next_input += 1;
         // The room steers a running hero; there is nothing to predict.
         let up = self.me_state().is_some_and(|me| !me.downed() && !me.rushing());
-        if up {
-            self.predicted = Some(physics::step(body, &input, self.motion(), &self.map).0);
+        let after = if up {
+            physics::step(before, &input, self.motion(), &self.map).0
+        } else {
+            before
+        };
+        self.predicted = Some(after);
+        // Comparing bodies, not reading vz or footing, also catches a fall,
+        // a slide, or a shove still playing out.
+        let rest = self.last.is_some_and(|last| {
+            input.mv == Vec2::ZERO
+                && input.skill == 0
+                && !input.jump
+                && input.yaw == last.yaw
+                && input.attack == last.attack
+        }) && after == before;
+        if rest {
+            return (!self.outbox.is_empty()).then(|| self.send());
         }
+        self.next_input += 1;
+        self.last = Some(input);
         if self.pending.len() == MAX_PENDING {
             self.pending.pop_front();
         }
         self.pending.push_back(input);
-        Some(wire::frame(&ClientMsg::Input(input)))
+        self.outbox.push(input);
+        (self.outbox.len() == INPUT_BUNDLE).then(|| self.send())
+    }
+
+    fn send(&mut self) -> Frame {
+        wire::frame(&ClientMsg::Inputs(std::mem::take(&mut self.outbox)))
     }
 
     fn reconcile(&mut self, ack: Tick, actors: &[ActorState]) {

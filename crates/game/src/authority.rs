@@ -13,7 +13,7 @@ use crate::geom::{Vec2, facing};
 use crate::item::{Base, Item, Potion, Slot};
 use crate::model::{
     ActorId, Body, ConnId, Event, FlightView, Input, LootKind, LootView, Member, PartyView,
-    Request, Sheet, TICK_HZ, Tick, Vitals, flag,
+    INPUT_BUNDLE, Request, Sheet, TICK_HZ, Tick, Vitals, flag,
 };
 use crate::rng::Rng;
 use crate::rooms::{Stage, Summary};
@@ -26,8 +26,9 @@ pub const MAX_PLAYERS: usize = 8;
 pub const MAX_PARTY: usize = 6;
 /// A dropped player keeps their hero this many ticks.
 pub const GRACE_TICKS: u32 = 10 * TICK_HZ;
-/// Inputs beyond this per player drop the oldest.
-const MAX_QUEUED: usize = 4;
+/// Inputs beyond this per player drop the oldest. Room for a bundle to
+/// land while the last one still drains.
+const MAX_QUEUED: usize = 2 * INPUT_BUNDLE + 2;
 /// Chunks within this many rings of a player are sent to them.
 pub const SEND_RINGS: i32 = 3;
 /// A sent chunk is forgotten past this many rings.
@@ -498,17 +499,8 @@ impl Room {
         let mut step = Step::default();
         match msg {
             ClientMsg::Hello { .. } => return Err(WireError::Unexpected),
-            ClientMsg::Input(input) => {
-                if let Some(h) = self.humans.get_mut(&id)
-                    && input.tick > h.ack
-                    && h.inputs.back().is_none_or(|i| input.tick > i.tick)
-                {
-                    if h.inputs.len() == MAX_QUEUED {
-                        h.inputs.pop_front();
-                    }
-                    h.inputs.push_back(input.clamped());
-                }
-            }
+            ClientMsg::Input(input) => self.queue_inputs(id, [input]),
+            ClientMsg::Inputs(inputs) => self.queue_inputs(id, inputs),
             ClientMsg::Act(action) => self.act_and_remember(id, action),
             ClientMsg::Leave => {
                 self.conns.remove(&conn);
@@ -517,6 +509,19 @@ impl Room {
             }
         }
         Ok(step)
+    }
+
+    /// Queues inputs newer than any acked or queued.
+    fn queue_inputs(&mut self, id: ActorId, inputs: impl IntoIterator<Item = Input>) {
+        let Some(h) = self.humans.get_mut(&id) else { return };
+        for input in inputs {
+            if input.tick > h.ack && h.inputs.back().is_none_or(|i| input.tick > i.tick) {
+                if h.inputs.len() == MAX_QUEUED {
+                    h.inputs.pop_front();
+                }
+                h.inputs.push_back(input.clamped());
+            }
+        }
     }
 
     fn remove_human(&mut self, id: ActorId) {
