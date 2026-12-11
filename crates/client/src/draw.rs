@@ -20,6 +20,7 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use crate::gait::{self, Arrow, Gaits, Hold, character};
 
 mod loot;
+mod undergrowth;
 
 pub use loot::{ICON_FRAMES, ICON_PX, corners, icon_file, look, loot_parts, lying, reach};
 
@@ -261,6 +262,8 @@ fn chunk_land(map: &Map, c: &Chunk) -> Terrain {
 struct ChunkArt {
     instances: Vec<Instance>,
     models: Vec<Placed>,
+    /// Grass and the like, drawn only near the hero.
+    undergrowth: Vec<Placed>,
     /// What glows enough to light what is near it.
     lights: Vec<PointLight>,
 }
@@ -276,7 +279,10 @@ fn cave_colors(theme: Theme) -> ([f32; 3], Material, [f32; 3]) {
 }
 
 fn chunk_art(c: &Chunk) -> ChunkArt {
-    let mut art = ChunkArt::default();
+    let mut art = ChunkArt {
+        undergrowth: undergrowth::grow(c, land_tile(c)),
+        ..ChunkArt::default()
+    };
     // The chunk's own land, so what lies on its far edges stands on it
     // before the next chunk arrives.
     let ground = |p: Vec2| Vec3::new(p.x, c.height(p), p.y);
@@ -1420,6 +1426,7 @@ impl Painter {
         self.wedges.clear();
         self.lights.clear();
         let here = view.me.map_or(ChunkKey::new(0, 0), |m| ChunkKey::of(m.body.pos));
+        let eye = view.me.map(|m| feet(m.body));
 
         let drawn = |k: ChunkKey| view.map.get(k).is_some() && k.ring(here) <= DRAW_RINGS as u32;
         let changes = &mut self.land;
@@ -1447,6 +1454,11 @@ impl Painter {
             let art = self.art.entry(c.key).or_insert_with(|| chunk_art(c));
             self.instances.extend_from_slice(&art.instances);
             self.models.extend_from_slice(&art.models);
+            if let Some(eye) = eye
+                && undergrowth::in_reach(c, eye)
+            {
+                undergrowth::near(&art.undergrowth, eye, &mut self.models);
+            }
             self.lights.extend_from_slice(&art.lights);
             live_props(view.map, c, view.opened, now_s, &mut self.instances);
         }

@@ -1,5 +1,5 @@
-//! Static textured models: the scenery (trees, pines, bushes, and rocks)
-//! and the weapons heroes hold, each a mesh over a layer of one shared
+//! Static textured models: the scenery (trees, pines, bushes, rocks, and
+//! clumps of grass) and the weapons heroes hold, each a mesh over a layer of one shared
 //! texture array, leaves cut out of their texture's alpha.
 //!
 //! The assets are the committed `assets/props.bin`, baked by
@@ -43,6 +43,10 @@ pub enum Model {
     RockA,
     RockB,
     RockC,
+    /// A clump of grass about half a metre tall, painted on crossed cards.
+    /// Its tint is the colour of the land it grows from: the roots take it,
+    /// lightening toward the tips.
+    Grass,
     Weapon(Weapon),
 }
 
@@ -89,7 +93,7 @@ impl Weapon {
 
 impl Model {
     /// The models `assets/props.bin` holds, in its order.
-    pub const SCENERY: [Model; 10] = [
+    pub const SCENERY: [Model; 11] = [
         Model::TreeA,
         Model::TreeB,
         Model::TreeC,
@@ -100,6 +104,7 @@ impl Model {
         Model::RockA,
         Model::RockB,
         Model::RockC,
+        Model::Grass,
     ];
 
     /// The scenery, then the weapons: the library's order.

@@ -107,8 +107,12 @@ shared texture array, its alpha cutting the leaves out. The models' grey
 vertex colours, baked shade, are kept per vertex. `crates/engine/src/model.rs`
 describes the byte layout.
 
+The clump of grass is not from the kit: the bake makes it, three crossed
+cards over a layer of blades it paints itself (`examples/bake_props/grow.rs`),
+so it is ours, under the repository's licence.
+
 `scripts/fetch-nature.sh` downloads the GLBs from poly.pizza, checks them
-against pinned hashes, and bakes them again (`examples/bake_props.rs`).
+against pinned hashes, and bakes them again (`examples/bake_props/`).
 
 ## packs/
 

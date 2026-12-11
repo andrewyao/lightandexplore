@@ -3,8 +3,9 @@
 //!
 //! cargo run --release -p client --example legs -- <out.png>
 //!
-//! One row per theme: the follow camera behind a hero on the road, and a
-//! wide view from high behind.
+//! One row per theme: the follow camera behind a hero on the road, a wide
+//! view from high behind, and a low one from the verge, where what grows
+//! underfoot shows.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -45,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         off.load_pack(&std::fs::read(entry?.path())?).map_err(|e| format!("{e:?}"))?;
     }
     let rows = Theme::ALL.len() as u32;
-    let width = 2 * SHOT[0];
+    let width = 3 * SHOT[0];
     let mut sheet = vec![0u8; (width * SHOT[1] * rows * 4) as usize];
     for (row, theme) in Theme::ALL.into_iter().enumerate() {
         let (seed, n, along) = find(theme);
@@ -138,9 +139,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let eye = Vec3::new(at.x, z, at.y);
         let ahead = Vec3::new(dir.x, 0.0, dir.y);
+        let side = Vec3::new(-dir.y, 0.0, dir.x);
         let views = [
             follow(me.body, z, yaw, 0.0).view(off.aspect()),
             View::look(eye - ahead * 30.0 + Vec3::Y * 22.0, eye + ahead * 25.0, off.aspect()),
+            View::look(eye + side * 3.5 + Vec3::Y * 1.4, eye + side * 9.0 + ahead * 12.0, off.aspect()),
         ];
         for (col, v) in views.iter().enumerate() {
             let rgba = off.render(v, &painter.draw(0.0));
@@ -150,7 +153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 sheet[d..d + (SHOT[0] * 4) as usize].copy_from_slice(&rgba[s..s + (SHOT[0] * 4) as usize]);
             }
         }
-        println!("{:?}: seed {seed}, leg {n}, {:?}", theme, at);
+        println!("{:?}: seed {seed}, leg {n}, {:?}, {} models", theme, at, painter.models.len());
         for k in ChunkKey::of(at).around(4) {
             off.drop_terrain(((k.x as u32 as u64) << 32) | u64::from(k.z as u32));
         }

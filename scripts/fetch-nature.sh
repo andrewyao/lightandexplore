@@ -50,11 +50,12 @@ for model in "${MODELS[@]}"; do
 done
 
 # In `engine::Model::ALL` order. The plain bush is the flowering one
-# without its flowers.
+# without its flowers. `@NAME` is a model the bake makes itself.
 echo "==> Baking $OUT"
 (cd "$ROOT" && cargo run --release -p engine --example bake_props -- \
   "$CACHE/tree1.glb" "$CACHE/tree2.glb" "$CACHE/tree3.glb" \
   "$CACHE/pine1.glb" "$CACHE/pine2.glb" \
   "$CACHE/bush2.glb=bush!Flowers" "$CACHE/bush2.glb=flowerbush" \
   "$CACHE/rock1.glb" "$CACHE/rock2.glb" "$CACHE/rock3.glb" \
+  @grass \
   "$OUT")

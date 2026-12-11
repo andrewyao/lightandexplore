@@ -24,3 +24,8 @@ naga = { version = "30", features = ["wgsl-in", "glsl-out"] }
 
 [lints]
 workspace = true
+
+# Its generated models carry tests of their own.
+[[example]]
+name = "bake_props"
+test = true

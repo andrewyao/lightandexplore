@@ -231,8 +231,9 @@ fn vs_model_shadow(
     let m = mat4x4<f32>(m0, m1, m2, m3);
     var out: Cutout;
     out.clip = caster * m * vec4<f32>(pos, 1.0);
-    // A light source casts no shadow, as in `vs_shadow`.
-    if extra.z == GLOW {
+    // A light source casts no shadow, as in `vs_shadow`; nor does grass,
+    // which would only speckle the land it grows from.
+    if extra.z == GLOW || extra.z == GRASS {
         out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
     }
     out.uv = uv;
@@ -690,9 +691,11 @@ fn contact(y: f32) -> f32 {
     return mix(0.45, 1.0, smoothstep(0.0, 0.8, y));
 }
 
-// Lights a patterned surface: the shared tail of every fragment stage.
-// `ao` darkens its ambient light; `rim` is as `light` takes it.
-fn shade(in: Lit, base: vec3<f32>, ao: f32, rim: f32) -> vec4<f32> {
+// Lights a surface: the shared tail of every fragment stage. `ao` darkens
+// its ambient light; `rim` is as `light` takes it. A `textured` surface
+// shows its texture, not its material's pattern; the material still
+// decides how it takes the light.
+fn shade(in: Lit, base: vec3<f32>, ao: f32, rim: f32, textured: bool) -> vec4<f32> {
     // How much surface one pixel covers. Taken before any branch, where
     // derivatives are defined.
     let footprint = length(fwidth(in.local));
@@ -720,7 +723,7 @@ fn shade(in: Lit, base: vec3<f32>, ao: f32, rim: f32) -> vec4<f32> {
         let s = terrain(albedo, in.local, local_n, footprint, detail, geo.y, in.uv);
         albedo = s[0];
         n = normalize(rot * s[1]);
-    } else if in.material != PLAIN {
+    } else if in.material != PLAIN && !textured {
         let s = surface(in.material, albedo, in.local, local_n, footprint, detail);
         albedo = s[0];
         n = normalize(rot * s[1]);
@@ -766,7 +769,7 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 fn fs_lit(in: Lit) -> @location(0) vec4<f32> {
     // The land is the ground `contact` measures from, not something on it.
     let ao = select(contact(in.world.y), 1.0, in.material == TERRAIN);
-    return shade(in, in.color, ao, 0.0);
+    return shade(in, in.color, ao, 0.0, false);
 }
 
 // The typical linear luminance of a dyed texel: texels this bright take the
@@ -781,19 +784,31 @@ fn fs_figure(in: Lit) -> @location(0) vec4<f32> {
     let texel = textureSample(albedo, albedo_sampler, in.uv);
     let luma = dot(texel.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let dyed = in.color * clamp(luma / DYE_LUMA, 0.0, 1.5);
-    return shade(in, mix(texel.rgb, dyed, texel.a), contact(in.world.y + 0.3), 1.0);
+    return shade(in, mix(texel.rgb, dyed, texel.a), contact(in.world.y + 0.3), 1.0, false);
 }
+
+// A grass blade's colour over the land's at its root and at its tip.
+const GRASS_ROOT: vec3<f32> = vec3<f32>(0.9, 0.9, 0.9);
+const GRASS_TIP: vec3<f32> = vec3<f32>(1.6, 1.6, 1.0);
 
 // A model's texture, cut out by its alpha. Leaves are single cards seen
 // from both sides, but their normals point out from the crown, not off
 // the card, so both faces keep them: the crown shades as one round mass.
+// Leaves and grass are painted in full in their texture, so they show no
+// pattern over it. Grass takes the land's colour at its roots, its
+// texture's top (v = 0) being its tips, and like the land it stands in,
+// no corner darkens it.
 @fragment
 fn fs_model(in: Lit) -> @location(0) vec4<f32> {
     let texel = textureSample(model_albedo, model_sampler, in.uv, in.layer);
     if texel.a < CUTOUT {
         discard;
     }
-    return shade(in, texel.rgb * in.color, contact(in.world.y), 0.0);
+    if in.material == GRASS {
+        let tip = mix(GRASS_ROOT, GRASS_TIP, smoothstep(0.0, 1.0, 1.0 - in.uv.y));
+        return shade(in, texel.rgb * in.color * tip, 1.0, 0.0, true);
+    }
+    return shade(in, texel.rgb * in.color, contact(in.world.y), 0.0, in.material == FOLIAGE);
 }
 
 // Plain ground gets faint 2 u checks, so motion over it reads.
@@ -802,7 +817,7 @@ fn fs_ground(in: Lit) -> @location(0) vec4<f32> {
     let cell = floor(in.world.xz / 2.0);
     let odd = abs(cell.x + cell.y) % 2.0;
     let checks = select(1.0, 1.0 - 0.06 * odd, in.material == PLAIN);
-    return shade(in, in.color * checks, 1.0, 0.0);
+    return shade(in, in.color * checks, 1.0, 0.0, false);
 }
 
 struct Sky {
