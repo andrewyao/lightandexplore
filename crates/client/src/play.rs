@@ -142,6 +142,10 @@ pub struct Hud {
     pub within_reach: Vec<(ActorId, String)>,
     /// A guardian near: its health in percent and its level.
     pub guardian: Option<(u8, u8)>,
+    /// The errand under way, in a line.
+    pub errand: Option<String>,
+    /// The errand the town you stand in offers.
+    pub offer: Option<game::errand::Errand>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -673,6 +677,8 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
             })
             .unwrap_or_default(),
         rushing_to: vit.rush.and_then(named),
+        errand: vit.errand.map(ui::errand_line),
+        offer: vit.offer,
         players: view
             .roster
             .iter()

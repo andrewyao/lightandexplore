@@ -2179,3 +2179,167 @@ fn a_fighter_holding_attack_circles_a_wolf_and_cuts_it_from_its_flanks_and_back(
     let spread = settled.iter().map(|s| s.distance(settled[0])).fold(0.0f32, f32::max);
     assert!(spread < 0.05, "the camera's stage held still: {spread}");
 }
+
+fn errand_room(kind: crate::errand::Errand) -> (Room, ActorId) {
+    let mut room = Room::new(40);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.map.as_mut().expect("map").route.errands[1] = kind;
+    room.advance(1);
+    ticks(&mut room, 2);
+    (room, a)
+}
+
+fn charges(room: &Room, of: ActorId) -> Vec<ActorId> {
+    room.actors.values().filter(|x| x.charge_of() == Some(of)).map(|x| x.id).collect()
+}
+
+fn beast_blow(attack: u32) -> crate::actor::Striker {
+    crate::actor::Striker {
+        by: ActorId(999),
+        attack,
+        crit: 0.0,
+        hero: false,
+        venom: 0.0,
+    }
+}
+
+#[test]
+fn each_errand_pays_once_on_reaching_the_next_town_and_is_not_offered_again() {
+    use crate::errand::{Errand, HERD};
+    for (kind, n) in [(Errand::Escort, 1), (Errand::Herd, HERD), (Errand::Cargo, 0)] {
+        let (mut room, a) = errand_room(kind);
+        assert_eq!(room.vitals(a).expect("vitals").offer, Some(kind));
+        act(&mut room, 1, Action::Errand);
+        assert_eq!(charges(&room, a).len(), n, "{kind:?}");
+        assert_eq!(room.vitals(a).expect("vitals").offer, None, "one errand at a time");
+        let gold = room.actors[&a].hero().expect("hero").pack.gold;
+        let level = room.actors[&a].level();
+        let xp = room.actors[&a].hero().expect("hero").xp;
+        ticks(&mut room, 20);
+        let view = room.vitals(a).expect("vitals").errand.expect("under way");
+        assert_eq!((view.kind, view.to), (kind, 1));
+
+        let town = room.map().route.towns[1];
+        room.place(a, town);
+        ticks(&mut room, 2);
+        let h = room.actors[&a].hero().expect("hero");
+        let (_, pay) = Errand::reward(1);
+        assert_eq!(h.pack.gold, gold + pay, "{kind:?} paid");
+        assert!(h.level > level || h.xp > xp, "{kind:?} paid experience");
+        assert!(room.vitals(a).expect("vitals").errand.is_none());
+        assert!(charges(&room, a).is_empty(), "the ward or deer stay in town");
+        ticks(&mut room, 20);
+        assert_eq!(room.actors[&a].hero().expect("hero").pack.gold, gold + pay, "paid once");
+        assert_eq!(room.save_of(a).expect("save").errands, 1 << 1);
+
+        room.place(a, room.map().route.towns[0]);
+        ticks(&mut room, 2);
+        assert_eq!(room.vitals(a).expect("vitals").offer, None, "a done leg is not offered again");
+        act(&mut room, 1, Action::Errand);
+        assert!(room.errands.is_empty());
+    }
+}
+
+#[test]
+fn a_downed_ward_fails_the_escort() {
+    let (mut room, a) = errand_room(crate::errand::Errand::Escort);
+    act(&mut room, 1, Action::Errand);
+    let ward = charges(&room, a)[0];
+    assert_eq!(room.actors[&ward].level(), 1);
+    assert_eq!(room.party_heroes(a), vec![a], "a ward is no companion");
+    while room.actors[&ward].alive() {
+        room.strike(beast_blow(100_000), ward, 1.0);
+    }
+    ticks(&mut room, 1);
+    assert!(room.errands.is_empty());
+    assert!(!room.actors.contains_key(&ward));
+    assert_eq!(room.actors[&a].hero().expect("hero").errands, 0);
+}
+
+#[test]
+fn a_wolf_killing_a_herded_deer_fails_the_herd_and_pays_no_one() {
+    let (mut room, a) = errand_room(crate::errand::Errand::Herd);
+    act(&mut room, 1, Action::Errand);
+    let deer = charges(&room, a)[0];
+    let xp = room.actors[&a].hero().expect("hero").xp;
+    room.actors.get_mut(&deer).expect("deer").hp = 1;
+    let me = room.actors[&a].body.pos;
+    let at = room.actors[&deer].body.pos;
+    let wolf = put_beast(&mut room, Species::Wolf, 1, at + (at - me).normalize_or_zero() * 2.0);
+    room.actors.get_mut(&wolf).expect("wolf").body.pos = at + (at - me).normalize_or_zero() * 2.0;
+    for _ in 0..200 {
+        if !room.actors.contains_key(&deer) {
+            break;
+        }
+        // Only the wolf, the player, and the herd: no town helper to save it.
+        room.actors.retain(|id, x| *id == a || *id == wolf || x.charge_of() == Some(a));
+        room.tick();
+    }
+    assert!(!room.actors.contains_key(&deer), "the wolf took the deer");
+    ticks(&mut room, 1);
+    assert!(room.errands.is_empty());
+    assert!(charges(&room, a).is_empty(), "the rest of the herd goes too");
+    assert_eq!(room.actors[&a].hero().expect("hero").xp, xp, "a lost deer is no kill");
+    assert!(room.cleared.is_empty(), "a herded deer belongs to no chunk");
+}
+
+#[test]
+fn heroes_cannot_hurt_a_herded_deer_and_companions_leave_it_be() {
+    let (mut room, a) = errand_room(crate::errand::Errand::Herd);
+    let me = room.actors[&a].body.pos;
+    let pal = room.spawn_bot(Class::Archer, 3, me + Vec2::new(1.0, 0.0), 1, false, None);
+    room.with_hero(pal, |h| h.owner = Some(a));
+    act(&mut room, 1, Action::Errand);
+    let herd = charges(&room, a);
+    let s = room.actors[&a].striker(room.now);
+    room.strike(crate::actor::Striker { attack: 10_000, ..s }, herd[0], 1.0);
+    for t in 0..100 {
+        // Each tick, a deer stands right before the player's swinging blade.
+        let body = room.actors[&a].body;
+        room.actors.get_mut(&herd[0]).expect("deer").body.pos = body.pos + crate::geom::facing(body.yaw);
+        let input = Input {
+            tick: Tick(t + 1),
+            yaw: body.yaw,
+            attack: true,
+            ..Input::default()
+        };
+        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input))).expect("input");
+        room.tick();
+        assert!(!room.actors[&pal].input.attack, "the companion hunts no herded deer");
+    }
+    for d in &herd {
+        let x = &room.actors[d];
+        assert_eq!(x.hp, x.max_hp(), "untouched");
+    }
+    assert!(room.errands.contains_key(&a));
+}
+
+#[test]
+fn a_wound_breaks_the_cargo_and_a_waystone_ends_it_too() {
+    let (mut room, a) = errand_room(crate::errand::Errand::Cargo);
+    act(&mut room, 1, Action::Errand);
+    drop_from(&mut room, a, 10.0);
+    assert!(room.actors[&a].alive());
+    assert!(room.errands.is_empty(), "a hard landing breaks it");
+
+    let (mut room, a) = errand_room(crate::errand::Errand::Cargo);
+    act(&mut room, 1, Action::Errand);
+    let at = room.actors[&a].body.pos + Vec2::new(1.5, 0.0);
+    let wolf = put_beast(&mut room, Species::Wolf, 1, at);
+    let hp = room.actors[&a].hp;
+    for _ in 0..200 {
+        if room.actors[&a].hp < hp {
+            break;
+        }
+        room.actors.retain(|id, _| *id == a || *id == wolf);
+        room.tick();
+    }
+    assert!(room.actors[&a].alive());
+    assert!(room.errands.is_empty(), "one bite breaks it");
+
+    let (mut room, a) = errand_room(crate::errand::Errand::Cargo);
+    act(&mut room, 1, Action::Errand);
+    act(&mut room, 1, Action::Travel(1));
+    assert!(room.errands.is_empty(), "the waystone is no road");
+    assert_eq!(room.actors[&a].hero().expect("hero").errands, 0);
+}

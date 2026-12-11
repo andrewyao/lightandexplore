@@ -19,7 +19,7 @@ use crate::save::{CharacterSave, WorldSave};
 use crate::stats::{Attr, Class};
 use crate::world::{Chunk, ChunkKey};
 
-pub(crate) const VERSION: u8 = 8;
+pub(crate) const VERSION: u8 = 9;
 /// The largest frame a client may send. Saves are the biggest.
 pub const MAX_CLIENT_FRAME: usize = 64 * 1024;
 
@@ -111,6 +111,10 @@ pub enum Action {
     /// In an open town: become another class, every earned attribute point
     /// back to spend.
     Retrain(Class),
+    /// In an open town: take the errand of the road to the next town.
+    Errand,
+    /// Give up the errand under way.
+    DropErrand,
 }
 
 /// How a player who asked gets to the one it asked for.

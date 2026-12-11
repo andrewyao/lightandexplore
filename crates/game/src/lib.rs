@@ -13,6 +13,7 @@
 //! - `save`       what a browser keeps between visits, and its checks.
 //! - `authority`  the server half. `Room`: membership, parties, the tick.
 //! - `combat`     blows, shots, skills, death.
+//! - `errand`     each leg's objective: escort, herd, or cargo.
 //! - `brain`      bot heroes and beasts.
 //! - `replica`    the client half. Prediction and interpolation.
 //! - `rooms`      the room list's shape and the cap on running rooms.
@@ -28,6 +29,7 @@ pub mod beast;
 mod brain;
 mod combat;
 pub mod content;
+pub mod errand;
 pub mod footwork;
 pub mod geom;
 pub mod item;

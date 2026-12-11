@@ -112,9 +112,14 @@ impl Room {
                 self.actors.remove(&target);
             }
             Kind::Beast(b) => {
-                let (species, level, chunk, guards) = (b.species, b.level, b.chunk, b.guards);
+                let (species, level, chunk, guards, herded) = (b.species, b.level, b.chunk, b.guards, b.herd.is_some());
                 self.actors.remove(&target);
                 self.events.push((pos, Event::Died { who: target }));
+                // A herded deer is an errand's, not a chunk's, and its
+                // death is a loss, not a kill.
+                if herded {
+                    return;
+                }
                 let killer = self
                     .actors
                     .get(&by)
@@ -181,12 +186,12 @@ impl Room {
         }
     }
 
-    /// Living beasts near `pos`, nearest first.
-    pub(crate) fn beasts_near(&self, pos: Vec2, reach: f32) -> Vec<(ActorId, f32)> {
+    /// Living beasts that fight heroes near `pos`, nearest first.
+    pub(crate) fn foes_near(&self, pos: Vec2, reach: f32) -> Vec<(ActorId, f32)> {
         let mut out: Vec<(ActorId, f32)> = self
             .actors
             .values()
-            .filter(|a| a.beast().is_some() && a.alive())
+            .filter(|a| !a.friendly() && a.alive())
             .map(|a| (a.id, a.body.pos.distance(pos)))
             .filter(|(_, d)| *d <= reach)
             .collect();
@@ -194,14 +199,22 @@ impl Room {
         out
     }
 
-    /// Living heroes within `reach` of `pos` in `id`'s party.
+    /// Heroes within `reach` of `pos` in `id`'s party, and the charges of
+    /// its players' errands.
     pub(crate) fn allies_near(&self, id: ActorId, pos: Vec2, reach: f32) -> Vec<ActorId> {
         let party = self
             .party_of_hero(id)
             .map(|l| self.party_heroes(l))
             .unwrap_or_else(|| vec![id]);
+        let charges = self
+            .actors
+            .values()
+            .filter(|x| x.charge_of().is_some_and(|p| party.contains(&p)))
+            .map(|x| x.id);
         party
-            .into_iter()
+            .iter()
+            .copied()
+            .chain(charges)
             .filter(|a| {
                 self.actors
                     .get(a)
@@ -281,7 +294,7 @@ impl Room {
         let near: Vec<(ActorId, f32)> = self
             .actors
             .values()
-            .filter(|t| t.beast().is_some() && t.alive())
+            .filter(|t| !t.friendly() && t.alive())
             .filter(|t| (t.body.z - body.z).abs() <= REACH_HIGH)
             .filter_map(|t| {
                 let d = t.body.pos - body.pos;
@@ -312,7 +325,7 @@ impl Room {
         let ahead = facing(body.yaw);
         self.actors
             .values()
-            .filter(|t| t.beast().is_some() && t.alive())
+            .filter(|t| !t.friendly() && t.alive())
             .filter_map(|t| {
                 let d = t.body.pos - body.pos;
                 let dist = d.length();
@@ -404,7 +417,7 @@ impl Room {
                 if let Some(a) = self.actors.get_mut(&id) {
                     a.guard_until = now + 5 * TICK_HZ;
                 }
-                for (b, _) in self.beasts_near(body.pos, 12.0) {
+                for (b, _) in self.foes_near(body.pos, 12.0) {
                     if let Some(Kind::Beast(beast)) = self.actors.get_mut(&b).map(|x| &mut x.kind) {
                         beast.target = Some(id);
                     }
@@ -421,7 +434,7 @@ impl Room {
                 };
                 for _ in 0..8 {
                     end = crate::physics::step(end, &input, Motion::walk(20.0), map).0;
-                    if !self.beasts_near(end.pos, 1.6).is_empty() {
+                    if !self.foes_near(end.pos, 1.6).is_empty() {
                         break;
                     }
                 }
@@ -580,7 +593,7 @@ impl Room {
                 continue;
             }
             let body = t.body;
-            let Some(&(target, _)) = self.beasts_near(body.pos, 18.0).first() else {
+            let Some(&(target, _)) = self.foes_near(body.pos, 18.0).first() else {
                 continue;
             };
             let Some(goal) = self.actors.get(&target) else {
@@ -655,7 +668,7 @@ impl Room {
 
     fn burst(&mut self, s: Striker, at: Vec2, radius: f32, power: f32) {
         self.events.push((at, Event::Burst { at, radius }));
-        for (t, _) in self.beasts_near(at, radius) {
+        for (t, _) in self.foes_near(at, radius) {
             self.strike(s, t, power);
         }
     }

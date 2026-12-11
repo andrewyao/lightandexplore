@@ -35,7 +35,7 @@ pub(crate) struct Actor {
     /// The last tick it took damage.
     pub hurt_at: u32,
     /// `flag::HURT` and `flag::SWING`, for this tick only.
-    pub pulse: u8,
+    pub pulse: u16,
     /// What it means to do this tick.
     pub input: Input,
     pub kind: Kind,
@@ -57,6 +57,11 @@ pub(crate) struct Hero {
     pub human: bool,
     /// The player a companion follows.
     pub owner: Option<ActorId>,
+    /// The player escorting it on an errand. Not a companion: it never
+    /// fights, joins no party, and is never saved.
+    pub ward_of: Option<ActorId>,
+    /// Legs whose errand it has done, bit `n` for the road into town `n`.
+    pub errands: u64,
     pub level: u8,
     pub xp: u32,
     pub base: Attributes,
@@ -200,6 +205,9 @@ pub(crate) struct Beast {
     pub homing: bool,
     /// The town whose gate it guards.
     pub guards: Option<u16>,
+    /// The player herding it on an errand. A herded deer is on the
+    /// heroes' side, and belongs to no chunk.
+    pub herd: Option<ActorId>,
 }
 
 #[derive(Clone, Debug)]
@@ -247,9 +255,28 @@ impl Actor {
         }
     }
 
-    /// Heroes and turrets fight beasts.
+    /// Heroes, turrets, and herded deer are on one side; the beasts in
+    /// the wild on the other.
     pub fn friendly(&self) -> bool {
-        !matches!(self.kind, Kind::Beast(_))
+        match &self.kind {
+            Kind::Beast(b) => b.herd.is_some(),
+            _ => true,
+        }
+    }
+
+    /// The player whose errand it is in, as an escort's ward or a herded deer.
+    pub fn charge_of(&self) -> Option<ActorId> {
+        match &self.kind {
+            Kind::Hero(h) => h.ward_of,
+            Kind::Beast(b) => b.herd,
+            Kind::Turret(_) => None,
+        }
+    }
+
+    /// What beasts hunt: players, their companions, and their errands'
+    /// charges. Bot heroes waiting in the wild are not prey.
+    pub fn prey(&self) -> bool {
+        self.charge_of().is_some() || self.hero().is_some_and(|h| h.human || h.owner.is_some())
     }
 
     pub fn max_hp(&self) -> u32 {
@@ -371,6 +398,9 @@ impl Actor {
             if h.rush.is_some() {
                 flags |= flag::RUSHING;
             }
+        }
+        if self.charge_of().is_some() {
+            flags |= flag::WARD;
         }
         let max = self.max_hp().max(1);
         ActorState {

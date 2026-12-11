@@ -590,6 +590,15 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
                     {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.rushing_to.clone())).map(|to| view! {
                         <span class="gliding" data-testid="rushing">{format!("Running to {to}")}</span>
                     })}
+                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.errand.clone())).map(|line| view! {
+                        <span class="gliding" data-testid="errand">{line}</span>
+                        <button class="points" on:click=move |_| act(Action::DropErrand)>"Abandon"</button>
+                    })}
+                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.offer)).map(|e| view! {
+                        <button class="points" data-testid="offer" title=e.brief() on:click=move |_| act(Action::Errand)>
+                            {format!("Take errand: {}", e.name())}
+                        </button>
+                    })}
                 </span>
             </div>
         </section>
@@ -1111,6 +1120,7 @@ fn Waystone(sv: Sv, ui: Ui) -> impl IntoView {
         ui.panel.set(Panel::None);
     };
     let retrain = move |c: Class| sv.with_value(|sh| sh.borrow().act(Action::Retrain(c)));
+    let take = move || sv.with_value(|sh| sh.borrow().act(Action::Errand));
     let stops = sv.with_value(|sh| {
         sh.borrow()
             .session
@@ -1128,6 +1138,13 @@ fn Waystone(sv: Sv, ui: Ui) -> impl IntoView {
                     <button class="small" on:click=move |_| travel(to)>"Travel"</button>
                 </div>
             }).collect_view()}
+            {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.offer)).map(|e| view! {
+                <h3>{format!("Errand: {}", e.name())}</h3>
+                <div class="row">
+                    <p class="note">{e.brief()}</p>
+                    <button class="small" on:click=move |_| take()>"Take"</button>
+                </div>
+            })}
             <h3>"Change class"</h3>
             <p class="note">"Keep your level. Your attributes start over and every earned point comes back to spend. Gear your new class can't use goes to your pack."</p>
             {move || ui.sheet.get().map(|s| Class::ALL.into_iter().filter(|&c| c != s.class).map(|c| view! {

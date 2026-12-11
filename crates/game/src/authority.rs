@@ -158,6 +158,8 @@ pub struct Room {
     pub(crate) loot: BTreeMap<u32, Loot>,
     next_loot: u32,
     parties: BTreeMap<ActorId, Party>,
+    /// Each player's errand under way.
+    pub(crate) errands: BTreeMap<ActorId, crate::errand::Run>,
     /// Awake chunks and the actors they spawned.
     pub(crate) awake: BTreeMap<ChunkKey, Vec<ActorId>>,
     /// Chunks whose beasts were all slain, until they come back.
@@ -191,6 +193,7 @@ impl Room {
             loot: BTreeMap::new(),
             next_loot: 1,
             parties: BTreeMap::new(),
+            errands: BTreeMap::new(),
             awake: BTreeMap::new(),
             cleared: BTreeMap::new(),
             taken: BTreeSet::new(),
@@ -393,6 +396,8 @@ impl Room {
             name: 0,
             human,
             owner,
+            ward_of: None,
+            errands: save.errands,
             level: save.level,
             xp: save.xp,
             base: save.base,
@@ -517,6 +522,7 @@ impl Room {
         if self.humans.remove(&id).is_none() {
             return;
         }
+        self.end_errand(id);
         let companions: Vec<ActorId> = self.companions_of(id);
         for c in companions {
             self.actors.remove(&c);
@@ -626,7 +632,7 @@ impl Room {
         }
     }
 
-    fn note(&mut self, who: ActorId, text: impl Into<String>) {
+    pub(crate) fn note(&mut self, who: ActorId, text: impl Into<String>) {
         self.notices.push((who, text.into()));
     }
 
@@ -722,6 +728,8 @@ impl Room {
             Action::Undo => self.undo(id),
             Action::Travel(to) => self.travel(id, pos, to),
             Action::Retrain(class) => self.retrain(id, pos, class),
+            Action::Errand => self.take_errand(id),
+            Action::DropErrand => self.fail_errand(id, "You gave it up."),
         }
     }
 
@@ -1075,7 +1083,7 @@ impl Room {
         let Some(th) = them.hero() else {
             return;
         };
-        if th.human || th.owner.is_some() || !them.alive() || them.body.pos.distance(pos) > 4.0 {
+        if th.human || th.owner.is_some() || th.ward_of.is_some() || !them.alive() || them.body.pos.distance(pos) > 4.0 {
             return;
         }
         let (name, class, level, home) = (th.name, th.class, them.level(), th.home);
@@ -1290,6 +1298,7 @@ impl Room {
         let pos = self.bring_to_town(id, to);
         self.events.push((pos, Event::Respawned { who: id }));
         self.note(id, format!("You travel to town {}.", to + 1));
+        self.fail_errand(id, "You left the road by waystone.");
     }
 
     /// In an open town, `id` becomes a `class` of the same level: its
@@ -1459,6 +1468,7 @@ impl Room {
         self.recover();
         self.pick_up();
         self.visit_towns();
+        self.run_errands();
         let mut step = Step::default();
         self.stream(&mut step);
         self.wake();
@@ -1967,7 +1977,7 @@ impl Room {
             .map_or(world, |(_, human)| human.saturating_sub(jitter).clamp(1, MAX_LEVEL))
     }
 
-    fn spawn_beast(
+    pub(crate) fn spawn_beast(
         &mut self,
         species: crate::beast::Species,
         level: u8,
@@ -2005,6 +2015,7 @@ impl Room {
                 wander_at: 0,
                 homing: false,
                 guards,
+                herd: None,
             }),
         };
         a.hp = a.max_hp();
@@ -2121,6 +2132,8 @@ impl Room {
                 Status::Alive => None,
             },
             rush: a.hero().and_then(|h| h.rush).map(|r| r.to),
+            errand: self.errand_view(id),
+            offer: self.errand_offer(id),
         })
     }
 
@@ -2150,6 +2163,7 @@ impl Room {
             companions,
             town: h.saved_town,
             furthest: h.furthest,
+            errands: h.errands,
         })
     }
 

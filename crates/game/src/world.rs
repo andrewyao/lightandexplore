@@ -601,6 +601,9 @@ pub struct Route {
     /// What each leg is like: `legs[n]` is the road into town `n`, and
     /// `legs[0]` the land around the first town.
     pub legs: Vec<Theme>,
+    /// What each leg asks: `errands[n]` is the errand of the road into
+    /// town `n`; `errands[0]` leads nowhere.
+    pub errands: Vec<crate::errand::Errand>,
     /// The river across each river leg's road, by leg.
     pub rivers: BTreeMap<usize, River>,
     /// The valley across each valley leg's road, by leg.
@@ -676,10 +679,12 @@ impl Route {
                 (n, valley)
             })
             .collect();
+        let errands = legs.iter().enumerate().map(|(n, t)| crate::errand::Errand::of(seed, n, *t)).collect();
         Route {
             towns,
             path,
             legs,
+            errands,
             rivers,
             valleys,
         }

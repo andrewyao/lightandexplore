@@ -90,21 +90,23 @@ pub enum Look {
 }
 
 pub mod flag {
-    pub const DOWNED: u8 = 1;
+    pub const DOWNED: u16 = 1;
     /// Shield Wall is up.
-    pub const GUARD: u8 = 2;
+    pub const GUARD: u16 = 2;
     /// Struck this tick.
-    pub const HURT: u8 = 4;
+    pub const HURT: u16 = 4;
     /// Attacked this tick.
-    pub const SWING: u8 = 8;
+    pub const SWING: u16 = 8;
     /// A hero no human plays.
-    pub const BOT: u8 = 16;
+    pub const BOT: u16 = 16;
     /// A bot that follows a player.
-    pub const COMPANION: u8 = 32;
+    pub const COMPANION: u16 = 32;
     /// With `SWING`: the blow went to a beast behind.
-    pub const BEHIND: u8 = 64;
+    pub const BEHIND: u16 = 64;
     /// Running to a party member, the room steering.
-    pub const RUSHING: u8 = 128;
+    pub const RUSHING: u16 = 128;
+    /// In a player's care on an errand: an escort's ward or a herded deer.
+    pub const WARD: u16 = 256;
 }
 
 /// One actor as a snapshot shows it.
@@ -116,7 +118,7 @@ pub struct ActorState {
     /// Health in percent.
     pub hp: u8,
     pub level: u8,
-    pub flags: u8,
+    pub flags: u16,
     /// A bot hero's name, by `world::hero_name`.
     pub name: u16,
 }
@@ -290,4 +292,8 @@ pub struct Vitals {
     pub poisoned: u16,
     /// The party member you are running to.
     pub rush: Option<ActorId>,
+    /// Your errand under way.
+    pub errand: Option<crate::errand::ErrandView>,
+    /// The errand the town you stand in offers you.
+    pub offer: Option<crate::errand::Errand>,
 }

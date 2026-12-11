@@ -187,7 +187,7 @@ fn reach(weapon: Base) -> f32 {
 }
 
 impl Arms {
-    fn update(&mut self, weapon: Option<Base>, flags: u8, near: impl FnOnce(f32) -> bool, dt_ms: f64, now_ms: f64) {
+    fn update(&mut self, weapon: Option<Base>, flags: u16, near: impl FnOnce(f32) -> bool, dt_ms: f64, now_ms: f64) {
         self.weapon = weapon;
         let Some(w) = weapon else {
             self.drawn = 0.0;

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use game::errand::{Errand, ErrandView, HERD};
 use game::item::{Base, Grade, Item, ItemAt, Slot};
 use game::stats::{Class, Derived};
 use game::world::{ChunkKey, PropKind, TOWN_SAFE};
@@ -55,7 +56,7 @@ pub fn interaction(view: &ViewState<'_>) -> Option<Interact> {
         }
     };
     for a in &view.others {
-        let bot = a.flags & flag::BOT != 0 && a.flags & flag::COMPANION == 0;
+        let bot = a.flags & flag::BOT != 0 && a.flags & (flag::COMPANION | flag::WARD) == 0;
         if let (true, Look::Hero { class, .. }) = (bot && !a.downed(), a.look) {
             let label = format!(
                 "{} the {} (lv {})",
@@ -120,6 +121,16 @@ pub fn destinations(view: &ViewState<'_>) -> Vec<(u16, f32)> {
         .filter(|&t| view.map.gate_open(t) && Some(t) != here)
         .map(|t| (t, view.towns[usize::from(t)].distance(me.body.pos)))
         .collect()
+}
+
+/// The errand under way, in a line for the HUD.
+pub fn errand_line(e: ErrandView) -> String {
+    let to = e.to + 1;
+    match e.kind {
+        Errand::Escort => format!("Escort her to town {to} · {}%", e.state),
+        Errand::Herd => format!("Herd the deer to town {to} · {} of {HERD}", e.state),
+        Errand::Cargo => format!("Carry the cargo to town {to} · intact"),
+    }
 }
 
 /// The next town along the road, its distance, and its bearing in radians.
@@ -638,6 +649,14 @@ pub fn strike_score(pos: f64) -> u8 {
 mod tests {
     use super::*;
     use game::item::{Base, Item};
+
+    #[test]
+    fn errand_lines_say_where_and_how_it_goes() {
+        let line = |kind, state| errand_line(ErrandView { kind, to: 2, state });
+        assert_eq!(line(Errand::Escort, 40), "Escort her to town 3 · 40%");
+        assert_eq!(line(Errand::Herd, 3), "Herd the deer to town 3 · 3 of 3");
+        assert_eq!(line(Errand::Cargo, 1), "Carry the cargo to town 3 · intact");
+    }
 
     #[test]
     fn item_lines_show_base_stats_and_affixes() {

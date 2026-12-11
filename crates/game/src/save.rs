@@ -40,6 +40,9 @@ pub struct CharacterSave {
     /// in every room.
     #[serde(default)]
     pub furthest: u16,
+    /// Legs whose errand it has done, bit `n` for the road into town `n`.
+    #[serde(default)]
+    pub errands: u64,
 }
 
 impl CharacterSave {
@@ -56,6 +59,7 @@ impl CharacterSave {
             companions: Vec::new(),
             town: 0,
             furthest: 0,
+            errands: 0,
         }
     }
 
@@ -149,6 +153,14 @@ mod tests {
         o.insert("town".into(), 4.into());
         let s: CharacterSave = serde_json::from_value(old).expect("an old save loads");
         assert_eq!(s.sanitized().map(|s| (s.town, s.furthest)), Some((4, 4)));
+    }
+
+    #[test]
+    fn a_save_from_before_errands_loads_with_none_done() {
+        let mut old = serde_json::to_value(CharacterSave::new(Class::Healer, true)).expect("json");
+        old.as_object_mut().expect("object").remove("errands");
+        let s: CharacterSave = serde_json::from_value(old).expect("an old save loads");
+        assert_eq!(s.errands, 0);
     }
 
     #[test]

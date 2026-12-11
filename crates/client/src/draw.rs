@@ -1668,7 +1668,7 @@ impl Painter {
         let party: Vec<game::ActorId> = view.party.map(|p| p.members.clone()).unwrap_or_default();
         for a in view.me.iter().chain(view.others.iter()) {
             let feet = feet(a.body);
-            let ally = !a.is_beast();
+            let ally = !a.is_beast() || a.flags & flag::WARD != 0;
             match character(a.look) {
                 Some(ch) => {
                     let (color, outfit) = match a.look {
@@ -1758,9 +1758,10 @@ impl Painter {
                     color: [0.3, 0.9, 0.5, 0.3],
                 });
             }
-            // Your party and companions show their health in the corner.
+            // Your party and companions show their health in the corner;
+            // an errand's ward or deer, always overhead.
             let helper = a.flags & flag::COMPANION != 0 || party.contains(&a.id);
-            let show_bar = (a.hp < 100 || guards(a)) && !helper;
+            let show_bar = a.flags & flag::WARD != 0 || (a.hp < 100 || guards(a)) && !helper;
             if show_bar && !a.downed() && view.me.is_none_or(|m| m.id != a.id) {
                 bar(a, ally, cam_yaw, &mut self.instances);
             }

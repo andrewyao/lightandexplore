@@ -180,8 +180,9 @@ impl Fight {
     }
 }
 
+/// A beast to circle: a herded deer is in your care, not a foe.
 fn live(a: &ActorState) -> bool {
-    a.is_beast() && a.hp > 0
+    a.is_beast() && a.hp > 0 && a.flags & flag::WARD == 0
 }
 
 /// The reach of the blade in your hand, or `None` with a ranged weapon.

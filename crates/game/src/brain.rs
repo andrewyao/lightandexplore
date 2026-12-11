@@ -64,7 +64,7 @@ impl Room {
         if !a.alive() {
             return idle;
         }
-        let (class, owner, slot) = (h.class, h.owner, h.brain.slot);
+        let (class, owner, ward_of, slot) = (h.class, h.owner, h.ward_of, h.brain.slot);
         let ranged = matches!(h.gear.attack().kind, Reach::Shot { .. });
         let reach = match h.gear.attack().kind {
             Reach::Melee { range, .. } => range * 0.8,
@@ -73,7 +73,7 @@ impl Room {
         let blood = a.blood;
         let ready = a.skill_ready;
         let hp_frac = a.hp as f32 / a.max_hp().max(1) as f32;
-        let leader = owner.and_then(|o| self.actors.get(&o)).map(|o| o.body);
+        let leader = owner.or(ward_of).and_then(|o| self.actors.get(&o)).map(|o| o.body);
 
         if let Some(lead) = leader
             && lead.pos.distance(body.pos) > TELEPORT
@@ -82,10 +82,17 @@ impl Room {
             return idle;
         }
 
+        let mut input = idle;
+        // A ward never fights: it keeps close behind its player.
+        if let Some(lead) = leader.filter(|_| ward_of.is_some()) {
+            walk_to(body, lead.pos - facing(lead.yaw) * 1.5, &mut input);
+            self.unstick(id, body, &mut input);
+            return input;
+        }
+
         let skill_ok = |k: usize| {
             now >= ready[k] && blood >= u32::from(class.skills()[k].cost())
         };
-        let mut input = idle;
 
         // Healers mend before they fight.
         if class == Class::Healer {
@@ -120,9 +127,9 @@ impl Room {
             WILD_RADIUS
         };
         let threat = self
-            .beasts_near(body.pos, radius)
+            .foes_near(body.pos, radius)
             .into_iter()
-            .chain(self.beasts_near(anchor, radius))
+            .chain(self.foes_near(anchor, radius))
             .filter(|(b, _)| {
                 // Timid deer only matter to a companion's hunt.
                 self.actors
@@ -143,17 +150,17 @@ impl Room {
                 input.mv = Vec2::new(-1.0, 0.0);
             }
             input.attack = dist <= reach + t.radius();
-            let crowd = self.beasts_near(body.pos, 3.0).len();
+            let crowd = self.foes_near(body.pos, 3.0).len();
             match class {
                 Class::Fighter if crowd >= 2 && skill_ok(0) => input.skill = 1,
                 Class::Fighter if hp_frac < 0.5 && skill_ok(1) => input.skill = 2,
                 Class::Fighter if dist > 4.0 && dist < 8.0 && skill_ok(2) => input.skill = 3,
-                Class::Archer if self.beasts_near(t.body.pos, 4.0).len() >= 2 && skill_ok(1) => {
+                Class::Archer if self.foes_near(t.body.pos, 4.0).len() >= 2 && skill_ok(1) => {
                     input.skill = 2
                 }
                 Class::Archer if skill_ok(0) => input.skill = 1,
                 Class::Mechanic if skill_ok(0) => input.skill = 1,
-                Class::Mechanic if dist < 9.0 && self.beasts_near(t.body.pos, 3.5).len() >= 2 && skill_ok(1) => {
+                Class::Mechanic if dist < 9.0 && self.foes_near(t.body.pos, 3.5).len() >= 2 && skill_ok(1) => {
                     input.skill = 2
                 }
                 Class::Mechanic if hp_frac < 0.5 && skill_ok(2) => input.skill = 3,
@@ -163,12 +170,7 @@ impl Room {
             // Follow in a fan behind the player.
             let side = (f32::from(slot % 3) - 1.0) * 1.8;
             let back = 2.5 + f32::from(slot / 3) * 1.8;
-            let spot = lead.pos - facing(lead.yaw) * back + right(lead.yaw) * side;
-            let to = spot - body.pos;
-            if to.length() > 1.0 {
-                input.yaw = yaw_toward(to);
-                input.mv = Vec2::new(1.0, 0.0);
-            }
+            walk_to(body, lead.pos - facing(lead.yaw) * back + right(lead.yaw) * side, &mut input);
         }
 
         self.unstick(id, body, &mut input);
@@ -226,9 +228,17 @@ impl Room {
             LEASH
         };
         let home = b.home;
+        let herder = b.herd.and_then(|p| self.actors.get(&p)).map(|p| p.body);
+        if let Some(lead) = herder
+            && lead.pos.distance(body.pos) > TELEPORT
+        {
+            self.place(id, lead.pos - facing(lead.yaw) * 3.0);
+            return;
+        }
         // Past the leash it turns for home and keeps on until it is there,
         // so it does not dither at the leash's edge, turning each tick.
-        let homing = (b.homing || body.pos.distance(home) > leash) && body.pos.distance(home) > HOME;
+        let homing =
+            herder.is_none() && (b.homing || body.pos.distance(home) > leash) && body.pos.distance(home) > HOME;
 
         // Keep a target that is still up and near; else look for one.
         let mut target = b.target.filter(|t| {
@@ -236,17 +246,15 @@ impl Room {
                 x.alive() && x.friendly() && x.body.pos.distance(body.pos) < spec.aggro * 2.5
             })
         });
-        if homing {
+        if homing || herder.is_some() {
             target = None;
         }
-        if target.is_none() && !homing {
+        if target.is_none() && !homing && herder.is_none() {
             target = self
                 .actors
                 .values()
-                .filter(|x| x.alive() && x.hero().is_some())
+                .filter(|x| x.alive() && x.prey())
                 .filter(|x| x.body.pos.distance(body.pos) <= spec.aggro)
-                // Bot heroes waiting in the wild are not prey.
-                .filter(|x| x.hero().is_some_and(|h| h.human || h.owner.is_some()))
                 .min_by(|p, q| {
                     p.body
                         .pos
@@ -270,6 +278,11 @@ impl Room {
             } else {
                 bite = Some(t.id);
             }
+        } else if let Some(lead) = herder {
+            // A herd trails its herder loosely, each deer to a side by its id.
+            let side = (id.0 % 3) as f32 - 1.0;
+            let spot = lead.pos - facing(lead.yaw) * 4.0 + right(lead.yaw) * side * 1.8;
+            goal = Some(spot).filter(|s| s.distance(body.pos) > 1.2);
         } else if homing || body.pos.distance(home) > ROAM {
             goal = Some(home);
         } else {
@@ -322,6 +335,15 @@ impl Room {
                 self.strike(s, t, 1.0);
             }
         }
+    }
+}
+
+/// Heads for `spot` till within a metre of it.
+fn walk_to(body: Body, spot: Vec2, input: &mut Input) {
+    let to = spot - body.pos;
+    if to.length() > 1.0 {
+        input.yaw = yaw_toward(to);
+        input.mv = Vec2::new(1.0, 0.0);
     }
 }
 
