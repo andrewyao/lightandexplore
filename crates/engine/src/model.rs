@@ -161,12 +161,22 @@ impl Model {
         Model::Tree(species, n % TreeKind::VARIANTS)
     }
 
-    fn mesh(self) -> &'static Mesh {
-        let i = Model::ALL
+    /// Where it stands in `Model::ALL`.
+    pub(crate) fn index(self) -> usize {
+        Model::ALL
             .iter()
             .position(|&m| m == self)
-            .expect("`Model::ALL` lists every model");
-        &library().models[i]
+            .expect("`Model::ALL` lists every model")
+    }
+
+    fn mesh(self) -> &'static Mesh {
+        &library().models[self.index()]
+    }
+
+    /// Whether it is small ground cover, whose shadow is lost at a
+    /// distance.
+    pub fn underfoot(self) -> bool {
+        matches!(self, Model::Grass | Model::Mushroom | Model::Fern | Model::Clover | Model::Plant)
     }
 
     /// How tall it stands, at scale 1, in metres.
@@ -191,6 +201,10 @@ impl Model {
         self.mesh().bounds
     }
 }
+
+/// The farthest the shader's wind moves a leaf: its reach, 0.35 m, at
+/// 1.3 times a tree's height squared, plus flutter.
+const WIND_REACH: f32 = 0.7;
 
 /// One model placed in the world.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -240,9 +254,15 @@ impl Placed {
 
     /// Whether fog hides it and its shadow.
     pub fn hidden_by_fog(&self, cut: &FogCut) -> bool {
+        let (centre, reach) = self.bound();
+        cut.hides(centre, reach)
+    }
+
+    /// A sphere that holds it, however far the wind leans its leaves.
+    pub(crate) fn bound(&self) -> (Vec3, f32) {
         let (lo, hi) = self.model.bounds();
         let centre = self.matrix().transform_point3((lo + hi) / 2.0);
-        cut.hides(centre, (hi - lo).length() / 2.0 * self.scale.abs().max_element())
+        (centre, (hi - lo).length() / 2.0 * self.scale.abs().max_element() + WIND_REACH)
     }
 }
 

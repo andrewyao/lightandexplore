@@ -120,6 +120,12 @@ impl Instance {
         if self.material == Material::Glow {
             return false;
         }
+        let (center, reach) = self.bound();
+        cut.hides(center, reach)
+    }
+
+    /// A sphere that holds it.
+    pub(crate) fn bound(&self) -> (Vec3, f32) {
         let stretch = self
             .model
             .x_axis
@@ -127,7 +133,7 @@ impl Instance {
             .length()
             .max(self.model.y_axis.truncate().length())
             .max(self.model.z_axis.truncate().length());
-        cut.hides(self.model.w_axis.truncate(), SHAPE_REACH * stretch)
+        (self.model.w_axis.truncate(), SHAPE_REACH * stretch)
     }
 }
 

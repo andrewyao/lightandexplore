@@ -892,26 +892,24 @@ impl Renderer {
         for land in self.terrain.values_mut() {
             land.shown = !cut.hides(land.center, land.reach);
         }
-        // Grouped by shape, so each shape draws as one run from offset zero:
-        // WebGL2 cannot start an instanced draw past the first instance.
-        self.staging.clear();
-        let mut runs = [0u32; Shape::ALL.len()];
-        for (run, shape) in runs.iter_mut().zip(Shape::ALL) {
-            let before = self.staging.len();
-            self.staging.extend(
-                scene
-                    .instances
-                    .iter()
-                    .filter(|i| i.shape == shape && !i.hidden_by_fog(&cut))
-                    .map(|i| {
-                        let mut v = [0.0; 20];
-                        v[..16].copy_from_slice(&i.model.to_cols_array());
-                        v[16..].copy_from_slice(&linear4(i.color, i.material.id()));
-                        v
-                    }),
-            );
-            *run = (self.staging.len() - before) as u32;
-        }
+        // Each pass draws only what can land in it: the scene pass what
+        // the eye sees, each shadow map what falls inside it. Within a pass
+        // they are grouped by shape, so each shape draws as one run from the
+        // start of a slice: WebGL2 cannot start an instanced draw past the
+        // first instance.
+        let sights = sights(view, &suns);
+        let instances: Vec<Item> = scene
+            .instances
+            .iter()
+            .filter(|i| !i.hidden_by_fog(&cut))
+            .map(|i| {
+                let mut v = [0.0; 20];
+                v[..16].copy_from_slice(&i.model.to_cols_array());
+                v[16..].copy_from_slice(&linear4(i.color, i.material.id()));
+                Item { gpu: v, kind: i.shape as usize, bound: i.bound(), underfoot: false }
+            })
+            .collect();
+        let runs = sort_into_runs::<{ Shape::ALL.len() }>(&mut self.staging, &sights, &instances);
         upload(
             device,
             queue,
@@ -919,25 +917,19 @@ impl Renderer {
             "instances",
             &self.staging,
         );
-        self.model_staging.clear();
-        let mut model_runs = [0u32; Model::ALL.len()];
-        for (run, kind) in model_runs.iter_mut().zip(Model::ALL) {
-            let before = self.model_staging.len();
-            self.model_staging.extend(
-                scene
-                    .models
-                    .iter()
-                    .filter(|m| m.model == kind && !m.hidden_by_fog(&cut))
-                    .map(|m| {
-                        let mut v = [0.0; 20];
-                        v[..16].copy_from_slice(&m.matrix().to_cols_array());
-                        // The tint's alpha says whether its edges are forged.
-                        v[16..].copy_from_slice(&linear4(m.tint, if m.forged { 2.0 } else { 1.0 }));
-                        v
-                    }),
-            );
-            *run = (self.model_staging.len() - before) as u32;
-        }
+        let models: Vec<Item> = scene
+            .models
+            .iter()
+            .filter(|m| !m.hidden_by_fog(&cut))
+            .map(|m| {
+                let mut v = [0.0; 20];
+                v[..16].copy_from_slice(&m.matrix().to_cols_array());
+                // The tint's alpha says whether its edges are forged.
+                v[16..].copy_from_slice(&linear4(m.tint, if m.forged { 2.0 } else { 1.0 }));
+                Item { gpu: v, kind: m.model.index(), bound: m.bound(), underfoot: m.model.underfoot() }
+            })
+            .collect();
+        let model_runs = sort_into_runs::<{ Model::ALL.len() }>(&mut self.model_staging, &sights, &models);
         upload(
             device,
             queue,
@@ -1003,9 +995,9 @@ impl Renderer {
             casters.set_bind_group(1, &self.cascade_group, &[offset]);
             casters.set_pipeline(&self.shadow);
             self.draw_terrain(&mut casters);
-            self.draw_instances(&mut casters, &runs);
+            self.draw_instances(&mut casters, &runs, i + 1);
             casters.set_pipeline(&self.model_shadow);
-            self.draw_models(&mut casters, &model_runs);
+            self.draw_models(&mut casters, &model_runs, i + 1);
             casters.set_pipeline(&self.figure_shadow);
             self.draw_figures(&mut casters);
         }
@@ -1066,12 +1058,12 @@ impl Renderer {
             pass.draw(0..6, 0..1);
         }
 
-        self.triangles = self.scene_triangles(&runs, &model_runs);
+        self.triangles = self.scene_triangles(&runs[0], &model_runs[0]);
         pass.set_pipeline(&self.solid);
         self.draw_terrain(&mut pass);
-        self.draw_instances(&mut pass, &runs);
+        self.draw_instances(&mut pass, &runs, 0);
         pass.set_pipeline(&self.model);
-        self.draw_models(&mut pass, &model_runs);
+        self.draw_models(&mut pass, &model_runs, 0);
         pass.set_pipeline(&self.figure);
         self.draw_figures(&mut pass);
 
@@ -1133,11 +1125,11 @@ impl Renderer {
         (land + shapes + models + figures) / 3
     }
 
-    /// Each shape's run of the uploaded instances, `runs[i]` long.
-    fn draw_instances(&self, pass: &mut wgpu::RenderPass<'_>, runs: &[u32; Shape::ALL.len()]) {
+    /// Pass `p`'s run of the uploaded instances for each shape.
+    fn draw_instances(&self, pass: &mut wgpu::RenderPass<'_>, runs: &[[u32; Shape::ALL.len()]; PASSES], p: usize) {
         let stride = std::mem::size_of::<GpuInstance>() as u64;
-        let mut start = 0u64;
-        for (mesh, &n) in self.meshes.iter().zip(runs) {
+        let mut start: u64 = runs[..p].iter().flatten().map(|&n| u64::from(n)).sum();
+        for (mesh, &n) in self.meshes.iter().zip(&runs[p]) {
             if n > 0 {
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_vertex_buffer(1, self.instances.slice(start * stride..));
@@ -1158,15 +1150,15 @@ impl Renderer {
         }
     }
 
-    /// Each model's run of the uploaded models, `runs[i]` long.
-    fn draw_models(&self, pass: &mut wgpu::RenderPass<'_>, runs: &[u32; Model::ALL.len()]) {
+    /// Pass `p`'s run of the uploaded models for each model.
+    fn draw_models(&self, pass: &mut wgpu::RenderPass<'_>, runs: &[[u32; Model::ALL.len()]; PASSES], p: usize) {
         let stride = std::mem::size_of::<GpuInstance>() as u64;
         let lib = model::library();
         pass.set_bind_group(2, &self.library_group, &[]);
         pass.set_vertex_buffer(0, self.library.vertices.slice(..));
         pass.set_index_buffer(self.library.indices.slice(..), wgpu::IndexFormat::Uint32);
-        let mut start = 0u64;
-        for (mesh, &n) in lib.models.iter().zip(runs) {
+        let mut start: u64 = runs[..p].iter().flatten().map(|&n| u64::from(n)).sum();
+        for (mesh, &n) in lib.models.iter().zip(&runs[p]) {
             if n > 0 {
                 pass.set_vertex_buffer(1, self.model_instances.slice(start * stride..));
                 pass.draw_indexed(mesh.first..mesh.first + mesh.count, 0, 0..n);
@@ -1492,6 +1484,85 @@ fn vertex_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer
     })
 }
 
+/// The scene pass, then one per shadow map.
+const PASSES: usize = 1 + CASCADES.len();
+
+/// What a pass draws: what lies inside all six of its planes, and ground
+/// cover only if `underfoot`. A plane that bounds nothing, as an endless
+/// far plane does, holds everything.
+struct Sight {
+    planes: [glam::Vec4; 6],
+    underfoot: bool,
+}
+
+impl Sight {
+    fn of(m: Mat4) -> Sight {
+        let (x, y, z, w) = (m.row(0), m.row(1), m.row(2), m.row(3));
+        let planes = [w + x, w - x, w + y, w - y, z, w - z].map(|p| {
+            let n = p.truncate().length();
+            if n > 1e-6 { p / n } else { glam::Vec4::W }
+        });
+        Sight { planes, underfoot: true }
+    }
+
+    /// Whether any of the sphere at `center` of radius `reach` lies inside.
+    fn holds(&self, (center, reach): (Vec3, f32)) -> bool {
+        self.planes.iter().all(|p| p.truncate().dot(center) + p.w >= -reach)
+    }
+
+    /// The kind `item` draws as, if it draws at all.
+    fn draws(&self, item: &Item) -> Option<usize> {
+        if (!self.underfoot && item.underfoot) || !self.holds(item.bound) {
+            return None;
+        }
+        Some(item.kind)
+    }
+}
+
+/// The scene pass's sight, then each shadow map's. Ground cover casts only
+/// into the finest map: past it, its shadows are specks nobody misses.
+fn sights(view: &View, suns: &[Mat4; CASCADES.len()]) -> [Sight; PASSES] {
+    std::array::from_fn(|p| match p {
+        0 => Sight::of(view.view_proj()),
+        1 => Sight::of(suns[0]),
+        _ => Sight { underfoot: false, ..Sight::of(suns[p - 1]) },
+    })
+}
+
+/// One instance or model on its way to the GPU.
+struct Item {
+    gpu: GpuInstance,
+    /// Its shape's or model's place in `Shape::ALL` or `Model::ALL`.
+    kind: usize,
+    /// A sphere that holds it.
+    bound: (Vec3, f32),
+    /// Whether it is ground cover.
+    underfoot: bool,
+}
+
+/// `items` into `staging`: pass by pass and, within a pass, kind by kind,
+/// each pass keeping what it draws. Returns how many of each of the `N`
+/// kinds each pass draws.
+fn sort_into_runs<const N: usize>(
+    staging: &mut Vec<GpuInstance>,
+    sights: &[Sight; PASSES],
+    items: &[Item],
+) -> [[u32; N]; PASSES] {
+    staging.clear();
+    let mut runs = [[0u32; N]; PASSES];
+    let mut drawn: Vec<(usize, GpuInstance)> = Vec::with_capacity(items.len());
+    for (sight, pass) in sights.iter().zip(&mut runs) {
+        drawn.clear();
+        drawn.extend(items.iter().filter_map(|i| Some((sight.draws(i)?, i.gpu))));
+        drawn.sort_by_key(|&(kind, _)| kind);
+        for &(kind, gpu) in &drawn {
+            staging.push(gpu);
+            pass[kind] += 1;
+        }
+    }
+    runs
+}
+
 /// Writes `items` to the front of `buffer`, growing it first if needed.
 fn upload<T: Pod>(
     device: &wgpu::Device,
@@ -1560,7 +1631,8 @@ mod tests {
     use glam::{Vec3, Vec3Swizzles, Vec4Swizzles};
     use naga::back::glsl;
 
-    use super::{CASCADES, MAX_LIGHTS, SCENE_WGSL, SHADOW_RES, nearest_lights, sun_view_proj};
+    use super::{CASCADES, Item, MAX_LIGHTS, SCENE_WGSL, SHADOW_RES, Sight, nearest_lights, sights, sort_into_runs, sun_view_proj};
+    use crate::draw::Shape;
     use crate::draw::PointLight;
     use crate::camera::{FollowCamera, View};
     use crate::post::{BLOOM_WGSL, POST_WGSL};
@@ -1575,6 +1647,54 @@ mod tests {
     fn holds(view: &View, half: f32, p: Vec3) -> bool {
         let c = clip(view, half, p);
         c.x.abs() < 1.0 && c.y.abs() < 1.0 && (0.0..=1.0).contains(&c.z)
+    }
+
+    /// A pass keeps a point exactly when it lands on the pass's target, and
+    /// a sphere when any of it could.
+    #[test]
+    fn a_sight_holds_what_lands_in_its_pass() {
+        let view = FollowCamera::new(Vec3::new(0.0, 1.0, 0.0), 0.0).view(1.5);
+        let eye = Sight::of(view.view_proj());
+        let ahead = view.view.inverse().transform_vector3(Vec3::NEG_Z);
+        assert!(eye.holds((view.eye + ahead * 20.0, 0.0)), "what the eye looks at");
+        assert!(!eye.holds((view.eye - ahead * 20.0, 1.0)), "what is behind the eye");
+        let side = view.view.inverse().transform_vector3(Vec3::X);
+        let off = view.eye + ahead * 10.0 + side * 30.0;
+        assert!(!eye.holds((off, 0.5)), "a pebble off to the side");
+        assert!(eye.holds((off, 30.0)), "a sphere reaching into view");
+
+        for half in CASCADES {
+            let sun = Sight::of(sun_view_proj(&view, SUN, half, 0.0));
+            for x in -40..40 {
+                for z in -40..40 {
+                    for y in [0.0, 8.0, 60.0] {
+                        let p = Vec3::new(x as f32 * 4.0 + 0.5, y, z as f32 * 4.0 + 0.5);
+                        assert_eq!(sun.holds((p, 0.0)), holds(&view, half, p), "{p} on the {half} m map");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ground cover underfoot shows and casts into the finest shadow map,
+    /// but no other; a stone beside it casts into every map.
+    #[test]
+    fn ground_cover_casts_only_into_the_finest_shadow_map() {
+        let view = FollowCamera::new(Vec3::new(0.0, 1.0, 0.0), 0.0).view(1.5);
+        let suns = CASCADES.map(|half| sun_view_proj(&view, SUN, half, 0.0));
+        let at = |kind, underfoot| Item { gpu: [0.0; 20], kind, bound: (Vec3::new(0.0, 0.2, 2.0), 0.3), underfoot };
+        let items = [at(0, true), at(1, false)];
+        let runs = sort_into_runs::<2>(&mut Vec::new(), &sights(&view, &suns), &items);
+        assert_eq!(runs, [[1, 1], [1, 1], [0, 1], [0, 1]]);
+    }
+
+    /// The renderer files each instance under its shape's place in
+    /// `Shape::ALL` by casting the shape to a number.
+    #[test]
+    fn a_shape_numbers_its_place_among_all_shapes() {
+        for (i, s) in Shape::ALL.into_iter().enumerate() {
+            assert_eq!(s as usize, i, "{s:?}");
+        }
     }
 
     /// A caster and the shadow it throws share a ray toward the sun, so
