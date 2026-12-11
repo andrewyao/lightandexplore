@@ -79,6 +79,8 @@ struct Lit {
     @location(8) uv: vec2<f32>,
     // A model's texture layer; unused elsewhere.
     @location(9) @interpolate(flat) layer: u32,
+    // How thickly fallen leaves lie on land; unused elsewhere.
+    @location(10) litter: f32,
 };
 
 @vertex
@@ -90,7 +92,7 @@ fn vs_solid(
     @location(4) m2: vec4<f32>,
     @location(5) m3: vec4<f32>,
     @location(6) color: vec4<f32>,
-    @location(7) road: vec2<f32>,
+    @location(7) ground: vec3<f32>,
 ) -> Lit {
     let m = mat4x4<f32>(m0, m1, m2, m3);
     let world = (m * vec4<f32>(pos, 1.0)).xyz;
@@ -109,7 +111,8 @@ fn vs_solid(
     out.r2 = m2.xyz / s.z;
     out.material = u32(color.a + 0.5);
     // Land carries its distance from the nearest road here.
-    out.uv = road;
+    out.uv = ground.xy;
+    out.litter = ground.z;
     return out;
 }
 
@@ -596,15 +599,51 @@ fn road(p: vec2<f32>, d: vec2<f32>, detail: f32) -> vec4<f32> {
     return vec4<f32>(dirt, cover * (1.0 - 0.85 * crown));
 }
 
+// Fallen leaves: rust, ochre, brown, and a few deep red.
+const LEAVES: array<vec3<f32>, 4> = array<vec3<f32>, 4>(
+    vec3<f32>(0.28, 0.11, 0.035),
+    vec3<f32>(0.33, 0.22, 0.06),
+    vec3<f32>(0.13, 0.075, 0.035),
+    vec3<f32>(0.21, 0.065, 0.03),
+);
+// How far apart fallen leaves lie at their thickest, in metres.
+const LEAF_CELL: f32 = 0.14;
+
+// Fallen leaves at `p` on the ground, `amount` of them from 0 to 1: one
+// leaf at most to a cell, each an ellipse lying its own way. Far off,
+// where a leaf is under a pixel, they fade to the colour they'd average
+// to. Returns the albedo and how much of the ground they cover.
+fn litter(p: vec2<f32>, amount: f32, detail: f32) -> vec4<f32> {
+    if amount <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let cell = vec2<i32>(floor(p / LEAF_CELL));
+    let roll = hash(cell + vec2<i32>(311, 977));
+    let thick = amount * 0.6 * smoothstep(0.2, 0.6, fbm(p * 0.35 + 13.0));
+    let colour = LEAVES[u32(hash(cell + vec2<i32>(5, 71)) * 3.999)] * (0.75 + 0.5 * hash(cell + vec2<i32>(9, 2)));
+    let at = (vec2<f32>(cell) + 0.3 + 0.4 * vec2<f32>(hash(cell + vec2<i32>(1, 0)), hash(cell + vec2<i32>(0, 1)))) * LEAF_CELL;
+    let turn = hash(cell + vec2<i32>(3, 3)) * 6.2832;
+    let d = p - at;
+    let along = vec2<f32>(dot(d, vec2<f32>(cos(turn), sin(turn))), dot(d, vec2<f32>(-sin(turn), cos(turn))));
+    let leaf = 1.0 - smoothstep(0.75, 1.0, length(along / vec2<f32>(0.055, 0.032)));
+    let here = select(0.0, leaf, roll < thick);
+    let average = (LEAVES[0] + LEAVES[1] + LEAVES[2] + LEAVES[3]) * 0.25;
+    let near = vec4<f32>(colour, here);
+    let far = vec4<f32>(average, thick * 0.25);
+    return mix(far, near, detail);
+}
+
 // The land: grass over `c`, or `c` as it is where it is pale as snow, a
-// road painted in `to_road` from one, giving way to rock as the true
-// normal's `up` falls from level.
-fn terrain(c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, fw: f32, detail: f32, up: f32, to_road: vec2<f32>) -> array<vec3<f32>, 2> {
+// road painted in `to_road` from one, strewn with `fallen` leaves, giving
+// way to rock as the true normal's `up` falls from level.
+fn terrain(c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, fw: f32, detail: f32, up: f32, to_road: vec2<f32>, fallen: f32) -> array<vec3<f32>, 2> {
     let pale = smoothstep(0.35, 0.6, dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)));
     let grass = surface(GRASS, c, p, n, fw, detail);
     let wild = array<vec3<f32>, 2>(mix(grass[0], c, pale), normalize(mix(grass[1], n, pale)));
     let r = road(p.xz, to_road, detail);
-    let flat = array<vec3<f32>, 2>(mix(wild[0], r.rgb, r.a), normalize(mix(wild[1], n, r.a)));
+    let leaves = litter(p.xz, fallen * (1.0 - pale) * (1.0 - 0.5 * r.a), detail);
+    let ground = mix(mix(wild[0], r.rgb, r.a), leaves.rgb, leaves.a);
+    let flat = array<vec3<f32>, 2>(ground, normalize(mix(wild[1], n, max(r.a, leaves.a))));
     let steep = 1.0 - smoothstep(0.6, 0.8, up);
     if steep <= 0.0 {
         return flat;
@@ -720,7 +759,7 @@ fn shade(in: Lit, base: vec3<f32>, ao: f32, rim: f32, textured: bool) -> vec4<f3
     }
     var n = geo;
     if in.material == TERRAIN {
-        let s = terrain(albedo, in.local, local_n, footprint, detail, geo.y, in.uv);
+        let s = terrain(albedo, in.local, local_n, footprint, detail, geo.y, in.uv, in.litter);
         albedo = s[0];
         n = normalize(rot * s[1]);
     } else if in.material != PLAIN && !textured {

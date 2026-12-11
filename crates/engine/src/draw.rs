@@ -330,7 +330,8 @@ pub const MAX_LIGHTS: usize = 4;
 /// the patch, `side + 2` to a row: the land just past its edges, so its
 /// slope there matches its neighbours'. `roads` are the centrelines, end to
 /// end, of the straight pieces of road `road_width` wide near enough to
-/// show on it: the land paints them into itself.
+/// show on it: the land paints them into itself. `litter`, 0 to 1, is how
+/// thickly fallen leaves lie on it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Terrain {
     pub origin: Vec2,
@@ -340,6 +341,7 @@ pub struct Terrain {
     pub color: [f32; 3],
     pub roads: Vec<[Vec2; 2]>,
     pub road_width: f32,
+    pub litter: f32,
 }
 
 impl Terrain {

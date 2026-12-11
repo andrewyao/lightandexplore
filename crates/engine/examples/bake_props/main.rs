@@ -28,6 +28,7 @@ use glam::{Mat4, Vec3};
 use gltf::Gltf;
 
 mod grow;
+mod paint;
 
 /// Every layer's side. The models' textures are 1024 square or near it,
 /// and mostly flat colour; half that is ample at the sizes they draw.

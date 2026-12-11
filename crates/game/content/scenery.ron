@@ -1,13 +1,14 @@
 // How thickly each chunk grows its scenery: the chance that one 4 m cell
 // holds each kind. Out in the open the chunk's biome decides; on a cave's
-// floor by the road, its theme.
+// floor by the road, its theme. `cluster`, 0 to 1, gathers the trees into
+// groves with clearings between, keeping their mean.
 (
     open: {
-        Meadow: (trees: 0.05, bushes: 0.06, rocks: 0.02),
-        Forest: (trees: 0.32, bushes: 0.08, rocks: 0.03),
-        Hills:  (trees: 0.06, bushes: 0.03, rocks: 0.12),
-        Marsh:  (trees: 0.1,  bushes: 0.12, rocks: 0.01),
-        Snow:   (trees: 0.14, bushes: 0.01, rocks: 0.06),
+        Meadow: (trees: 0.05, bushes: 0.06, rocks: 0.02, cluster: 0.9),
+        Forest: (trees: 0.32, bushes: 0.08, rocks: 0.03, cluster: 0.6),
+        Hills:  (trees: 0.06, bushes: 0.03, rocks: 0.12, cluster: 0.8),
+        Marsh:  (trees: 0.1,  bushes: 0.12, rocks: 0.01, cluster: 0.7),
+        Snow:   (trees: 0.14, bushes: 0.01, rocks: 0.06, cluster: 0.7),
     },
     cave: (trees: 0.0, bushes: 0.0, rocks: 0.04),
     floor: {

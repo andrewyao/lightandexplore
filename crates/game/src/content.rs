@@ -46,6 +46,11 @@ pub struct Growth {
     pub trees: f32,
     pub bushes: f32,
     pub rocks: f32,
+    /// How much the trees gather into groves with clearings between, 0 to
+    /// 1: 0 spreads them evenly, 1 leaves the clearings bare. The mean
+    /// stays `trees` either way.
+    #[serde(default)]
+    pub cluster: f32,
 }
 
 #[derive(Copy, Clone, Debug, Default, Deserialize)]

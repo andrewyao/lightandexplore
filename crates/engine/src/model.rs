@@ -1,5 +1,5 @@
 //! Static textured models: the scenery (trees, pines, bushes, rocks, and
-//! clumps of grass) and the weapons heroes hold, each a mesh over a layer of one shared
+//! what grows and lies on the forest floor) and the weapons heroes hold, each a mesh over a layer of one shared
 //! texture array, leaves cut out of their texture's alpha.
 //!
 //! The assets are the committed `assets/props.bin`, baked by
@@ -47,6 +47,15 @@ pub enum Model {
     /// Its tint is the colour of the land it grows from: the roots take it,
     /// lightening toward the tips.
     Grass,
+    /// Ground cover a hand or two high.
+    Mushroom,
+    Fern,
+    Clover,
+    Plant,
+    /// A tree's stump, half a metre tall.
+    Stump,
+    /// A fallen trunk 3 m long, lying along X, half sunk at its origin.
+    Log,
     Weapon(Weapon),
 }
 
@@ -93,7 +102,7 @@ impl Weapon {
 
 impl Model {
     /// The models `assets/props.bin` holds, in its order.
-    pub const SCENERY: [Model; 11] = [
+    pub const SCENERY: [Model; 17] = [
         Model::TreeA,
         Model::TreeB,
         Model::TreeC,
@@ -105,6 +114,12 @@ impl Model {
         Model::RockB,
         Model::RockC,
         Model::Grass,
+        Model::Mushroom,
+        Model::Fern,
+        Model::Clover,
+        Model::Plant,
+        Model::Stump,
+        Model::Log,
     ];
 
     /// The scenery, then the weapons: the library's order.
@@ -406,7 +421,7 @@ mod tests {
         let lib = Library::load(PROPS, WEAPONS).unwrap();
         assert_eq!(lib.models.len(), Model::ALL.len());
         for m in Model::SCENERY {
-            assert!(m.height() > 0.5, "{m:?} stands {}", m.height());
+            assert!(m.height() > 0.2, "{m:?} stands {}", m.height());
             assert!(m.reach() >= m.height());
         }
         assert!(Model::TreeA.height() > 5.0 && Model::RockA.height() < 3.0);

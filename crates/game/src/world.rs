@@ -853,6 +853,19 @@ fn noise(seed: u64, p: Vec2, cell: f32, salt: i64) -> f32 {
     top + (bot - top) * sz
 }
 
+/// Groves and clearings, in metres across.
+const GROVE: f32 = 48.0;
+
+/// How many times the mean chance of a tree there is at `p`: over 1 in a
+/// grove, under 1 in a clearing, and 1 on average, so groves gather a
+/// biome's trees without changing how many it has. `cluster` 0 is
+/// everywhere 1; at 1 a clearing is bare.
+fn grove(seed: u64, p: Vec2, cluster: f32) -> f32 {
+    // Symmetric about the noise's middle, so its mean stays one half.
+    let s = smoothstep(0.35, 0.65, noise(seed, p, GROVE, 40));
+    1.0 + cluster * (2.0 * s - 1.0)
+}
+
 pub fn biome_at(seed: u64, p: Vec2) -> Biome {
     let wet = noise(seed, p, 180.0, 1);
     let cold = noise(seed, p, 260.0, 2) + p.length() / 6000.0;
@@ -1223,7 +1236,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
 
     // Scenery on a jittered grid: trees, bushes, and rocks in the open;
     // spires, crystals, and webs on a cave's floor.
-    let content::Growth { trees, bushes, rocks } = content.scenery.growth(theme, biome);
+    let content::Growth { trees, bushes, rocks, cluster } = content.scenery.growth(theme, biome);
     let content::Floor { spires, crystals, webs } = content.scenery.floor(theme);
     let cell = 4.0;
     let cells = (CHUNK / cell) as i32;
@@ -1253,6 +1266,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
                 continue;
             }
             let floor = road_dist(p) < CAVE_FLOOR + 3.0;
+            let trees = trees * grove(seed, p, cluster);
             let kind = if theme.cave() && floor && roll < spires + crystals + webs {
                 if roll < spires {
                     PropKind::Spire
@@ -1419,6 +1433,33 @@ pub fn hero_name(i: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groves_gather_trees_without_changing_how_many_grow() {
+        for seed in [1, 2, 3] {
+            for cluster in [0.0, 0.6, 1.0] {
+                let n = 200;
+                let mean = (0..n * n)
+                    .map(|i| grove(seed, Vec2::new((i % n) as f32 * 7.3, (i / n) as f32 * 7.3), cluster))
+                    .sum::<f32>()
+                    / (n * n) as f32;
+                assert!((mean - 1.0).abs() < 0.15, "seed {seed}, cluster {cluster}: mean {mean}");
+            }
+        }
+        // In the forest some chunks are groves and some are clearings.
+        let route = Route::new(1);
+        let forest: Vec<usize> = ChunkKey::new(0, -6)
+            .around(9)
+            .into_iter()
+            .map(|k| generate(1, k, &route))
+            .filter(|c| c.biome == Biome::Forest && c.roads.is_empty())
+            .map(|c| c.props.iter().filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_))).count())
+            .collect();
+        let mean = forest.iter().sum::<usize>() as f32 / forest.len() as f32;
+        let groves = forest.iter().filter(|&&n| n as f32 > mean * 1.4).count();
+        let clearings = forest.iter().filter(|&&n| (n as f32) < mean * 0.6).count();
+        assert!(groves >= 5 && clearings >= 5, "{groves} groves, {clearings} clearings of {}: {forest:?}", forest.len());
+    }
 
     #[test]
     fn a_chunk_is_the_same_however_and_whenever_it_is_built() {
@@ -1837,9 +1878,9 @@ mod tests {
         // only on purpose: a new piece, or a changed table, moves the world
         // under every saved seed.
         let want = [
-            (17_615_124_803_260_635_804, 9_669_429_160_978_434_717),
-            (2_291_718_297_009_891_088, 17_036_348_740_634_581_751),
-            (16_108_307_820_943_900_562, 11_590_036_559_521_530_856),
+            (12_016_980_217_661_159_522, 13_512_046_383_313_302_763),
+            (17_433_230_053_762_353_393, 12_045_224_348_219_370_319),
+            (17_519_883_666_006_841_145, 16_199_549_870_510_672_958),
         ];
         assert_eq!(got, want, "saved worlds would change");
     }

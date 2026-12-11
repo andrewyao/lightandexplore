@@ -642,6 +642,7 @@ fn ridge() -> Terrain {
         color: [0.3, 0.45, 0.2],
         roads: Vec::new(),
         road_width: 4.0,
+        litter: 0.0,
     }
 }
 
@@ -794,4 +795,30 @@ fn a_road_is_painted_into_the_land_as_earth_between_grass() {
             assert!(!earthy(c), "({x}, {z}) between the roads is grass: {c:?}");
         }
     }
+}
+
+#[test]
+fn fallen_leaves_strew_the_land_only_where_it_has_them() {
+    let mut off = Offscreen::new(SIZE).unwrap();
+    off.set_bloom(false);
+    let mut cam = OrbitCamera::new(Vec3::new(0.0, 1.0, 0.0));
+    cam.pitch = 1.5;
+    cam.distance = 2.0;
+    let view = cam.view(off.aspect());
+    let leafy = |rgba: &[u8]| {
+        rgba.chunks_exact(4)
+            .filter(|c| u16::from(c[0]) > u16::from(c[1]) + 12 && c[0] > c[2])
+            .count()
+    };
+    off.set_terrain(1, &meadow(Vec::new()));
+    let bare = leafy(&render(&mut off, &view, &[], &[]));
+    off.set_terrain(1, &Terrain { litter: 1.0, ..meadow(Vec::new()) });
+    let rgba = render(&mut off, &view, &[], &[]);
+    if let Some(dir) = std::env::var_os("LIGHTSEEK_DUMP") {
+        engine::write_png(&std::path::Path::new(&dir).join("litter.png"), SIZE, &rgba).unwrap();
+    }
+    let strewn = leafy(&rgba);
+    let all = (SIZE[0] * SIZE[1]) as usize;
+    assert_eq!(bare, 0, "bare grass has no leaves");
+    assert!(strewn > all / 50 && strewn < all / 2, "{strewn} of {all} pixels are fallen leaves");
 }

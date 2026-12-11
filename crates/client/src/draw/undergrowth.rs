@@ -1,10 +1,11 @@
-//! What grows underfoot: clumps of grass the server knows nothing of,
-//! scattered here from the chunk alone, so every client grows the same
-//! ones without a byte on the wire.
+//! What grows and lies underfoot: grass, ferns, mushrooms, stumps, fallen
+//! logs, and stones the server knows nothing of, scattered here from the
+//! chunk alone, so every client grows the same ones without a byte on the
+//! wire.
 
 use engine::Placed;
 use engine::model::Model;
-use game::world::{Biome, CHUNK, Chunk, ROAD_WIDTH};
+use game::world::{Biome, CHUNK, Chunk, PropKind, ROAD_WIDTH};
 use game::Vec2;
 use glam::Vec3;
 
@@ -16,59 +17,190 @@ const FADE: f32 = 12.0;
 
 /// One kind of undergrowth and where it grows.
 struct Growth {
-    model: Model,
-    /// Clumps per square metre where its patches are thickest, by biome.
+    /// Each as likely as the next.
+    models: &'static [Model],
+    /// How many per square metre where its patches are thickest, by biome.
     thickest: fn(Biome) -> f32,
     /// Patches and the gaps between them, in metres across.
     patch: f32,
     /// Its scale, least to most.
     scale: [f32; 2],
+    /// It grows only this near a tree, in metres, if it keeps to them.
+    by_trees: Option<f32>,
+    /// It takes the colour of the land it grows from, as grass does,
+    /// rather than keeping its own.
+    tinted: bool,
+    /// How far it reaches along its X each way when it lies on the ground,
+    /// as a log does: it settles to the lowest ground along it.
+    lies: f32,
 }
 
-const GROWTH: [Growth; 1] = [Growth {
-    model: Model::Grass,
-    thickest: |b| match b {
-        Biome::Meadow => 3.0,
-        Biome::Forest => 2.0,
-        Biome::Hills => 1.6,
-        Biome::Marsh => 2.6,
-        Biome::Snow => 0.0,
+const GROWTH: [Growth; 8] = [
+    Growth {
+        models: &[Model::Grass],
+        thickest: |b| match b {
+            Biome::Meadow => 3.0,
+            Biome::Forest => 2.0,
+            Biome::Hills => 1.6,
+            Biome::Marsh => 2.6,
+            Biome::Snow => 0.0,
+        },
+        patch: 7.0,
+        scale: [0.7, 1.3],
+        by_trees: None,
+        tinted: true,
+        lies: 0.0,
     },
-    patch: 7.0,
-    scale: [0.7, 1.3],
-}];
+    Growth {
+        models: &[Model::Fern],
+        thickest: |b| match b {
+            Biome::Forest => 0.35,
+            Biome::Marsh => 0.25,
+            Biome::Meadow | Biome::Hills => 0.08,
+            Biome::Snow => 0.0,
+        },
+        patch: 6.0,
+        // The kit's fern is 9 m across.
+        scale: [0.14, 0.24],
+        by_trees: Some(7.0),
+        tinted: false,
+        lies: 0.0,
+    },
+    Growth {
+        models: &[Model::Clover],
+        thickest: |b| match b {
+            Biome::Meadow => 0.3,
+            Biome::Forest | Biome::Hills | Biome::Marsh => 0.15,
+            Biome::Snow => 0.0,
+        },
+        patch: 5.0,
+        scale: [0.25, 0.45],
+        by_trees: None,
+        tinted: false,
+        lies: 0.0,
+    },
+    Growth {
+        models: &[Model::Plant],
+        thickest: |b| match b {
+            Biome::Marsh => 0.15,
+            Biome::Forest => 0.1,
+            Biome::Meadow | Biome::Hills => 0.06,
+            Biome::Snow => 0.0,
+        },
+        patch: 9.0,
+        scale: [0.35, 0.6],
+        by_trees: None,
+        tinted: false,
+        lies: 0.0,
+    },
+    Growth {
+        models: &[Model::Mushroom],
+        thickest: |b| match b {
+            Biome::Forest => 0.25,
+            Biome::Marsh => 0.12,
+            Biome::Meadow | Biome::Hills => 0.03,
+            Biome::Snow => 0.0,
+        },
+        patch: 3.0,
+        scale: [0.4, 0.8],
+        by_trees: Some(5.0),
+        tinted: false,
+        lies: 0.0,
+    },
+    Growth {
+        models: &[Model::Stump],
+        thickest: |b| match b {
+            Biome::Forest => 0.012,
+            Biome::Hills | Biome::Marsh => 0.005,
+            Biome::Meadow | Biome::Snow => 0.002,
+        },
+        patch: 20.0,
+        scale: [0.7, 1.3],
+        by_trees: Some(10.0),
+        tinted: false,
+        lies: 0.0,
+    },
+    Growth {
+        models: &[Model::Log],
+        thickest: |b| match b {
+            Biome::Forest => 0.008,
+            Biome::Marsh => 0.005,
+            Biome::Meadow | Biome::Hills | Biome::Snow => 0.001,
+        },
+        patch: 20.0,
+        scale: [0.7, 1.2],
+        by_trees: Some(12.0),
+        tinted: false,
+        lies: 1.5,
+    },
+    // Stones, from the rocks shrunk to pebbles.
+    Growth {
+        models: &[Model::RockA, Model::RockB, Model::RockC],
+        thickest: |b| match b {
+            Biome::Hills => 0.12,
+            Biome::Snow => 0.04,
+            Biome::Meadow | Biome::Forest | Biome::Marsh => 0.06,
+        },
+        patch: 8.0,
+        scale: [0.08, 0.22],
+        by_trees: None,
+        tinted: false,
+        lies: 0.0,
+    },
+];
 
 /// No clump grows on ground steeper than this, rise over run.
 const STEEPEST: f32 = 0.7;
+/// Nothing grows closer than this to a tree's trunk.
+const TRUNK_CLEAR: f32 = 0.8;
 
 /// `c`'s undergrowth, the same every time for the same chunk. `tint` is
-/// its land's colour, which the roots take.
+/// its land's colour, which grass's roots take.
 pub fn grow(c: &Chunk, tint: [f32; 3]) -> Vec<Placed> {
     let mut out = Vec::new();
     if c.theme.cave() {
         return out;
     }
+    let trees: Vec<Vec2> = c
+        .props
+        .iter()
+        .filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_)))
+        .map(|p| p.pos)
+        .collect();
+    let nearest_tree = |p: Vec2| trees.iter().map(|t| t.distance(p)).fold(f32::INFINITY, f32::min);
     for (kind, g) in GROWTH.iter().enumerate() {
         let thickest = (g.thickest)(c.biome);
         if thickest <= 0.0 {
             continue;
         }
-        // One chance per cell, at most one clump in it.
-        let cell = 1.0 / thickest.sqrt();
-        let cells = (CHUNK / cell).floor() as i32;
+        // One chance per cell, at most one in it.
+        let cells = (CHUNK * thickest.sqrt()).floor().max(1.0) as i32;
         let cell = CHUNK / cells as f32;
         for gz in 0..cells {
             for gx in 0..cells {
                 let mut roll = Roll(hash([c.key.x, c.key.z, gx, gz, kind as i32]));
                 let p = c.key.origin() + Vec2::new((gx as f32 + roll.unit()) * cell, (gz as f32 + roll.unit()) * cell);
-                if roll.unit() > patches(p, g.patch) || !bare(c, p) {
+                let tree = nearest_tree(p);
+                if roll.unit() > patches(p, g.patch)
+                    || !bare(c, p)
+                    || tree < TRUNK_CLEAR
+                    || g.by_trees.is_some_and(|r| tree > r)
+                {
                     continue;
                 }
+                let model = g.models[(roll.unit() * g.models.len() as f32) as usize % g.models.len()];
                 let s = g.scale[0] + (g.scale[1] - g.scale[0]) * roll.unit();
                 let yaw = roll.unit() * std::f32::consts::TAU;
                 let tall = 0.8 + 0.4 * roll.unit();
-                let mut placed = Placed::new(g.model, Vec3::new(p.x, c.height(p), p.y), yaw, Vec3::new(s, s * tall, s));
-                placed.tint = tint;
+                let along = engine::facing(yaw + std::f32::consts::FRAC_PI_2) * g.lies * s;
+                let ground = [-1.0, 0.0, 1.0]
+                    .map(|k| c.height(p + Vec2::new(along.x, along.z) * k))
+                    .into_iter()
+                    .fold(f32::INFINITY, f32::min);
+                let mut placed = Placed::new(model, Vec3::new(p.x, ground, p.y), yaw, Vec3::new(s, s * tall, s));
+                if g.tinted {
+                    placed.tint = tint;
+                }
                 out.push(placed);
             }
         }
@@ -182,7 +314,9 @@ mod tests {
                 let p = Vec2::new(g.at.x, g.at.z);
                 assert!(c.roads.iter().all(|r| r.distance(p) >= ROAD_WIDTH / 2.0), "{p:?} is on the road");
                 assert!(c.pool_at(p).is_none(), "{p:?} is under water");
-                assert_eq!(g.at.y, c.height(p));
+                if g.model != Model::Log {
+                    assert_eq!(g.at.y, c.height(p));
+                }
                 roadside += usize::from(c.roads.iter().any(|r| r.distance(p) < ROAD_WIDTH));
             }
             if c.theme == Theme::Grassland && c.biome != Biome::Snow {
@@ -192,6 +326,31 @@ mod tests {
         }
         assert!(grown > 5_000, "{grown} clumps in all");
         assert!(roadside > 50, "{roadside} clumps line the verges");
+    }
+
+    #[test]
+    fn the_forest_floor_keeps_to_its_trees_and_logs_lie_on_the_ground() {
+        let map = map(4);
+        let mut kept = std::collections::BTreeMap::<String, usize>::new();
+        for c in map.chunks() {
+            let trees: Vec<Vec2> =
+                c.props.iter().filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_))).map(|p| p.pos).collect();
+            for g in grow(c, [1.0; 3]) {
+                let p = Vec2::new(g.at.x, g.at.z);
+                let tree = trees.iter().map(|t| t.distance(p)).fold(f32::INFINITY, f32::min);
+                *kept.entry(format!("{:?}", g.model)).or_default() += 1;
+                assert!(tree >= TRUNK_CLEAR, "{:?} at {p:?} grows in a trunk", g.model);
+                match g.model {
+                    Model::Fern => assert!(tree <= 7.0, "a fern {tree} m from a tree"),
+                    Model::Mushroom => assert!(tree <= 5.0, "a mushroom {tree} m from a tree"),
+                    Model::Log => assert!(g.at.y <= c.height(p), "a log floats"),
+                    _ => {}
+                }
+            }
+        }
+        for m in ["Grass", "Fern", "Clover", "Plant", "Mushroom", "Stump", "Log", "RockA"] {
+            assert!(kept.get(m).is_some_and(|&n| n > 0), "no {m} in {kept:?}");
+        }
     }
 
     #[test]

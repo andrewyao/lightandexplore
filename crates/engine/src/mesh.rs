@@ -12,14 +12,15 @@ use crate::draw::{Shape, Terrain};
 /// Position, normal, then how far the point lies from the nearest road's
 /// centreline in road half-widths: signed (exact across one straight piece),
 /// then unsigned (which keeps two roads' opposite signs from meeting at a
-/// false zero between them). Only land has roads; shapes lie far from any.
-pub type Vertex = [f32; 8];
+/// false zero between them), then how thickly fallen leaves lie there. Only
+/// land has roads and leaves; shapes lie far from any road, bare.
+pub type Vertex = [f32; 9];
 
 /// A road distance no road reaches.
 const FAR: f32 = 1e4;
 
 fn vertex(p: [f32; 3], n: [f32; 3]) -> Vertex {
-    [p[0], p[1], p[2], n[0], n[1], n[2], FAR, FAR]
+    [p[0], p[1], p[2], n[0], n[1], n[2], FAR, FAR, 0.0]
 }
 
 #[derive(Debug)]
@@ -289,7 +290,7 @@ pub fn terrain(t: &Terrain) -> MeshData {
     let up = |dx: f32, dz: f32| Vec3::new(-dx, 1.0, -dz).normalize();
     let vertex = |p: Vec3, n: Vec3| {
         let [signed, unsigned] = road_distance(t, Vec2::new(p.x, p.z));
-        [p.x, p.y, p.z, n.x, n.y, n.z, signed, unsigned]
+        [p.x, p.y, p.z, n.x, n.y, n.z, signed, unsigned, t.litter]
     };
     let mut vertices = Vec::with_capacity(t.side * t.side + (t.side - 1) * (t.side - 1));
     for z in 0..n {
@@ -355,6 +356,7 @@ mod tests {
             color: [0.0; 3],
             roads: vec![[Vec2::new(-10.0, 0.0), Vec2::new(10.0, 0.0)]],
             road_width: 4.0,
+            litter: 0.0,
         };
         assert_eq!(road_distance(&t, Vec2::new(3.0, 0.0)), [0.0, 0.0]);
         assert_eq!(road_distance(&t, Vec2::new(3.0, 5.0)), [2.5, 2.5]);
