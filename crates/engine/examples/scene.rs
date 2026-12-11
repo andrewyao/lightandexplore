@@ -62,6 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             yaw: seeker.1,
             color: [0.9, 0.2, 0.18],
             pose: Pose::default(),
+            scale: 1.0,
         },
         Figure {
             character: Character::Woman,
@@ -70,6 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             yaw: FRAC_PI_2,
             color: [0.25, 0.45, 0.95],
             pose: moving(0.25, 4.0),
+            scale: 1.0,
         },
         Figure {
             character: Character::Man,
@@ -78,6 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             yaw: PI,
             color: [0.95, 0.8, 0.2],
             pose: moving(0.6, 0.6),
+            scale: 1.0,
         },
     ];
     let wedges = [Wedge {
@@ -149,6 +152,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         yaw: -FRAC_PI_2 + 0.5 + turn,
                         color,
                         pose,
+                        scale: 1.0,
                     })
                 })
                 .collect();
@@ -182,6 +186,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 yaw: -FRAC_PI_2 + 0.5,
                 color: [0.8, 0.8, 0.8],
                 pose,
+                scale: 1.0,
             })
         })
         .collect();

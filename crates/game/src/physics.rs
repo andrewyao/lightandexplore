@@ -3,7 +3,7 @@
 
 use crate::geom::{Footprint, Vec2, facing, right};
 use crate::model::{Body, Input, TICK_HZ};
-use crate::world::Map;
+use crate::world::{Footing, Map, Pool};
 
 /// A hero's radius on the ground.
 pub const BODY_RADIUS: f32 = 0.4;
@@ -26,13 +26,84 @@ pub const SAFE_FALL: f32 = 4.0;
 /// Share of full health lost per metre fallen past `SAFE_FALL`.
 pub const FALL_HURT: f32 = 0.12;
 
+/// Share of full health lava burns away each second.
+pub const LAVA_BURN: f32 = 0.1;
+/// Swimming speed as a share of walking speed.
+pub const SWIM: f32 = 0.5;
+/// How far under the surface a swimmer's feet hang.
+pub const WADE: f32 = 1.2;
+/// The fastest a body glides, metres per second.
+pub const MAX_GLIDE: f32 = 15.0;
+
 const DT: f32 = 1.0 / TICK_HZ as f32;
+
+/// How a slick footing moves a body: what input pushes, what drags, and
+/// how much of the slope's pull it feels.
+struct Slick {
+    push: f32,
+    drag: f32,
+    pull: f32,
+}
+
+fn slick(f: Footing) -> Option<Slick> {
+    match f {
+        Footing::Ground => None,
+        Footing::Snow => Some(Slick {
+            push: 2.2,
+            drag: 0.35,
+            pull: 0.6,
+        }),
+        Footing::Ice => Some(Slick {
+            push: 3.0,
+            drag: 0.8,
+            pull: 0.25,
+        }),
+    }
+}
+
+/// Where a swimmer's feet hang at `p`, if the water there is deeper than
+/// that.
+pub fn float_at(map: &Map, p: Vec2) -> Option<f32> {
+    match map.pool_at(p)? {
+        (Pool::Water, level) if map.height(p)? < level - WADE => Some(level - WADE),
+        _ => None,
+    }
+}
+
+/// Whether `body` is swimming.
+pub fn swimming(map: &Map, body: Body) -> bool {
+    float_at(map, body.pos).is_some_and(|f| body.z <= f + ON_GROUND)
+}
+
+/// What `body` stands in, under its surface.
+pub fn standing_in(map: &Map, body: Body) -> Option<Pool> {
+    map.pool_at(body.pos)
+        .filter(|(_, level)| body.z < *level)
+        .map(|(pool, _)| pool)
+}
+
+/// Which way, and how steeply, the land falls away at `p`.
+fn downhill(map: &Map, p: Vec2, z: f32) -> Vec2 {
+    let h = |d: Vec2| map.height(p + d).unwrap_or(z);
+    let e = 0.5;
+    Vec2::new(h(Vec2::new(-e, 0.0)) - h(Vec2::new(e, 0.0)), h(Vec2::new(0.0, -e)) - h(Vec2::new(0.0, e))) * (1.0 / (2.0 * e))
+}
+
+fn capped(v: Vec2) -> Vec2 {
+    let l = v.length();
+    if l > MAX_GLIDE { v * (MAX_GLIDE / l) } else { v }
+}
 const ON_GROUND: f32 = 1e-3;
 
 /// How something gets about.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Gait {
+    /// Keeps to dry ground: no deep water, no lava.
     Walk,
+    /// Walks, through lava too.
+    Lava,
+    /// Swims deep water and walks the banks.
+    Swim,
     /// Hovers `cruise` metres over the ground and never falls.
     Fly { cruise: f32 },
 }
@@ -88,16 +159,43 @@ fn hover(z: f32, g: f32, cruise: f32) -> f32 {
 pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f32>) {
     let ground = |p: Vec2, z: f32| map.height(p).unwrap_or(z);
     let dir = facing(input.yaw) * input.mv.x + right(input.yaw) * input.mv.y;
-    let want = dir * (m.speed * DT);
-    let mut pos = slide(body.pos, body.pos + want, BODY_RADIUS, map);
     let yaw = input.yaw;
-    let (mut z, mut vz) = (body.z, body.vz);
     if let Gait::Fly { cruise } = m.gait {
-        let z = hover(z, ground(pos, z), cruise);
-        return (Body { pos, yaw, z, vz: 0.0 }, None);
+        let pos = slide(body.pos, body.pos + dir * (m.speed * DT), BODY_RADIUS, map);
+        let z = hover(body.z, ground(pos, body.z), cruise);
+        return (Body { pos, yaw, z, vz: 0.0, glide: Vec2::ZERO }, None);
     }
+    let (mut z, mut vz) = (body.z, body.vz);
     let here = ground(body.pos, z);
-    if vz <= 0.0 && z <= here + ON_GROUND {
+
+    // Afloat: paddle at half pace with the feet hanging under the surface,
+    // and wade out where the bed rises to meet them.
+    if vz <= 0.0 && float_at(map, body.pos).is_some_and(|f| z <= f + ON_GROUND) {
+        let pos = slide(body.pos, body.pos + dir * (m.speed * SWIM * DT), BODY_RADIUS, map);
+        let z = match float_at(map, pos) {
+            Some(f) => f,
+            None => ground(pos, z),
+        };
+        return (Body { pos, yaw, z, vz: 0.0, glide: Vec2::ZERO }, None);
+    }
+
+    let standing = vz <= 0.0 && z <= here + ON_GROUND;
+    let slick = slick(map.footing(body.pos)).filter(|_| standing);
+    // On skis or ice the body keeps its way on, pushed by input and pulled
+    // downhill; in the air it keeps whatever it had.
+    let glide = match &slick {
+        Some(s) => {
+            let pull = downhill(map, body.pos, z) * (GRAVITY * s.pull);
+            capped((body.glide + (dir * s.push + pull) * DT) * (1.0 - s.drag * DT))
+        }
+        None if standing => Vec2::ZERO,
+        None => body.glide,
+    };
+    let want = if glide == Vec2::ZERO { dir * (m.speed * DT) } else { glide * DT };
+    let mut pos = slide(body.pos, body.pos + want, BODY_RADIUS, map);
+    // What a wall took off the slide, it takes off the way on.
+    let glide = if glide == Vec2::ZERO { glide } else { (pos - body.pos) * (1.0 / DT) };
+    if standing {
         z = z.max(here);
         let run = pos.distance(body.pos);
         let rise = ground(pos, z) - z;
@@ -109,7 +207,7 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
         if input.jump {
             vz = JUMP_SPEED * m.jump;
         } else if g >= z - STEP_DOWN {
-            return (Body { pos, yaw, z: g, vz: 0.0 }, None);
+            return (Body { pos, yaw, z: g, vz: 0.0, glide }, None);
         }
     }
     vz -= GRAVITY * DT;
@@ -120,10 +218,16 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
         pos = body.pos;
         g = ground(pos, z);
     }
-    if z <= g {
-        return (Body { pos, yaw, z: g, vz: 0.0 }, Some(fallen(vz)));
+    // Water breaks a fall.
+    if let Some(f) = float_at(map, pos)
+        && z <= f
+    {
+        return (Body { pos, yaw, z: f, vz: 0.0, glide: Vec2::ZERO }, Some(0.0));
     }
-    (Body { pos, yaw, z, vz }, None)
+    if z <= g {
+        return (Body { pos, yaw, z: g, vz: 0.0, glide }, Some(fallen(vz)));
+    }
+    (Body { pos, yaw, z, vz, glide }, None)
 }
 
 /// Moves a beast of `radius` toward `to`. A walker turns back from any rise
@@ -132,13 +236,21 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
 pub fn prowl(body: Body, to: Vec2, radius: f32, gait: Gait, map: &Map) -> Body {
     let pos = slide(body.pos, to, radius, map);
     let g = map.height(pos).unwrap_or(body.z);
+    let float = float_at(map, pos);
+    let lava = matches!(map.pool_at(pos), Some((Pool::Lava, _)));
     match gait {
-        Gait::Walk => {
-            let here = map.height(body.pos).unwrap_or(body.z);
-            if g - here > WALK_SLOPE * pos.distance(body.pos) {
+        Gait::Walk | Gait::Lava | Gait::Swim => {
+            let shy = match gait {
+                Gait::Walk => float.is_some() || lava,
+                Gait::Lava => float.is_some(),
+                _ => lava,
+            };
+            // From the feet, which float over the bed in deep water.
+            let here = body.z;
+            if shy || (float.is_none() && g - here > WALK_SLOPE * pos.distance(body.pos)) {
                 return body;
             }
-            Body { pos, z: g, vz: 0.0, ..body }
+            Body { pos, z: float.unwrap_or(g), vz: 0.0, ..body }
         }
         Gait::Fly { cruise } => Body {
             pos,
@@ -189,7 +301,7 @@ mod tests {
     use super::*;
     use crate::geom::facing;
     use crate::model::Tick;
-    use crate::world::{Biome, Chunk, ChunkKey, HEIGHT_SIDE, HEIGHT_STEP, PropKind};
+    use crate::world::{Biome, Chunk, ChunkKey, HEIGHT_SIDE, HEIGHT_STEP, Pool, PropKind, Theme};
     use std::f32::consts::FRAC_PI_2;
 
     fn walk(yaw: f32) -> Input {
@@ -203,6 +315,165 @@ mod tests {
 
     fn walked(b: Body, input: &Input, map: &Map) -> Body {
         step(b, input, Motion::walk(5.0), map).0
+    }
+
+    /// A world of one chunk of `theme`, far from any town, whose land at
+    /// `(x, z)` metres from its corner is `height`, flooded below `pool`;
+    /// and its corner.
+    fn themed(theme: Theme, pool: Option<(Pool, f32)>, height: impl Fn(f32, f32) -> f32) -> (Map, Vec2) {
+        let mut map = Map::new(1);
+        let key = (5..)
+            .map(|i| ChunkKey::new(i * 7, -i * 5))
+            .find(|k| map.route.nearest_town(k.center()).1 > 80.0)
+            .expect("somewhere out of town");
+        let mut heights = Vec::new();
+        for z in 0..HEIGHT_SIDE {
+            for x in 0..HEIGHT_SIDE {
+                heights.push(height(x as f32 * HEIGHT_STEP, z as f32 * HEIGHT_STEP));
+            }
+        }
+        map.insert(Chunk {
+            key,
+            theme,
+            biome: Biome::Meadow,
+            props: Vec::new(),
+            roads: Vec::new(),
+            sites: Vec::new(),
+            spawns: Vec::new(),
+            heights,
+            pool,
+        });
+        (map, key.origin())
+    }
+
+    fn at(map: &Map, p: Vec2) -> Body {
+        Body {
+            pos: p,
+            z: map.height(p).expect("loaded"),
+            ..Body::default()
+        }
+    }
+
+    fn still(yaw: f32) -> Input {
+        Input {
+            tick: Tick(1),
+            yaw,
+            ..Input::default()
+        }
+    }
+
+    #[test]
+    fn a_skier_gathers_speed_down_a_slope_and_stops_on_bare_ground() {
+        // Falling half a metre per metre toward +z.
+        let (map, o) = themed(Theme::SnowPeak, None, |_, z| 30.0 - 0.5 * z);
+        let mut b = at(&map, o + Vec2::new(16.0, 2.0));
+        let mut speeds = Vec::new();
+        for _ in 0..40 {
+            b = step(b, &still(0.0), Motion::walk(5.0), &map).0;
+            speeds.push(b.glide.length());
+        }
+        assert!(speeds.windows(2).all(|w| w[1] >= w[0]), "{speeds:?}");
+        assert!(speeds[39] > 5.0, "faster than a walk: {}", speeds[39]);
+        assert!(b.glide.y > 0.0 && b.pos.y > o.y + 6.0, "downhill: {b:?}");
+
+        let (flat, o) = themed(Theme::Grassland, None, |_, _| 5.0);
+        let b = Body {
+            glide: Vec2::new(0.0, 8.0),
+            ..at(&flat, o + Vec2::new(16.0, 16.0))
+        };
+        let next = step(b, &still(0.0), Motion::walk(5.0), &flat).0;
+        assert_eq!(next.glide, Vec2::ZERO, "bare ground stops a skier dead");
+    }
+
+    #[test]
+    fn ice_slides_on_after_the_push_stops() {
+        let (map, o) = themed(Theme::IceCave, None, |_, _| 5.0);
+        let mut b = at(&map, o + Vec2::new(2.0, 16.0));
+        for _ in 0..20 {
+            b = step(b, &walk(FRAC_PI_2), Motion::walk(5.0), &map).0;
+        }
+        let pushed = b.glide.length();
+        assert!(pushed > 0.5 && pushed < 5.0, "ice starts slowly: {pushed}");
+        let from = b.pos;
+        for _ in 0..10 {
+            b = step(b, &still(FRAC_PI_2), Motion::walk(5.0), &map).0;
+        }
+        assert!(b.pos.x - from.x > 0.3, "still sliding: {b:?}");
+        assert!(b.glide.length() < pushed, "and slowing");
+    }
+
+    #[test]
+    fn a_swimmer_floats_at_half_pace_and_wades_out_up_the_bank() {
+        // A channel across x, 3 m under a surface at 5, its banks rising to
+        // dry land either side.
+        let bed = |x: f32, _| 5.4 - 3.4 * (1.0 - ((x - 16.0).abs() / 10.0).min(1.0));
+        let (map, o) = themed(Theme::River, Some((Pool::Water, 5.0)), bed);
+        let mut b = Body {
+            pos: o + Vec2::new(16.0, 16.0),
+            z: 5.0 - WADE,
+            ..Body::default()
+        };
+        assert!(swimming(&map, b));
+        let from = b.pos;
+        b = step(b, &walk(FRAC_PI_2), Motion::walk(5.0), &map).0;
+        assert!(((b.pos.x - from.x) - 5.0 * SWIM / 20.0).abs() < 1e-4, "half pace: {b:?}");
+        assert_eq!(b.z, 5.0 - WADE, "afloat");
+        for _ in 0..200 {
+            if b.pos.x > o.x + 28.0 {
+                break;
+            }
+            b = step(b, &walk(FRAC_PI_2), Motion::walk(5.0), &map).0;
+        }
+        assert!(!swimming(&map, b) && b.pos.x > o.x + 27.0, "out on the far bank: {b:?}");
+        assert_eq!(b.z, map.height(b.pos).expect("loaded"));
+
+        // Jumping in from high up hurts nothing.
+        let high = Body {
+            pos: from,
+            z: 30.0,
+            ..Body::default()
+        };
+        let mut fell = None;
+        let mut b = high;
+        for _ in 0..80 {
+            let (next, landed) = step(b, &still(0.0), Motion::walk(5.0), &map);
+            b = next;
+            fell = fell.or(landed);
+        }
+        assert_eq!(fell, Some(0.0), "water breaks the fall");
+        assert!(swimming(&map, b));
+    }
+
+    #[test]
+    fn walkers_balk_at_water_and_lava_but_their_own_kind_go_in() {
+        let bed = |x: f32, _| 5.4 - 3.4 * (1.0 - ((x - 16.0).abs() / 10.0).min(1.0));
+        let (river, o) = themed(Theme::River, Some((Pool::Water, 5.0)), bed);
+        let prowled = |gait: Gait, map: &Map, from: Vec2, ticks: usize| {
+            let mut b = at(map, from);
+            for _ in 0..ticks {
+                b = prowl(b, b.pos + Vec2::new(0.3, 0.0), 0.5, gait, map);
+            }
+            b
+        };
+        let wolf = prowled(Gait::Walk, &river, o + Vec2::new(2.0, 16.0), 60);
+        assert!(float_at(&river, wolf.pos).is_none() && wolf.pos.x < o.x + 16.0, "a wolf stays ashore: {wolf:?}");
+        let croc = prowled(Gait::Swim, &river, o + Vec2::new(2.0, 16.0), 100);
+        assert!(croc.pos.x > o.x + 26.0, "a crocodile swims across and climbs out: {croc:?}");
+        let mid = prowled(Gait::Swim, &river, o + Vec2::new(2.0, 16.0), 45);
+        assert_eq!(Some(mid.z), float_at(&river, mid.pos), "afloat midstream");
+
+        let (lava, o) = themed(Theme::LavaCave, Some((Pool::Lava, 4.0)), |x, _| if x < 16.0 { 5.0 } else { 3.0 });
+        let wolf = prowled(Gait::Walk, &lava, o + Vec2::new(8.0, 8.0), 60);
+        assert!(wolf.pos.x < o.x + 16.0, "a wolf keeps off the lava: {wolf:?}");
+        let golem = prowled(Gait::Lava, &lava, o + Vec2::new(8.0, 8.0), 60);
+        assert!(golem.pos.x > o.x + 20.0, "a lava guardian walks in: {golem:?}");
+    }
+
+    #[test]
+    fn lava_is_waded_in_and_said_to_be() {
+        let (map, o) = themed(Theme::LavaCave, Some((Pool::Lava, 4.0)), |x, _| if x < 16.0 { 5.0 } else { 3.0 });
+        assert_eq!(standing_in(&map, at(&map, o + Vec2::new(8.0, 8.0))), None);
+        assert_eq!(standing_in(&map, at(&map, o + Vec2::new(24.0, 8.0))), Some(Pool::Lava));
     }
 
     #[test]
@@ -299,12 +570,14 @@ mod tests {
             .collect();
         map.insert(Chunk {
             key: ChunkKey::new(0, 0),
+            theme: Theme::Grassland,
             biome: Biome::Hills,
             props: Vec::new(),
             roads: Vec::new(),
             sites: Vec::new(),
             spawns: Vec::new(),
             heights,
+            pool: None,
         });
         map
     }

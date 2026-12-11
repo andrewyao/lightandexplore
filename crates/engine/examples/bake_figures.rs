@@ -50,6 +50,11 @@ fn main() -> Result<()> {
     {
         return beasts(rest);
     }
+    if let [flag, rest @ ..] = args.as_slice()
+        && flag.as_os_str() == "--pack"
+    {
+        return pack(rest);
+    }
     let [in_place, root_motion, outfits, characters @ .., out] = args.as_slice() else {
         return Err(USAGE.into());
     };
@@ -1324,13 +1329,45 @@ fn name(b: &mut Vec<u8>, s: &str) -> Result<()> {
 /// The clips a beast plays, in `engine::figure`'s order: idle, walk, the
 /// two faster gaits (one gallop serves both), and the airborne loop.
 const BEAST_CLIPS: [&str; 4] = ["Idle", "Walk", "Gallop", "Gallop_Jump"];
-/// The lower leg joints the feet hang from, front then back.
-const BEAST_FEET: [&str; 4] = [
-    "FrontLowerLeg.L",
-    "FrontLowerLeg.R",
-    "BackLowerLeg.L",
-    "BackLowerLeg.R",
-];
+/// How an animal's file names its parts: the joint it all hangs from, its
+/// head, the leg joints its feet hang from (front left and right, then
+/// back), and its file's clip for each of `BEAST_CLIPS`.
+struct Profile {
+    root: &'static str,
+    head: &'static str,
+    feet: [&'static str; 4],
+    clips: [&'static str; 4],
+}
+
+/// Quaternius's Ultimate Animated Animal Pack.
+const ANIMAL: Profile = Profile {
+    root: "Body",
+    head: "Head",
+    feet: ["FrontLowerLeg.L", "FrontLowerLeg.R", "BackLowerLeg.L", "BackLowerLeg.R"],
+    clips: BEAST_CLIPS,
+};
+
+/// Quaternius's spider: eight legs, of which the front and back pairs'
+/// tips stand for feet; its walk serves for a gallop too.
+const SPIDER: Profile = Profile {
+    root: "Root",
+    head: "Head",
+    feet: ["FrontFoot.L", "FrontFoot2.R", "BackFoot.L", "BackFoot.R"],
+    clips: [
+        "SpiderArmature|Spider_Idle",
+        "SpiderArmature|Spider_Walk",
+        "SpiderArmature|Spider_Walk",
+        "SpiderArmature|Spider_Jump",
+    ],
+};
+
+fn profile(name: &str) -> Result<&'static Profile> {
+    match name {
+        "animal" => Ok(&ANIMAL),
+        "spider" => Ok(&SPIDER),
+        _ => Err(format!("no rig profile {name}: animal or spider").into()),
+    }
+}
 /// The palette texture: one `CELL`-texel square of flat colour per
 /// material, so mips stay flat down to `CELL` = 1.
 const PALETTE: u32 = 128;
@@ -1360,7 +1397,7 @@ fn beasts(args: &[PathBuf]) -> Result<()> {
         let spec = input.to_str().ok_or("a path that is not UTF-8")?;
         let (path, tall) = spec.rsplit_once('=').ok_or(BEAST_USAGE)?;
         let tall: f32 = tall.parse()?;
-        let blob = beast(&std::fs::read(path)?, tall).map_err(|e| format!("{path}: {e}"))?;
+        let blob = beast(&std::fs::read(path)?, tall, &ANIMAL).map_err(|e| format!("{path}: {e}"))?;
         println!("{path}: {} bytes", blob.len());
         file.extend(u32::try_from(blob.len())?.to_le_bytes());
         file.extend(blob);
@@ -1372,13 +1409,49 @@ fn beasts(args: &[PathBuf]) -> Result<()> {
 
 const BEAST_USAGE: &str = "usage: bake_figures --beasts <Animal.glb=metres tall>... <out.bin>";
 
-/// One animal as an LSFG file.
-fn beast(bytes: &[u8], tall: f32) -> Result<Vec<u8>> {
+/// Bakes `--pack out.bin Spider=spider.glb=1.1@spider ...`: a pack the game
+/// loads when a leg needs it and drops after, each body named for the
+/// `engine::figure::Character` it is:
+///
+/// ```text
+/// "LSPK" u8 count, each: u8 name length, name, u32 length, an LSFG file
+/// ```
+fn pack(args: &[PathBuf]) -> Result<()> {
+    let [out, inputs @ ..] = args else {
+        return Err(PACK_USAGE.into());
+    };
+    if inputs.is_empty() {
+        return Err(PACK_USAGE.into());
+    }
+    let mut file = Vec::new();
+    file.extend(b"LSPK");
+    file.push(u8::try_from(inputs.len())?);
+    for input in inputs {
+        let spec = input.to_str().ok_or("a path that is not UTF-8")?;
+        let (spec, rig) = spec.rsplit_once('@').unwrap_or((spec, "animal"));
+        let (name, rest) = spec.split_once('=').ok_or(PACK_USAGE)?;
+        let (path, tall) = rest.rsplit_once('=').ok_or(PACK_USAGE)?;
+        let blob = beast(&std::fs::read(path)?, tall.parse()?, profile(rig)?).map_err(|e| format!("{path}: {e}"))?;
+        println!("{name} from {path}: {} bytes", blob.len());
+        file.push(u8::try_from(name.len())?);
+        file.extend(name.as_bytes());
+        file.extend(u32::try_from(blob.len())?.to_le_bytes());
+        file.extend(blob);
+    }
+    std::fs::write(out, &file)?;
+    println!("{} bytes", file.len());
+    Ok(())
+}
+
+const PACK_USAGE: &str = "usage: bake_figures --pack <out.bin> <Character=Model.glb=metres tall[@rig]>...";
+
+/// One animal as an LSFG file, its parts named as `profile` says.
+fn beast(bytes: &[u8], tall: f32, profile: &Profile) -> Result<Vec<u8>> {
     let doc = Gltf::from_slice(bytes)?;
     let mut rig = Rig::read(&doc)?;
     // The body is the root that matters; IK targets are roots of their own
     // under the same armature.
-    let root = rig.joint("Body")?;
+    let root = rig.joint(profile.root)?;
     let roots = rig.roots.clone();
     if !roots.contains(&root) || roots.iter().any(|&r| rig.prefix[r] != rig.prefix[root]) {
         return Err("the roots hang from different armatures".into());
@@ -1400,8 +1473,8 @@ fn beast(bytes: &[u8], tall: f32) -> Result<Vec<u8>> {
     };
     // Sample first: joints a clip leaves alone keep the file's rest.
     let mut clips = Vec::new();
-    for name in BEAST_CLIPS {
-        let mut clip = rig.sample(&doc, name)?;
+    for (name, from) in BEAST_CLIPS.into_iter().zip(profile.clips) {
+        let mut clip = rig.sample(&doc, from)?;
         for f in &mut clip.frames {
             unscale(f);
         }
@@ -1433,7 +1506,7 @@ fn beast(bytes: &[u8], tall: f32) -> Result<Vec<u8>> {
     let (mut verts, indices, image) = beast_mesh(&doc, &rig, bind, s, &joint_bind)?;
 
     // Face +Z: the head ahead of the body.
-    let ahead = (rest_world[rig.joint("Head")?].w_axis - rest_world[root].w_axis).truncate();
+    let ahead = (rest_world[rig.joint(profile.head)?].w_axis - rest_world[root].w_axis).truncate();
     let turn = Quat::from_rotation_y(-ahead.x.atan2(ahead.z));
     // Feet on the ground.
     let ground = verts
@@ -1463,7 +1536,7 @@ fn beast(bytes: &[u8], tall: f32) -> Result<Vec<u8>> {
     // Pin the root over its rest spot, measuring any drift as travel.
     // Each hoof is the lowest bind vertex its leg carries.
     let mut hooves = Vec::new();
-    for name in BEAST_FEET {
+    for name in profile.feet {
         let j = rig.joint(name)?;
         let low = verts
             .iter()
@@ -1491,7 +1564,7 @@ fn beast(bytes: &[u8], tall: f32) -> Result<Vec<u8>> {
             } else {
                 stance(&rig, &clip, &hooves)
             };
-            clip.align(&rig, BEAST_FEET[0], BEAST_FEET[1])?;
+            clip.align(&rig, profile.feet[0], profile.feet[1])?;
             stride
         } else {
             0.0
@@ -1552,7 +1625,19 @@ fn stance(rig: &Rig, clip: &Clip, hooves: &[(usize, Vec3)]) -> f32 {
             speed += back / frames * RATE;
         }
     }
-    (speed / hooves.len() as f32 * clip.duration).max(0.0)
+    let slid = (speed / hooves.len() as f32 * clip.duration).max(0.0);
+    if slid > 0.0 {
+        return slid;
+    }
+    // Feet that step forward and stay planted, never sliding back: each
+    // covers its step's length once a loop.
+    let reach: f32 = (0..hooves.len())
+        .map(|k| {
+            let (lo, hi) = at.iter().fold((f32::INFINITY, f32::MIN), |(a, b), f| (a.min(f[k].z), b.max(f[k].z)));
+            hi - lo
+        })
+        .sum();
+    reach / hooves.len() as f32
 }
 
 /// The animal's meshes in the world's bind pose: the skinned body, and any

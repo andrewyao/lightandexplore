@@ -109,3 +109,23 @@ describes the byte layout.
 
 `scripts/fetch-nature.sh` downloads the GLBs from poly.pizza, checks them
 against pinned hashes, and bakes them again (`examples/bake_props.rs`).
+
+## packs/
+
+Each leg of the road can bring creatures of its own. Their bodies come in
+packs, not in the build: the client fetches a leg's pack as the leg comes
+near and drops it again once the leg has been left behind a while
+(`crates/client/src/packs.rs`). Trunk copies this directory into `dist/packs`.
+
+A pack is "LSPK", a u8 count, then per body its `engine::figure::Character`
+name (u8 length, then the bytes), a u32 length, and an LSFG file of its own
+skeleton, clips, and body, as in `beasts.bin`.
+
+- **spider-cave.bin**: `Spider`, Quaternius's Spider
+  (<https://poly.pizza/m/yRYJiAJyiM>), released under CC0 1.0 (public
+  domain), so it is committed. Its front and back leg tips stand for feet,
+  and its walk serves for the gallop too. Baked 1.1 m tall; the game
+  scales it for spiderlings and the brood mother.
+
+`scripts/fetch-packs.sh` downloads the models, checks them against pinned
+hashes, and bakes the packs again (`examples/bake_figures.rs --pack`).

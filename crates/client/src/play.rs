@@ -13,9 +13,11 @@ use client::draw::{self, Painter};
 use client::gait::Gaits;
 use client::input::{Controls, Ticker};
 use client::music::{Intensity, Mood};
+use client::packs::{self, Order, Packs};
 use client::sound;
 use client::ui::{self, Floater, Interact, Minimap};
 use game::item::Potion;
+use game::world::Theme;
 use game::stats::Class;
 use game::{Action, ActorId, Event, Look, Replica, Sheet, ViewState, flag};
 use leptos::prelude::*;
@@ -219,6 +221,26 @@ pub struct Play {
     system_until: f64,
     pub audio: Audio,
     intensity: Intensity,
+    /// The legs' creature packs: which are loaded, fetching, or failed.
+    packs: Packs,
+    /// Packs fetched since the last frame, or `None` where a fetch failed.
+    fetched: Rc<RefCell<Vec<Fetched>>>,
+}
+
+/// A leg's pack as its fetch came back: its bytes, or `None` if it failed.
+type Fetched = (Theme, Option<Vec<u8>>);
+
+/// The bytes at `url`, if it answers.
+async fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+    let window = web_sys::window()?;
+    let resp: web_sys::Response = JsFuture::from(window.fetch_with_str(url)).await.ok()?.dyn_into().ok()?;
+    if !resp.ok() {
+        return None;
+    }
+    let buf = JsFuture::from(resp.array_buffer().ok()?).await.ok()?;
+    Some(js_sys::Uint8Array::new(&buf).to_vec())
 }
 
 impl Play {
@@ -247,6 +269,8 @@ impl Play {
             system_until: 0.0,
             audio: Audio::new(),
             intensity: Intensity::default(),
+            packs: Packs::default(),
+            fetched: Rc::default(),
         }
     }
 
@@ -378,6 +402,26 @@ impl Play {
         let Some(view) = self.session.replica().map(|r| r.view(now)) else {
             return;
         };
+        // Load what has come in; fetch what the legs near need, and drop
+        // what they no longer do.
+        for (theme, bytes) in self.fetched.borrow_mut().drain(..) {
+            let bodies = bytes.and_then(|b| gpu.load_pack(&b).ok());
+            self.packs.arrived(theme, bodies, now);
+        }
+        if let Some(me) = view.me {
+            for order in self.packs.update(&packs::wanted(&view.map.route, me.body.pos), now) {
+                match order {
+                    Order::Fetch { theme, url } => {
+                        let inbox = self.fetched.clone();
+                        leptos::task::spawn_local(async move {
+                            let bytes = fetch_bytes(&url).await;
+                            inbox.borrow_mut().push((theme, bytes));
+                        });
+                    }
+                    Order::Drop(bodies) => gpu.drop_pack(&bodies),
+                }
+            }
+        }
         self.gaits
             .update(view.me.iter().chain(view.others.iter()), view.map, now);
         let yaw = self.controls.intent().1;
@@ -506,7 +550,10 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
         None => view
             .map
             .get(game::world::ChunkKey::of(me.body.pos))
-            .map_or("The wild".into(), |c| c.biome.name().to_string()),
+            .map_or("The wild".into(), |c| match c.theme {
+                game::world::Theme::Grassland => c.biome.name().to_string(),
+                t => t.name().to_string(),
+            }),
     };
     let next = ui::next_town(view).map(|(n, d, bearing)| {
         let rel = (bearing - me.body.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)

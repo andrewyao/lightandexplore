@@ -153,6 +153,7 @@ fn a_figure_wears_its_colour_keeps_its_skin_and_shades_the_ground_behind_it() {
         yaw: 0.0,
         color: BLUE,
         pose: Pose::default(),
+        scale: 1.0,
     };
     let draw = |off: &mut Offscreen, figures: &[Figure]| {
         off.render(
@@ -241,6 +242,7 @@ fn figures_wholly_past_the_fog_are_left_out() {
                     yaw: 0.0,
                     color: BLUE,
                     pose: Pose::default(),
+                    scale: 1.0,
                 }
             })
             .collect()
@@ -685,4 +687,59 @@ fn a_ridge_is_lit_on_the_side_toward_the_sun_and_shadows_the_land_behind_it() {
     let gone = render(&mut off, &view, &[], &[]);
     let east_gone = pixel(&gone, &view, Vec3::new(5.0, 8.0, 0.0));
     assert_ne!(east_gone, east, "dropped land is no longer drawn");
+}
+
+#[test]
+fn a_packed_body_is_drawn_once_loaded_and_freed_when_dropped() {
+    use engine::figure::{self, Character, Figure, Outfit, Pose};
+    let mut off = Offscreen::new(SIZE).unwrap();
+    let mut cam = OrbitCamera::new(Vec3::new(0.0, 0.4, 0.0));
+    cam.yaw = PI;
+    cam.pitch = 0.5;
+    cam.distance = 4.0;
+    let view = cam.view(off.aspect());
+    let spider = |scale| Figure {
+        character: Character::Spider,
+        outfit: Outfit::Bare,
+        feet: Vec3::ZERO,
+        yaw: 0.0,
+        color: BLUE,
+        pose: Pose::default(),
+        scale,
+    };
+    let draw = |off: &mut Offscreen, figures: &[Figure]| {
+        off.render(
+            &view,
+            &SceneDraw {
+                instances: &[],
+                models: &[],
+                figures,
+                wedges: &[],
+                lights: &[],
+                env: Environment::default(),
+                seconds: 0.0,
+            },
+        )
+    };
+    let changed = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| x != y).count();
+    let empty = draw(&mut off, &[]);
+    let before = off.bodies();
+    assert!(!figure::loaded(Character::Spider));
+    assert_eq!(changed(&draw(&mut off, &[spider(1.0)]), &empty), 0, "not drawn before it loads");
+
+    let pack = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/packs/spider-cave.bin")).unwrap();
+    assert_eq!(off.load_pack(&pack).unwrap(), vec![Character::Spider]);
+    assert!(figure::loaded(Character::Spider));
+    assert_eq!(off.bodies(), before + 1);
+    let small = changed(&draw(&mut off, &[spider(1.0)]), &empty);
+    let big = changed(&draw(&mut off, &[spider(1.8)]), &empty);
+    assert!(small > 100, "a spider covers {small} pixels");
+    assert!(big > small * 2, "scaled up it covers more: {big} vs {small}");
+
+    off.drop_pack(&[Character::Spider]);
+    assert!(!figure::loaded(Character::Spider));
+    assert_eq!(off.bodies(), before);
+    assert_eq!(changed(&draw(&mut off, &[spider(1.0)]), &empty), 0, "gone once dropped");
+    assert!(off.load_pack(&pack[..pack.len() / 2]).is_err(), "a cut pack is refused");
+    assert!(!figure::loaded(Character::Spider));
 }

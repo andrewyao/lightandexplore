@@ -19,17 +19,37 @@ const SWING_MS: f64 = 320.0;
 /// Feet this far over the land is a full leap pose.
 const AIR_FULL: f32 = 0.6;
 
-/// The body a figure wears, or `None` for a turret, which is drawn in shapes.
+/// The body a figure wears, or `None` for what is drawn in shapes: a
+/// turret, and a beast whose body is not loaded or that no figure fits.
 pub fn character(look: Look) -> Option<Character> {
+    let packed = |c: Character| engine::figure::loaded(c).then_some(c);
     Some(match look {
+        Look::Beast(Species::GiantSpider | Species::Spiderling | Species::BroodMother) => return packed(Character::Spider),
         Look::Hero { female: true, .. } => Character::Woman,
         Look::Hero { .. } => Character::Man,
-        Look::Beast(Species::Wolf | Species::DireWolf) => Character::Wolf,
+        Look::Beast(Species::Wolf | Species::DireWolf | Species::SnowLeopard | Species::GreatLeopard) => Character::Wolf,
         Look::Beast(Species::Fox) => Character::Fox,
         Look::Beast(Species::Stag | Species::Guardian) => Character::Stag,
         Look::Beast(Species::Deer) => Character::Deer,
-        Look::Turret => return None,
+        // Soldiers of ice and lava are built in a man's shape.
+        Look::Beast(Species::IceSoldier | Species::IceKnight | Species::LavaGuardian | Species::LavaTitan) => Character::Man,
+        Look::Beast(Species::Crocodile | Species::GreatCroc) | Look::Turret => return None,
     })
+}
+
+/// How tall a spider's body was baked.
+const SPIDER_TALL: f32 = 1.1;
+
+/// How much bigger than its body was made `look` is drawn.
+pub fn scale(look: Look) -> f32 {
+    match look {
+        Look::Beast(s @ (Species::GiantSpider | Species::Spiderling | Species::BroodMother)) => s.spec().height / SPIDER_TALL,
+        Look::Beast(Species::GreatLeopard) => 1.35,
+        Look::Beast(Species::IceKnight) => 1.35,
+        Look::Beast(Species::LavaGuardian) => 1.25,
+        Look::Beast(Species::LavaTitan) => 1.9,
+        _ => 1.0,
+    }
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -60,7 +80,9 @@ impl Gait {
         }
     }
 
-    fn step(&mut self, character: Character, pos: Vec2, fallen: bool, now_ms: f64) {
+    /// `character` is `None` for a beast drawn in shapes, which takes a
+    /// stride a metre long; `scale` lengthens the stride.
+    fn step(&mut self, character: Option<Character>, scale: f32, pos: Vec2, fallen: bool, now_ms: f64) {
         let dt_ms = now_ms - self.at_ms;
         if dt_ms > 0.0 {
             let by = (dt_ms / FALL_MS) as f32;
@@ -84,7 +106,8 @@ impl Gait {
             self.rough += (sample - self.rough) * k;
             self.speed += (self.rough - self.speed) * k;
             let metres = (dt_ms / 1000.0) as f32 * self.speed;
-            let advance = metres * cycles_per_metre(character, self.speed);
+            let per_metre = character.map_or(1.0, |c| cycles_per_metre(c, self.speed));
+            let advance = metres * per_metre / scale.max(0.1);
             self.phase = (self.phase + advance).rem_euclid(1.0);
         }
         self.pos = pos;
@@ -287,16 +310,17 @@ impl Gaits {
             .collect();
         let mut seen = BTreeSet::new();
         for a in actors {
-            let Some(ch) = character(a.look) else {
+            let ch = character(a.look);
+            if ch.is_none() && !a.is_beast() {
                 continue;
-            };
+            }
             seen.insert(a.id);
             let fallen = a.downed();
             let g = self.walks.entry(a.id).or_insert_with(|| Gait {
                 fall: f32::from(u8::from(fallen)),
                 ..Gait::at(a.body.pos, now_ms)
             });
-            g.step(ch, a.body.pos, fallen, now_ms);
+            g.step(ch, scale(a.look), a.body.pos, fallen, now_ms);
             let land = map.height(a.body.pos).unwrap_or(a.body.z);
             g.air = ((a.body.z - land) / AIR_FULL).clamp(0.0, 1.0);
             let weapon = match a.look {

@@ -42,6 +42,16 @@ pub const HEIGHT_STEP: f32 = 2.0;
 /// on the next chunk's first, so neighbours meet without a seam.
 pub const HEIGHT_SIDE: usize = 17;
 pub const MAX_HEIGHT: f32 = 40.0;
+/// Half a river's width, between its banks.
+pub const RIVER_HALF: f32 = 12.0;
+/// How far a river's bank slopes down to its bed.
+const RIVER_BANK: f32 = 8.0;
+/// A river runs this far each way from where it crosses the road.
+const RIVER_REACH: f32 = 160.0;
+/// How far below its surface a river's bed lies.
+const RIVER_DEPTH: f32 = 2.6;
+/// A cave's walls stand this far from the road.
+const CAVE_FLOOR: f32 = 13.0;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ChunkKey {
@@ -108,6 +118,19 @@ pub enum Biome {
 }
 
 impl Biome {
+    /// What a chunk of `theme`'s leg grows, from the noise's `wild` pick.
+    /// Snow belongs to snow peaks, so grassland never turns white.
+    pub fn within(theme: Theme, wild: Biome) -> Biome {
+        match theme {
+            Theme::Grassland if wild == Biome::Snow => Biome::Hills,
+            Theme::Grassland => wild,
+            Theme::SnowPeak => Biome::Snow,
+            Theme::SpiderCave | Theme::LavaCave | Theme::IceCave => Biome::Hills,
+            Theme::River if matches!(wild, Biome::Snow | Biome::Hills) => Biome::Forest,
+            Theme::River => wild,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Biome::Meadow => "Meadow",
@@ -116,6 +139,57 @@ impl Biome {
             Biome::Marsh => "Marsh",
             Biome::Snow => "Snowfield",
         }
+    }
+}
+
+/// What one leg of the road, from one town to the next, is like to cross.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Theme {
+    /// Meadow and woods along the road; wolves and deer.
+    Grassland,
+    /// Over a snowy pass and down its slopes on skis; snow leopards.
+    SnowPeak,
+    /// A dark gorge strung with webs; giant spiders.
+    SpiderCave,
+    /// A red gorge over pools of lava; lava guardians.
+    LavaCave,
+    /// A blue gorge floored with ice; soldiers made of ice.
+    IceCave,
+    /// A wide river to swim across; crocodiles.
+    River,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 6] = [
+        Theme::Grassland,
+        Theme::SnowPeak,
+        Theme::SpiderCave,
+        Theme::LavaCave,
+        Theme::IceCave,
+        Theme::River,
+    ];
+
+    /// The first leg either harsh cave may fall on.
+    pub const HARSH_FROM: usize = 4;
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Theme::Grassland => "Grassland",
+            Theme::SnowPeak => "Snow Peak",
+            Theme::SpiderCave => "Spider Cave",
+            Theme::LavaCave => "Lava Cave",
+            Theme::IceCave => "Ice Cave",
+            Theme::River => "River Crossing",
+        }
+    }
+
+    /// A gorge between rock walls under a dark sky.
+    pub fn cave(self) -> bool {
+        matches!(self, Theme::SpiderCave | Theme::LavaCave | Theme::IceCave)
+    }
+
+    fn harsh(self) -> bool {
+        matches!(self, Theme::LavaCave | Theme::IceCave)
     }
 }
 
@@ -152,6 +226,14 @@ pub enum PropKind {
     /// A town's save stone.
     Waystone,
     Bones,
+    /// A rock spire in a cave: a stalagmite, an ice spike, or cooled lava.
+    Spire,
+    /// A glowing crystal growing from a cave's floor, variant 0 to 2.
+    Crystal(u8),
+    /// A spider's web strung low across a cave's floor.
+    Web,
+    /// Reeds on a river's bank.
+    Reed,
 }
 
 impl PropKind {
@@ -222,6 +304,8 @@ impl Prop {
             // A plank's yaw runs along the gate.
             PropKind::Gate { .. } if !open => self.wall(facing(self.yaw)),
             PropKind::Pillar | PropKind::Shrine | PropKind::Waystone => circle(0.6),
+            PropKind::Spire => circle(0.5 * self.size.x),
+            PropKind::Crystal(_) => circle(0.35 * self.size.x),
             PropKind::Chest | PropKind::Anvil | PropKind::Ore(_) => circle(0.5),
             PropKind::Stall => circle(1.2),
             _ => None,
@@ -283,6 +367,7 @@ pub enum Spawn {
         at: Vec2,
     },
     Guardian {
+        species: Species,
         town: u16,
         level: u8,
         at: Vec2,
@@ -296,9 +381,51 @@ pub enum Spawn {
     },
 }
 
+/// What ground is like underfoot.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Footing {
+    Ground,
+    /// A snow peak's slopes off the road: ski.
+    Snow,
+    /// An ice cave's floor: slide.
+    Ice,
+}
+
+/// What a chunk's low ground is flooded with.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Pool {
+    Water,
+    Lava,
+}
+
+/// Where a river crosses a leg's road.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct River {
+    pub center: Vec2,
+    /// Along the river, across the road.
+    pub flow: Vec2,
+    /// Its surface's height.
+    pub level: f32,
+}
+
+impl River {
+    /// How far `p` is from the river's middle line, across it.
+    pub fn across(&self, p: Vec2) -> f32 {
+        let d = p - self.center;
+        (d - self.flow * d.dot(self.flow)).length()
+    }
+
+    /// How far `p` is from the stretch of the river's middle line that runs.
+    fn off_course(&self, p: Vec2) -> f32 {
+        let half = self.flow * RIVER_REACH;
+        segment_distance(p, self.center - half, self.center + half)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Chunk {
     pub key: ChunkKey,
+    pub theme: Theme,
     pub biome: Biome,
     pub props: Vec<Prop>,
     pub roads: Vec<Road>,
@@ -308,6 +435,8 @@ pub struct Chunk {
     /// Ground height in metres, `HEIGHT_SIDE` rows of `HEIGHT_SIDE`, row
     /// by row along z from the chunk's origin.
     pub heights: Vec<f32>,
+    /// What fills the chunk's ground wherever it lies below this height.
+    pub pool: Option<(Pool, f32)>,
 }
 
 impl Chunk {
@@ -317,6 +446,13 @@ impl Chunk {
             && self.sites.len() <= 16
             && self.heights.len() == HEIGHT_SIDE * HEIGHT_SIDE
             && self.heights.iter().all(|h| (0.0..=MAX_HEIGHT).contains(h))
+            && self.pool.is_none_or(|(_, l)| (0.0..=MAX_HEIGHT).contains(&l))
+    }
+
+    /// What `p` stands in, and its surface, if the ground there lies under
+    /// the chunk's pool.
+    pub fn pool_at(&self, p: Vec2) -> Option<(Pool, f32)> {
+        self.pool.filter(|(_, level)| self.height(p) < *level)
     }
 
     /// The ground at sample `(x, z)`.
@@ -345,6 +481,21 @@ pub struct Route {
     pub towns: Vec<Vec2>,
     /// The road as a polyline through every town, with bends between.
     pub path: Vec<Vec2>,
+    /// What each leg is like: `legs[n]` is the road into town `n`, and
+    /// `legs[0]` the land around the first town.
+    pub legs: Vec<Theme>,
+    /// The river across each river leg's road, by leg.
+    pub rivers: BTreeMap<usize, River>,
+}
+
+/// The nearest piece of road to a point.
+#[derive(Copy, Clone, Debug)]
+pub struct Piece {
+    /// Which leg it is on.
+    pub leg: usize,
+    /// How far along the leg, from 0 at its start to 1 at its town.
+    pub along: f32,
+    pub distance: f32,
 }
 
 impl Route {
@@ -367,7 +518,73 @@ impl Route {
             path.push(to);
             towns.push(to);
         }
-        Route { towns, path }
+        let legs = legs(seed);
+        let rivers = legs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t == Theme::River)
+            .map(|(n, _)| {
+                let at = 4 * (n - 1);
+                let road = (path[at + 3] - path[at + 1]).normalize_or_zero();
+                let center = path[at + 2];
+                let river = River {
+                    center,
+                    flow: Vec2::new(-road.y, road.x),
+                    level: (base_height(seed, center) - 0.6).max(0.0),
+                };
+                (n, river)
+            })
+            .collect();
+        Route {
+            towns,
+            path,
+            legs,
+            rivers,
+        }
+    }
+
+    /// The piece of road nearest `p`.
+    pub fn piece(&self, p: Vec2) -> Piece {
+        // The path holds four points per leg, so piece i is on leg i / 4 + 1.
+        let mut best = Piece {
+            leg: 0,
+            along: 0.0,
+            distance: f32::INFINITY,
+        };
+        for (i, w) in self.path.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]);
+            let ab = b - a;
+            let len2 = ab.dot(ab);
+            let t = if len2 > 0.0 {
+                ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let distance = p.distance(a + ab * t);
+            if distance < best.distance {
+                best = Piece {
+                    leg: i / 4 + 1,
+                    along: ((i % 4) as f32 + t) / 4.0,
+                    distance,
+                };
+            }
+        }
+        best
+    }
+
+    /// The river whose banks hold `p`, if any.
+    pub fn river_near(&self, p: Vec2, pad: f32) -> Option<&River> {
+        self.rivers
+            .values()
+            .find(|r| r.off_course(p) <= RIVER_HALF + RIVER_BANK + pad)
+    }
+
+    /// The leg `p` lies on: town `n`'s safe circle keeps the theme of the
+    /// road into it, and elsewhere the nearest piece of road decides.
+    pub fn theme_at(&self, p: Vec2) -> Theme {
+        let (n, d) = self.nearest_town(p);
+        let leg = if d <= TOWN_RADIUS { n } else { self.piece(p).leg };
+        self.legs.get(leg).copied().unwrap_or(Theme::Grassland)
     }
 
     /// The pieces of road that pass within `pad` of `b`.
@@ -442,6 +659,22 @@ impl Route {
         };
         (1 + 2 * n + wild).min(usize::from(crate::stats::MAX_LEVEL)) as u8
     }
+}
+
+/// Each leg's theme: the start and the first leg are grassland, no theme
+/// comes twice running, and the harsh caves wait for `Theme::HARSH_FROM`.
+fn legs(seed: u64) -> Vec<Theme> {
+    let mut rng = Rng::new(mix(seed, 0x7e_3e5, 0));
+    let mut legs = vec![Theme::Grassland, Theme::Grassland];
+    for n in 2..MAX_TOWNS {
+        let prev = legs[n - 1];
+        let open: Vec<Theme> = Theme::ALL
+            .into_iter()
+            .filter(|t| *t != prev && (n >= Theme::HARSH_FROM || !t.harsh()))
+            .collect();
+        legs.push(open[rng.below(open.len())]);
+    }
+    legs
 }
 
 /// The chunks a room has built, and what has changed in them. The room and
@@ -539,6 +772,33 @@ impl Map {
         Some(self.chunks.get(&ChunkKey::of(p))?.height(p))
     }
 
+    /// What `p` stands in, and its surface, if its chunk is built.
+    pub fn pool_at(&self, p: Vec2) -> Option<(Pool, f32)> {
+        self.chunks.get(&ChunkKey::of(p))?.pool_at(p)
+    }
+
+    /// What `p` is like to stand on.
+    pub fn footing(&self, p: Vec2) -> Footing {
+        let Some(c) = self.chunks.get(&ChunkKey::of(p)) else {
+            return Footing::Ground;
+        };
+        match c.theme {
+            Theme::IceCave => Footing::Ice,
+            Theme::SnowPeak
+                if self.route.town_at(p).is_none()
+                    && c.roads.iter().all(|r| r.distance(p) > ROAD_WIDTH / 2.0 + 0.5) =>
+            {
+                Footing::Snow
+            }
+            _ => Footing::Ground,
+        }
+    }
+
+    /// The leg `p`'s chunk lies on, if it is built.
+    pub fn theme(&self, p: Vec2) -> Option<Theme> {
+        Some(self.chunks.get(&ChunkKey::of(p))?.theme)
+    }
+
     /// The prop at `index` in `key`'s chunk.
     pub fn prop(&self, key: ChunkKey, index: u16) -> Option<&Prop> {
         self.chunks.get(&key)?.props.get(usize::from(index))
@@ -596,6 +856,23 @@ fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
 /// its full relief over this many metres.
 const FLAT_FADE: f32 = 16.0;
 
+/// The land's broad swell, before any relief.
+fn base_height(seed: u64, p: Vec2) -> f32 {
+    2.0 + 8.0 * noise(seed, p, 420.0, 20)
+}
+
+/// Where lava runs in a lava cave: channels beside the road, below its floor.
+fn lava_channel(seed: u64, p: Vec2, road: f32) -> f32 {
+    let shoulder = smoothstep(6.0, 7.5, road) * (1.0 - smoothstep(11.0, 12.5, road));
+    shoulder * smoothstep(0.5, 0.6, noise(seed, p, 18.0, 31))
+}
+
+/// The surface of the lava in a lava cave's chunk around `center`: below
+/// every floor the chunk holds, above every channel.
+fn lava_level(seed: u64, center: Vec2) -> f32 {
+    (base_height(seed, center) - 0.9).max(0.0)
+}
+
 /// The ground's height at `p`. Called only while generating: replicas read
 /// heights from the chunks the room sends.
 pub fn height_at(seed: u64, route: &Route, p: Vec2) -> f32 {
@@ -607,7 +884,7 @@ pub fn height_at(seed: u64, route: &Route, p: Vec2) -> f32 {
     let rugged = hills.max(smoothstep(0.88, 0.97, cold));
     let marsh = smoothstep(0.66, 0.76, wet) * (1.0 - rugged);
 
-    let base = 2.0 + 8.0 * noise(seed, p, 420.0, 20);
+    let base = base_height(seed, p);
     let rolling = 0.65 * noise(seed, p, 90.0, 21) + 0.35 * noise(seed, p, 34.0, 22);
     let relief = (5.0 + 9.0 * rugged) * (1.0 - 0.9 * marsh);
     // Terraces: whole steps of 6 to 15 m, each climbing in the last tenth of
@@ -615,20 +892,61 @@ pub fn height_at(seed: u64, route: &Route, p: Vec2) -> f32 {
     let t = 3.0 * noise(seed, p, 140.0, 23);
     let step = 6.0 + 9.0 * noise(seed, p, 300.0, 24);
     let terrace = (t.floor() + smoothstep(0.9, 1.0, t.fract())) * step * rugged;
-    let detail = rolling * relief + terrace;
+    let mut detail = rolling * relief + terrace;
 
-    let pad = ROAD_WIDTH + 6.0;
-    let road = route
-        .roads_near(Aabb2::centered(p, Vec2::ZERO), pad + FLAT_FADE)
-        .iter()
-        .map(|r| r.distance(p))
-        .fold(f32::INFINITY, f32::min);
+    let piece = route.piece(p);
+    let road = piece.distance;
     let (n, town) = route.nearest_town(p);
     let lair = route.lair(n).map_or(f32::INFINITY, |l| l.distance(p));
+    let theme = if town <= TOWN_RADIUS {
+        route.legs.get(n)
+    } else {
+        route.legs.get(piece.leg)
+    }
+    .copied()
+    .unwrap_or(Theme::Grassland);
+
+    let pad = ROAD_WIDTH + 6.0;
     let open = smoothstep(0.0, FLAT_FADE, road - pad)
         .min(smoothstep(0.0, FLAT_FADE, town - TOWN_RADIUS - 6.0))
         .min(smoothstep(0.0, FLAT_FADE, lair - 18.0));
-    (base + detail * open).clamp(0.0, MAX_HEIGHT)
+    let mut ground = base;
+    let mut walls = 0.0;
+    match theme {
+        Theme::SnowPeak => {
+            // The road climbs to a pass halfway, and mountainsides fall to
+            // it from either hand: the slopes to ski.
+            let a = piece.along;
+            ground += 11.0 * smoothstep(0.08, 0.5, a) * (1.0 - smoothstep(0.5, 0.92, a));
+            detail += (12.0 + 10.0 * noise(seed, p, 70.0, 32)) * smoothstep(0.0, 50.0, road - pad);
+        }
+        Theme::SpiderCave | Theme::LavaCave | Theme::IceCave => {
+            // A gorge: sheer walls a stride past the road's shoulders,
+            // standing back where a guardian waits and around a town.
+            let wide = 8.0 * (1.0 - smoothstep(10.0, 30.0, lair));
+            let from = CAVE_FLOOR + wide;
+            walls = (20.0 + 12.0 * noise(seed, p, 26.0, 33))
+                * smoothstep(from, from + 5.0, road)
+                * smoothstep(TOWN_RADIUS + 6.0, TOWN_RADIUS + 20.0, town);
+            detail = detail.min(1.5);
+            if theme == Theme::LavaCave {
+                ground -= 2.2 * lava_channel(seed, p, road) * smoothstep(TOWN_RADIUS + 4.0, TOWN_RADIUS + 10.0, town);
+            }
+        }
+        Theme::Grassland | Theme::River => {}
+    }
+    let mut h = ground + detail * open + walls;
+    if let Some(r) = route.river_near(p, 100.0) {
+        // Dry ground well above the surface beside the river, so only its
+        // bed floods; then the bed, shelving to its ends.
+        let dry = r.level + 0.3;
+        h += (dry - h).max(0.0) * (1.0 - smoothstep(RIVER_HALF + 60.0, RIVER_HALF + 100.0, r.off_course(p)));
+        let d = p - r.center;
+        let bed = (1.0 - smoothstep(RIVER_HALF, RIVER_HALF + RIVER_BANK, r.across(p)))
+            * (1.0 - smoothstep(RIVER_REACH - 30.0, RIVER_REACH, d.dot(r.flow).abs()));
+        h += (r.level - RIVER_DEPTH - h) * bed;
+    }
+    h.clamp(0.0, MAX_HEIGHT)
 }
 
 fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
@@ -750,12 +1068,41 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
     let mut rng = Rng::new(mix(seed, i64::from(key.x), i64::from(key.z)));
     let bounds = key.bounds();
     let center = key.center();
-    let biome = biome_at(seed, center);
+    let theme = route.theme_at(center);
+    let biome = Biome::within(theme, biome_at(seed, center));
     let roads = route.roads_near(bounds, ROAD_WIDTH);
     let mut props = Vec::new();
     let mut sites = Vec::new();
     let mut spawns = Vec::new();
     let (near_town, town_dist) = route.nearest_town(center);
+
+    let mut heights = Vec::with_capacity(HEIGHT_SIDE * HEIGHT_SIDE);
+    for z in 0..HEIGHT_SIDE {
+        for x in 0..HEIGHT_SIDE {
+            let at = key.origin() + Vec2::new(x as f32, z as f32) * HEIGHT_STEP;
+            heights.push(height_at(seed, route, at));
+        }
+    }
+    // A chunk within reach of a river's bed holds its water; every lava
+    // cave's chunk holds lava in its channels.
+    let river = route.river_near(center, CHUNK * 0.75);
+    let pool = match (river, theme) {
+        (Some(r), _) => Some((Pool::Water, r.level)),
+        (None, Theme::LavaCave) => Some((Pool::Lava, lava_level(seed, center))),
+        _ => None,
+    };
+    let land = Chunk {
+        key,
+        theme,
+        biome,
+        props: Vec::new(),
+        roads: Vec::new(),
+        sites: Vec::new(),
+        spawns: Vec::new(),
+        heights: heights.clone(),
+        pool,
+    };
+    let dry = |p: Vec2| land.pool_at(p).is_none();
 
     // Towns and their guardians, wherever their pieces fall in this chunk.
     for (n, &t) in route.towns.iter().enumerate() {
@@ -784,7 +1131,9 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
         if let Some(lair) = route.lair(n)
             && ChunkKey::of(lair) == key
         {
+            let theme = route.legs.get(n).copied().unwrap_or(Theme::Grassland);
             spawns.push(Spawn::Guardian {
+                species: Species::guardian_of(theme).0,
                 town: n as u16,
                 level: (2 * n + 2).min(50) as u8,
                 at: lair,
@@ -821,7 +1170,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
     let mut site_at = None;
     if town_dist > 70.0 && rng.chance(0.16) {
         let p = center + Vec2::new(rng.range(-6.0, 6.0), rng.range(-6.0, 6.0));
-        if road_dist(p) > 18.0 && town_clear(p) {
+        if road_dist(p) > 18.0 && town_clear(p) && dry(p) {
             let level = route.level_at(p);
             let kind = match rng.below(10) {
                 0..=2 => SiteKind::Ruin,
@@ -832,17 +1181,25 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
             };
             site_at = Some(p);
             sites.push(Site { kind, pos: p });
-            site(&mut rng, kind, p, level, biome, &mut props, &mut spawns);
+            site(&mut rng, kind, p, level, (theme, biome), &mut props, &mut spawns);
         }
     }
 
-    // Trees, bushes, and rocks on a jittered grid.
-    let (trees, bushes, rocks) = match biome {
-        Biome::Meadow => (0.05, 0.06, 0.02),
-        Biome::Forest => (0.32, 0.08, 0.03),
-        Biome::Hills => (0.06, 0.03, 0.12),
-        Biome::Marsh => (0.1, 0.12, 0.01),
-        Biome::Snow => (0.14, 0.01, 0.06),
+    // Scenery on a jittered grid: trees, bushes, and rocks in the open;
+    // spires, crystals, and webs on a cave's floor.
+    let (trees, bushes, rocks) = match (theme.cave(), biome) {
+        (true, _) => (0.0, 0.0, 0.04),
+        (_, Biome::Meadow) => (0.05, 0.06, 0.02),
+        (_, Biome::Forest) => (0.32, 0.08, 0.03),
+        (_, Biome::Hills) => (0.06, 0.03, 0.12),
+        (_, Biome::Marsh) => (0.1, 0.12, 0.01),
+        (_, Biome::Snow) => (0.14, 0.01, 0.06),
+    };
+    let (spires, crystals, webs) = match theme {
+        Theme::SpiderCave => (0.05, 0.025, 0.06),
+        Theme::LavaCave => (0.07, 0.02, 0.0),
+        Theme::IceCave => (0.09, 0.04, 0.0),
+        _ => (0.0, 0.0, 0.0),
     };
     let cell = 4.0;
     let cells = (CHUNK / cell) as i32;
@@ -859,10 +1216,28 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
             if road_dist(p) < ROAD_WIDTH + 2.5
                 || !town_clear(p)
                 || site_at.is_some_and(|q| q.distance(p) < 9.0)
+                || !dry(p)
             {
                 continue;
             }
-            let kind = if roll < trees {
+            if let Some(r) = river
+                && r.across(p) < RIVER_HALF + RIVER_BANK + 3.0
+            {
+                if rng.chance(0.55) {
+                    props.push(Prop::new(PropKind::Reed, p, yaw, Vec3::new(s, s, s)));
+                }
+                continue;
+            }
+            let floor = road_dist(p) < CAVE_FLOOR + 3.0;
+            let kind = if theme.cave() && floor && roll < spires + crystals + webs {
+                if roll < spires {
+                    PropKind::Spire
+                } else if roll < spires + crystals {
+                    PropKind::Crystal(rng.below(3) as u8)
+                } else {
+                    PropKind::Web
+                }
+            } else if roll < trees {
                 let pine = matches!(biome, Biome::Snow | Biome::Hills) || rng.chance(0.25);
                 if pine {
                     PropKind::Pine(rng.below(2) as u8)
@@ -886,46 +1261,72 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
         }
     }
 
-    // A pack of beasts roams most chunks outside town.
+    // A pack of beasts roams most chunks outside town: in a cave, on its
+    // floor by the road; by a river, in the water.
     if town_dist > TOWN_RADIUS + 25.0 && near_town < MAX_TOWNS && rng.chance(0.45) {
-        let p = center + Vec2::new(rng.range(-10.0, 10.0), rng.range(-10.0, 10.0));
-        if town_clear(p) {
-            let level = route.level_at(p);
-            let (species, count) = match (biome, rng.below(6)) {
-                (Biome::Meadow, 0..=2) => (Species::Deer, 2 + rng.below(3)),
-                (Biome::Meadow, _) => (Species::Fox, 1 + rng.below(2)),
-                (Biome::Forest | Biome::Snow, 0..=3) => (Species::Wolf, 2 + rng.below(3)),
-                (Biome::Forest | Biome::Snow, _) => (Species::DireWolf, 1),
-                (Biome::Hills, 0..=2) => (Species::Stag, 1 + rng.below(2)),
-                (Biome::Hills, _) => (Species::Wolf, 2 + rng.below(2)),
-                (Biome::Marsh, 0..=2) => (Species::Fox, 2 + rng.below(2)),
-                (Biome::Marsh, _) => (Species::Wolf, 2 + rng.below(2)),
-            };
+        let jitter = Vec2::new(rng.range(-10.0, 10.0), rng.range(-10.0, 10.0));
+        let roll = rng.below(6);
+        let extra = rng.below(3);
+        let at = if theme.cave() {
+            roads
+                .iter()
+                .map(|r| {
+                    let ab = r.b - r.a;
+                    let t = ((center - r.a).dot(ab) / ab.dot(ab).max(1e-6)).clamp(0.0, 1.0);
+                    r.a + ab * t
+                })
+                .min_by(|a, b| a.distance(center).total_cmp(&b.distance(center)))
+                .filter(|p| p.distance(center) < CHUNK)
+                .map(|p| p + jitter * 0.3)
+        } else if let Some(r) = river {
+            let along = (center - r.center).dot(r.flow);
+            Some(r.center + r.flow * along).filter(|p| land.pool_at(*p).is_some())
+        } else {
+            Some(center + jitter).filter(|p| dry(*p))
+        };
+        if let Some(p) = at.filter(|p| town_clear(*p)) {
+            let (species, count) = pack(theme, biome, river.is_some(), roll, extra);
             spawns.push(Spawn::Pack {
                 species,
                 count: count as u8,
-                level,
+                level: route.level_at(p),
                 at: p,
             });
         }
     }
 
-    let mut heights = Vec::with_capacity(HEIGHT_SIDE * HEIGHT_SIDE);
-    for z in 0..HEIGHT_SIDE {
-        for x in 0..HEIGHT_SIDE {
-            let at = key.origin() + Vec2::new(x as f32, z as f32) * HEIGHT_STEP;
-            heights.push(height_at(seed, route, at));
-        }
-    }
-
     Chunk {
         key,
+        theme,
         biome,
         props,
         roads,
         sites,
         spawns,
         heights,
+        pool,
+    }
+}
+
+/// Who roams a chunk of `theme`'s leg growing `biome`, by a `roll` below 6,
+/// and how many, `extra` (below 3) adding to some.
+fn pack(theme: Theme, biome: Biome, river: bool, roll: usize, extra: usize) -> (Species, usize) {
+    match (theme, biome, roll) {
+        (Theme::River, _, _) if river => (Species::Crocodile, 1 + extra.min(1)),
+        (Theme::SnowPeak, _, 0..=4) => (Species::SnowLeopard, 1 + extra.min(1)),
+        (Theme::SnowPeak, _, _) => (Species::Wolf, 2 + extra),
+        (Theme::SpiderCave, _, 0..=2) => (Species::Spiderling, 3 + extra),
+        (Theme::SpiderCave, _, _) => (Species::GiantSpider, 1 + extra.min(1)),
+        (Theme::LavaCave, _, _) => (Species::LavaGuardian, 1 + extra.min(1)),
+        (Theme::IceCave, _, _) => (Species::IceSoldier, 2 + extra.min(1)),
+        (_, Biome::Meadow, 0..=2) => (Species::Deer, 2 + extra),
+        (_, Biome::Meadow, _) => (Species::Fox, 1 + extra.min(1)),
+        (_, Biome::Forest | Biome::Snow, 0..=3) => (Species::Wolf, 2 + extra),
+        (_, Biome::Forest | Biome::Snow, _) => (Species::DireWolf, 1),
+        (_, Biome::Hills, 0..=2) => (Species::Stag, 1 + extra.min(1)),
+        (_, Biome::Hills, _) => (Species::Wolf, 2 + extra.min(1)),
+        (_, Biome::Marsh, 0..=2) => (Species::Fox, 2 + extra.min(1)),
+        (_, Biome::Marsh, _) => (Species::Wolf, 2 + extra.min(1)),
     }
 }
 
@@ -934,7 +1335,7 @@ fn site(
     kind: SiteKind,
     p: Vec2,
     level: u8,
-    biome: Biome,
+    (theme, biome): (Theme, Biome),
     props: &mut Vec<Prop>,
     spawns: &mut Vec<Spawn>,
 ) {
@@ -964,10 +1365,12 @@ fn site(
                     Vec3::new(1.0, 1.0, 1.0),
                 );
             }
-            let species = if matches!(biome, Biome::Hills) {
-                Species::Stag
-            } else {
-                Species::Wolf
+            // A camp of the leg's own beasts on dry land: by a river, the
+            // grassland's, since crocodiles keep to the water.
+            let (leader, species) = match theme {
+                Theme::Grassland | Theme::River if matches!(biome, Biome::Hills) => (Species::DireWolf, Species::Stag),
+                Theme::Grassland | Theme::River => (Species::DireWolf, Species::Wolf),
+                t => (Species::guardian_of(t).1, Species::guardian_of(t).1),
             };
             spawns.push(Spawn::Pack {
                 species,
@@ -976,7 +1379,7 @@ fn site(
                 at: p + Vec2::new(-3.0, 3.0),
             });
             spawns.push(Spawn::Pack {
-                species: Species::DireWolf,
+                species: leader,
                 count: 1,
                 level: level.saturating_add(1),
                 at: p + Vec2::new(3.0, -3.0),
@@ -1178,7 +1581,9 @@ mod tests {
                 for z in 0..HEIGHT_SIDE {
                     for x in 0..HEIGHT_SIDE {
                         let p = sample_pos(&c, x, z);
-                        let on_road = c.roads.iter().any(|r| r.distance(p) <= ROAD_WIDTH);
+                        // A river's bed and banks cut the road.
+                        let on_road = c.roads.iter().any(|r| r.distance(p) <= ROAD_WIDTH)
+                            && route.river_near(p, 2.0).is_none();
                         let in_town = route.nearest_town(p).1 <= TOWN_RADIUS;
                         if on_road || in_town {
                             checked += 1;
@@ -1231,6 +1636,180 @@ mod tests {
         assert_eq!(map.height(edge), None);
         map.ensure(ChunkKey::new(key.x + 1, key.z));
         assert_eq!(map.height(edge), Some(c.sample(HEIGHT_SIDE - 1, 3)));
+    }
+
+    #[test]
+    fn legs_start_in_grassland_never_repeat_and_save_the_harsh_caves() {
+        let mut seen = BTreeSet::new();
+        for seed in 0..200 {
+            let r = Route::new(seed);
+            assert_eq!(r.legs.len(), MAX_TOWNS);
+            assert_eq!(&r.legs[..2], &[Theme::Grassland, Theme::Grassland]);
+            for (n, w) in r.legs.windows(2).enumerate().skip(1) {
+                assert_ne!(w[0], w[1], "leg {} repeats (seed {seed})", n + 1);
+            }
+            for (n, t) in r.legs.iter().enumerate().take(Theme::HARSH_FROM) {
+                assert!(!t.harsh(), "{t:?} on leg {n} (seed {seed})");
+            }
+            seen.extend(r.legs.iter().copied());
+        }
+        assert_eq!(seen.len(), Theme::ALL.len(), "every theme turns up");
+    }
+
+    #[test]
+    fn a_leg_is_its_theme_from_road_to_wild_and_a_town_keeps_the_road_in() {
+        let r = Route::new(21);
+        for n in 1..8 {
+            let (a, b) = (r.towns[n - 1], r.towns[n]);
+            let mid = r.path[4 * (n - 1) + 2];
+            assert_eq!(r.theme_at(mid), r.legs[n], "leg {n}'s middle");
+            let side = (b - a).normalize_or_zero();
+            let off = mid + Vec2::new(-side.y, side.x) * 60.0;
+            assert_eq!(r.theme_at(off), r.legs[n], "off leg {n}'s road");
+            assert_eq!(r.theme_at(b), r.legs[n], "town {n}");
+            let chunk = generate(21, ChunkKey::of(mid), &r);
+            assert_eq!(chunk.theme, r.legs[n]);
+            if r.legs[n] != Theme::Grassland {
+                assert_ne!(chunk.biome, Biome::Meadow, "{:?}", r.legs[n]);
+            }
+        }
+    }
+
+    /// The first leg of `theme` on the road of world `seed`, and that seed.
+    fn leg_of(theme: Theme) -> (u64, Route, usize) {
+        (0..)
+            .find_map(|seed| {
+                let r = Route::new(seed);
+                let n = r.legs.iter().take(12).position(|t| *t == theme)?;
+                Some((seed, r, n))
+            })
+            .expect("some world has it")
+    }
+
+    /// Height samples of the chunks along leg `n`'s road, by where they lie.
+    fn leg_samples(seed: u64, r: &Route, n: usize) -> Vec<(Vec2, f32, Chunk)> {
+        let mut keys = BTreeSet::new();
+        for w in r.path[4 * (n - 1)..=4 * n].windows(2) {
+            for i in 0..=8 {
+                for k in ChunkKey::of(w[0].lerp(w[1], i as f32 / 8.0)).around(1) {
+                    keys.insert(k);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for k in keys {
+            let c = generate(seed, k, r);
+            for i in 0..HEIGHT_SIDE * HEIGHT_SIDE {
+                let p = sample_pos(&c, i % HEIGHT_SIDE, i / HEIGHT_SIDE);
+                out.push((p, c.heights[i], c.clone()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_snow_peak_climbs_to_a_pass_between_mountainsides() {
+        let (seed, r, n) = leg_of(Theme::SnowPeak);
+        let at = |t: f32| {
+            let p = r.path[4 * (n - 1)].lerp(r.path[4 * n], t);
+            let near = r.path[4 * (n - 1)..=4 * n]
+                .windows(2)
+                .map(|w| (w, segment_distance(p, w[0], w[1])))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .expect("pieces")
+                .0;
+            let q = near[0].lerp(near[1], 0.5);
+            height_at(seed, &r, q)
+        };
+        let pass = at(0.5);
+        assert!(pass > at(0.08) + 6.0 && pass > at(0.92) + 6.0, "pass {pass}");
+        let mid = r.path[4 * (n - 1) + 2];
+        let dir = (r.path[4 * (n - 1) + 3] - r.path[4 * (n - 1) + 1]).normalize_or_zero();
+        let side = Vec2::new(-dir.y, dir.x);
+        let slope = height_at(seed, &r, mid + side * 60.0) - height_at(seed, &r, mid + side * 12.0);
+        assert!(slope > 10.0, "a mountainside {slope} m high to ski down");
+    }
+
+    #[test]
+    fn a_cave_is_a_gorge_between_walls() {
+        for theme in [Theme::SpiderCave, Theme::LavaCave, Theme::IceCave] {
+            let (seed, r, n) = leg_of(theme);
+            for i in 1..4 {
+                let a = r.path[4 * (n - 1) + i];
+                let dir = (r.path[4 * (n - 1) + i + 1] - r.path[4 * (n - 1) + i - 1]).normalize_or_zero();
+                let side = Vec2::new(-dir.y, dir.x);
+                let floor = height_at(seed, &r, a);
+                for s in [-1.0, 1.0] {
+                    let wall = height_at(seed, &r, a + side * (s * 26.0));
+                    assert!(wall > floor + 15.0, "{theme:?} wall {wall} over {floor}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lava_runs_beside_the_road_but_never_on_it_or_in_town() {
+        let (seed, r, n) = leg_of(Theme::LavaCave);
+        let (mut lava, mut road) = (0, 0);
+        for (p, _, c) in leg_samples(seed, &r, n) {
+            let under = c.pool_at(p).is_some_and(|(k, _)| k == Pool::Lava);
+            lava += usize::from(under);
+            let on_road = r.piece(p).distance <= ROAD_WIDTH;
+            road += usize::from(on_road);
+            assert!(!(under && on_road), "lava on the road at {p:?}");
+            assert!(!(under && r.nearest_town(p).1 <= TOWN_RADIUS), "lava in town at {p:?}");
+        }
+        assert!(lava > 20 && road > 100, "{lava} lava samples, {road} road");
+    }
+
+    #[test]
+    fn a_river_cuts_the_road_deep_enough_to_swim_and_nowhere_else_floods() {
+        let (seed, r, n) = leg_of(Theme::River);
+        let river = r.rivers[&n];
+        let mid = r.path[4 * (n - 1) + 2];
+        let c = generate(seed, ChunkKey::of(mid), &r);
+        let (kind, level) = c.pool_at(mid).expect("water where the road crosses");
+        assert_eq!(kind, Pool::Water);
+        assert!(c.height(mid) < level - 2.0, "deep enough to swim");
+        for (p, _, c) in leg_samples(seed, &r, n) {
+            if c.pool_at(p).is_some() {
+                assert!(river.across(p) < RIVER_HALF + RIVER_BANK, "water off the river at {p:?}");
+            }
+        }
+        for k in r.rivers.keys() {
+            assert_eq!(r.legs[*k], Theme::River, "leg {k}");
+        }
+    }
+
+    #[test]
+    fn each_leg_breeds_its_own_beasts_and_guardian() {
+        for theme in Theme::ALL.into_iter().filter(|t| *t != Theme::Grassland) {
+            let (seed, r, n) = leg_of(theme);
+            let (guardian, kin) = Species::guardian_of(theme);
+            let mut map = Map::new(seed);
+            let lair = r.lair(n).expect("lair");
+            let spawns = map.ensure(ChunkKey::of(lair)).spawns.clone();
+            assert!(
+                spawns.iter().any(|s| matches!(s, Spawn::Guardian { species, .. } if *species == guardian)),
+                "{theme:?}'s town is guarded by a {guardian:?}"
+            );
+            let mut seen = BTreeSet::new();
+            for (_, _, c) in leg_samples(seed, &r, n).iter().step_by(HEIGHT_SIDE * HEIGHT_SIDE) {
+                for s in &c.spawns {
+                    if let Spawn::Pack { species, at, .. } = s {
+                        seen.insert(*species);
+                        if theme == Theme::River && *species == Species::Crocodile {
+                            assert_eq!(c.pool_at(*at).map(|p| p.0), Some(Pool::Water), "a crocodile starts in the water");
+                        }
+                    }
+                }
+            }
+            assert!(seen.contains(&kin), "{theme:?} breeds {kin:?}: {seen:?}");
+            let strays = [Species::Deer, Species::Fox, Species::Stag];
+            if theme.cave() {
+                assert!(seen.iter().all(|s| !strays.contains(s)), "{theme:?}: {seen:?}");
+            }
+        }
     }
 
     #[test]

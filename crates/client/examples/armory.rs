@@ -127,6 +127,7 @@ fn hero(i: usize, kit: Kit, pose: Pose) -> Figure {
         color: class_color(class),
         pose,
         outfit: Outfit::Peasant,
+        scale: 1.0,
     }
 }
 

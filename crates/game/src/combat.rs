@@ -127,7 +127,7 @@ impl Room {
     }
 
     fn drop_beast_loot(&mut self, species: Species, level: u8, at: Vec2) {
-        let guardian = species == Species::Guardian;
+        let guardian = species.is_guardian();
         if self.rng.chance(0.7) || guardian {
             let mult = if guardian { 25 } else { 1 };
             let n = u32::from(level) * (2 + self.rng.below(5) as u32) * mult;
@@ -142,18 +142,25 @@ impl Room {
             };
             self.drop_loot(at, Goods::Potion(p));
         }
-        if species != Species::Fox && self.rng.chance(0.4) {
-            let m = if self.rng.chance(0.6) {
-                Material::Hide
-            } else {
-                Material::Bone
+        if species != Species::Fox && species != Species::Spiderling && self.rng.chance(0.4) {
+            // Beasts leave hide and bone; what is built of lava or ice
+            // leaves the metal it is made of.
+            let m = match species {
+                Species::LavaGuardian | Species::LavaTitan => {
+                    if self.rng.chance(0.6) { Material::RedCopper } else { Material::BlackIron }
+                }
+                Species::IceSoldier | Species::IceKnight => {
+                    if self.rng.chance(0.6) { Material::ColdCopper } else { Material::DarkCrystal }
+                }
+                _ if self.rng.chance(0.6) => Material::Hide,
+                _ => Material::Bone,
             };
             self.drop_loot(at, Goods::Material(m, 1));
         }
         let chance = match species {
-            Species::Guardian => 1.0,
-            Species::DireWolf => 0.35,
-            Species::Stag => 0.15,
+            s if s.is_guardian() => 1.0,
+            Species::DireWolf | Species::GiantSpider | Species::LavaGuardian => 0.35,
+            Species::Stag | Species::SnowLeopard | Species::IceSoldier | Species::Crocodile => 0.15,
             _ => 0.08,
         };
         if self.rng.chance(chance) {

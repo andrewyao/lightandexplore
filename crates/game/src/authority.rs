@@ -1310,9 +1310,10 @@ impl Room {
         }
     }
 
-    /// Walks, climbs, and drops every hero; a long fall costs health.
+    /// Walks, climbs, and drops every hero; a long fall costs health, and
+    /// so does wading in lava.
     fn move_heroes(&mut self) {
-        use crate::physics::{FALL_HURT, Motion, SAFE_FALL, step};
+        use crate::physics::{FALL_HURT, LAVA_BURN, Motion, SAFE_FALL, standing_in, step};
         let map = self.map.as_ref().expect("checked in tick");
         let now = self.now;
         for a in self.actors.values_mut() {
@@ -1329,10 +1330,14 @@ impl Room {
             }
             let (body, landed) = step(a.body, &a.input, motion, map);
             a.body = body;
-            let Some(fell) = landed.filter(|h| *h > SAFE_FALL) else {
-                continue;
+            let burnt = standing_in(map, body) == Some(crate::world::Pool::Lava) && now.is_multiple_of(TICK_HZ / 2);
+            let fell = landed.filter(|h| *h > SAFE_FALL);
+            let hurt = match (fell, burnt) {
+                (Some(fell), _) => (fell - SAFE_FALL) * FALL_HURT,
+                (None, true) => LAVA_BURN / 2.0,
+                (None, false) => continue,
             };
-            let amount = ((fell - SAFE_FALL) * FALL_HURT * a.max_hp() as f32).round().max(1.0) as u32;
+            let amount = (hurt * a.max_hp() as f32).round().max(1.0) as u32;
             a.hp = a.hp.saturating_sub(amount);
             a.hurt_at = now;
             a.pulse |= flag::HURT;
@@ -1594,18 +1599,17 @@ impl Room {
                             ids.push(self.spawn_beast(species, level, at, k, None));
                         }
                     }
-                    crate::world::Spawn::Guardian { town, level, at } => {
+                    crate::world::Spawn::Guardian {
+                        species,
+                        town,
+                        level,
+                        at,
+                    } => {
                         if !self.map().slain.contains(&town) {
-                            ids.push(self.spawn_beast(
-                                crate::beast::Species::Guardian,
-                                level,
-                                at,
-                                k,
-                                Some(town),
-                            ));
+                            ids.push(self.spawn_beast(species, level, at, k, Some(town)));
                             for _ in 0..2 {
                                 ids.push(self.spawn_beast(
-                                    crate::beast::Species::Wolf,
+                                    species.escort(),
                                     level.saturating_sub(1).max(1),
                                     at,
                                     k,

@@ -275,7 +275,7 @@ pub fn minimap(view: &ViewState<'_>) -> Option<Minimap> {
         let p = to(a.body.pos);
         let p = (p.0.clamp(-1.0, 1.0), p.1.clamp(-1.0, 1.0));
         let kind = match a.look {
-            Look::Beast(game::beast::Species::Guardian) => BlipKind::Guardian,
+            Look::Beast(s) if s.is_guardian() => BlipKind::Guardian,
             Look::Beast(_) => BlipKind::Beast,
             Look::Hero { .. } if party.contains(&a.id) || view.roster.iter().any(|m| m.id == a.id) => BlipKind::Ally,
             Look::Hero { .. } => BlipKind::Bot,
@@ -384,7 +384,7 @@ fn engaged<'v>(view: &'v ViewState<'_>) -> Option<&'v ActorState> {
     let me = view.me?;
     view.others
         .iter()
-        .filter(|a| matches!(a.look, Look::Beast(game::beast::Species::Guardian)) && !a.downed())
+        .filter(|a| matches!(a.look, Look::Beast(s) if s.is_guardian()) && !a.downed())
         .min_by(|a, b| {
             let da = a.body.pos.distance(me.body.pos);
             da.total_cmp(&b.body.pos.distance(me.body.pos))

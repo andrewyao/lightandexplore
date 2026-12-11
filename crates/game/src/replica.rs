@@ -450,5 +450,6 @@ fn lerp(a: Body, b: Body, t: f32) -> Body {
         yaw: a.yaw + turn * t,
         z: a.z + (b.z - a.z) * t,
         vz: b.vz,
+        glide: b.glide,
     }
 }

@@ -87,6 +87,21 @@ impl Offscreen {
         self.renderer.set_terrain(&self.device, id, terrain);
     }
 
+    /// See `Renderer::load_pack`.
+    pub fn load_pack(&mut self, bytes: &[u8]) -> Result<Vec<crate::figure::Character>, crate::figure::BadAsset> {
+        self.renderer.load_pack(&self.device, &self.queue, bytes)
+    }
+
+    /// See `Renderer::drop_pack`.
+    pub fn drop_pack(&mut self, characters: &[crate::figure::Character]) {
+        self.renderer.drop_pack(&self.device, characters);
+    }
+
+    /// See `Renderer::bodies`.
+    pub fn bodies(&self) -> usize {
+        self.renderer.bodies()
+    }
+
     /// See `Renderer::drop_terrain`.
     pub fn drop_terrain(&mut self, id: u64) {
         self.renderer.drop_terrain(id);

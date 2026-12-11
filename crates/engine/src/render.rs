@@ -156,14 +156,15 @@ pub struct Renderer {
     model_instances: wgpu::Buffer,
     model_staging: Vec<GpuInstance>,
     /// Each character's mesh per outfit in `Outfit::ALL` order, and its
-    /// texture, in `Character::ALL` order.
-    characters: Vec<(Dressed, wgpu::TextureView)>,
+    /// texture, in `Character::ALL` order: `None` while a packed body is
+    /// not loaded.
+    characters: Vec<Option<(Dressed, wgpu::TextureView)>>,
     albedo_sampler: wgpu::Sampler,
     /// Every figure's `Skeleton`, `skeleton_stride` apart.
     skeletons: wgpu::Buffer,
     skeleton_layout: wgpu::BindGroupLayout,
-    /// The skeletons with each character's texture.
-    skeleton_groups: Vec<wgpu::BindGroup>,
+    /// The skeletons with each loaded character's texture.
+    skeleton_groups: Vec<Option<wgpu::BindGroup>>,
     skeleton_stride: u64,
     fan: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -636,23 +637,8 @@ impl Renderer {
             let data = mesh::build(shape);
             Mesh::new(device, &data.vertices, &data.indices)
         });
-        let characters: Vec<(Dressed, wgpu::TextureView)> = Character::ALL
-            .iter()
-            .map(|&c| {
-                let body = figure::body(c);
-                let upload = |o: Outfit| {
-                    let m = body.mesh(o);
-                    Mesh::new(device, &m.vertices, &m.indices)
-                };
-                let own = Outfit::ALL.map(|o| body.wears(o).then(|| upload(o)));
-                let dressed = Outfit::ALL.map(|o| {
-                    own[body.drawn(o) as usize]
-                        .clone()
-                        .expect("a body wears the outfit it is drawn in")
-                });
-                (dressed, albedo_view(device, queue, &body.albedo))
-            })
-            .collect();
+        let characters: Vec<Option<(Dressed, wgpu::TextureView)>> =
+            Character::ALL.iter().map(|&c| dress(device, queue, c)).collect();
         let lib = model::library();
         let library = Mesh::new32(device, &lib.vertices, &lib.indices);
         let library_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -793,6 +779,47 @@ impl Renderer {
     }
 
     /// Takes away the land `set_terrain` laid down as `id`.
+    /// Loads a pack of bodies (see `figure::load_pack`) onto the GPU and
+    /// says which they are.
+    pub fn load_pack(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bytes: &[u8],
+    ) -> Result<Vec<Character>, figure::BadAsset> {
+        let loaded = figure::load_pack(bytes)?;
+        for &c in &loaded {
+            self.characters[c as usize] = dress(device, queue, c);
+        }
+        self.regroup(device);
+        Ok(loaded)
+    }
+
+    /// Frees packed bodies from the GPU and from memory. Figures wearing
+    /// them are not drawn until they load again.
+    pub fn drop_pack(&mut self, device: &wgpu::Device, characters: &[Character]) {
+        figure::drop_pack(characters);
+        for &c in characters {
+            self.characters[c as usize] = None;
+        }
+        self.regroup(device);
+    }
+
+    /// How many bodies are on the GPU.
+    pub fn bodies(&self) -> usize {
+        self.characters.iter().flatten().count()
+    }
+
+    fn regroup(&mut self, device: &wgpu::Device) {
+        self.skeleton_groups = skeleton_groups(
+            device,
+            &self.skeleton_layout,
+            &self.skeletons,
+            &self.characters,
+            &self.albedo_sampler,
+        );
+    }
+
     pub fn drop_terrain(&mut self, id: u64) {
         self.terrain.remove(&id);
     }
@@ -926,8 +953,13 @@ impl Renderer {
             .collect();
         upload(device, queue, &mut self.wedges, "wedges", &wedges);
         self.figures.clear();
-        self.figures
-            .extend(scene.figures.iter().filter(|f| !f.hidden_by_fog(&cut)));
+        let characters = &self.characters;
+        self.figures.extend(
+            scene
+                .figures
+                .iter()
+                .filter(|f| !f.hidden_by_fog(&cut) && characters[f.character as usize].is_some()),
+        );
         self.upload_skeletons(device, queue);
 
         if self
@@ -1139,10 +1171,13 @@ impl Renderer {
                 return;
             };
             let c = f.character as usize;
-            let mesh = &self.characters[c].0[f.outfit as usize];
+            let (Some((dressed, _)), Some(group)) = (&self.characters[c], &self.skeleton_groups[c]) else {
+                continue;
+            };
+            let mesh = &dressed[f.outfit as usize];
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
-            pass.set_bind_group(2, &self.skeleton_groups[c], &[offset]);
+            pass.set_bind_group(2, group, &[offset]);
             pass.draw_indexed(0..mesh.count, 0, 0..1);
         }
     }
@@ -1196,13 +1231,14 @@ fn skeleton_groups(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
-    characters: &[(Dressed, wgpu::TextureView)],
+    characters: &[Option<(Dressed, wgpu::TextureView)>],
     sampler: &wgpu::Sampler,
-) -> Vec<wgpu::BindGroup> {
+) -> Vec<Option<wgpu::BindGroup>> {
     characters
         .iter()
-        .map(|(_, albedo)| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
+        .map(|c| {
+            let (_, albedo) = c.as_ref()?;
+            Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("skeletons"),
                 layout,
                 entries: &[
@@ -1223,9 +1259,27 @@ fn skeleton_groups(
                         resource: wgpu::BindingResource::Sampler(sampler),
                     },
                 ],
-            })
+            }))
         })
         .collect()
+}
+
+/// `c`'s meshes in each outfit and its texture on the GPU, if its body is
+/// loaded.
+fn dress(device: &wgpu::Device, queue: &wgpu::Queue, c: Character) -> Option<(Dressed, wgpu::TextureView)> {
+    let family = figure::family(c)?;
+    let body = family.body(c);
+    let upload = |o: Outfit| {
+        let m = body.mesh(o);
+        Mesh::new(device, &m.vertices, &m.indices)
+    };
+    let own = Outfit::ALL.map(|o| body.wears(o).then(|| upload(o)));
+    let dressed = Outfit::ALL.map(|o| {
+        own[body.drawn(o) as usize]
+            .clone()
+            .expect("a body wears the outfit it is drawn in")
+    });
+    Some((dressed, albedo_view(device, queue, &body.albedo)))
 }
 
 /// `image` with its mips, as an sRGB texture.

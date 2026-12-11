@@ -32,6 +32,9 @@ pub struct Body {
     /// Rising speed, metres per second; 0 on the ground.
     #[serde(deserialize_with = "finite")]
     pub vz: f32,
+    /// Way on, metres per second, while sliding on skis or ice or flying
+    /// off either; zero underfoot anywhere else.
+    pub glide: Vec2,
 }
 
 /// One tick of a player's intent.

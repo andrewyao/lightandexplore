@@ -13,7 +13,7 @@ use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, 
 use game::beast::Species;
 use game::item::{Base, Grade, Potion, ShotLook};
 use game::stats::Class;
-use game::world::{Biome, Chunk, ChunkKey, HEIGHT_SIDE, HEIGHT_STEP, Map, PropKind, ROAD_WIDTH};
+use game::world::{Biome, Chunk, ChunkKey, Theme, HEIGHT_SIDE, HEIGHT_STEP, Map, PropKind, ROAD_WIDTH};
 use game::{ActorState, Body, Event, FlightView, Look, LootKind, LootView, Vec2, ViewState, flag};
 use glam::{Mat3, Mat4, Quat, Vec3};
 
@@ -113,28 +113,52 @@ impl Hour {
     }
 }
 
-pub fn environment(biome: Biome) -> Environment {
-    HOUR.light(biome_environment(biome))
+/// How a chunk of `theme`'s leg, growing `biome`, is lit.
+pub fn environment(theme: Theme, biome: Biome) -> Environment {
+    let env = HOUR.light(land_environment(theme, biome));
+    if !theme.cave() {
+        return env;
+    }
+    // Under a gorge's walls the evening sky is a dim band, and what light
+    // there is falls from straight above, and from the cave's own glow.
+    let (sky, sun_color, haze) = match theme {
+        Theme::LavaCave => ([0.3, 0.11, 0.06], [1.0, 0.6, 0.4], [1.0, 0.35, 0.1, 0.35]),
+        Theme::IceCave => ([0.32, 0.46, 0.6], [0.8, 0.9, 1.05], [0.6, 0.8, 1.0, 0.3]),
+        _ => ([0.17, 0.14, 0.22], [0.75, 0.68, 0.85], [0.4, 0.3, 0.5, 0.3]),
+    };
+    Environment {
+        sky,
+        sun: Vec3::new(0.15, 1.0, 0.25),
+        sun_color,
+        haze,
+        ..env
+    }
 }
 
-fn biome_environment(biome: Biome) -> Environment {
+fn land_environment(theme: Theme, biome: Biome) -> Environment {
     let base = Environment::default();
-    let (sky, ground, fog) = match biome {
-        Biome::Meadow => ([0.6, 0.78, 0.95], [0.36, 0.52, 0.24], [40.0, 115.0]),
-        Biome::Forest => ([0.55, 0.7, 0.8], [0.22, 0.36, 0.17], [30.0, 100.0]),
-        Biome::Hills => ([0.66, 0.76, 0.86], [0.46, 0.47, 0.32], [45.0, 120.0]),
-        Biome::Marsh => ([0.55, 0.62, 0.6], [0.27, 0.35, 0.24], [22.0, 85.0]),
-        Biome::Snow => ([0.8, 0.85, 0.93], [0.86, 0.88, 0.92], [28.0, 95.0]),
+    let (sky, ground, fog, ground_material) = match theme {
+        Theme::Grassland | Theme::SnowPeak => {
+            let (sky, ground, fog) = match biome {
+                Biome::Meadow => ([0.6, 0.78, 0.95], [0.36, 0.52, 0.24], [40.0, 115.0]),
+                Biome::Forest => ([0.55, 0.7, 0.8], [0.22, 0.36, 0.17], [30.0, 100.0]),
+                Biome::Hills => ([0.66, 0.76, 0.86], [0.46, 0.47, 0.32], [45.0, 120.0]),
+                Biome::Marsh => ([0.55, 0.62, 0.6], [0.27, 0.35, 0.24], [22.0, 85.0]),
+                Biome::Snow => ([0.8, 0.85, 0.93], [0.86, 0.88, 0.92], [28.0, 95.0]),
+            };
+            let m = if biome == Biome::Snow { Material::Plain } else { Material::Grass };
+            (sky, ground, fog, m)
+        }
+        Theme::SpiderCave => ([0.17, 0.14, 0.22], [0.36, 0.32, 0.34], [20.0, 80.0], Material::Stone),
+        Theme::LavaCave => ([0.3, 0.11, 0.06], [0.3, 0.2, 0.17], [20.0, 80.0], Material::Stone),
+        Theme::IceCave => ([0.32, 0.46, 0.6], [0.74, 0.86, 0.96], [22.0, 85.0], Material::Plain),
+        Theme::River => ([0.58, 0.76, 0.9], [0.28, 0.48, 0.26], [35.0, 110.0], Material::Grass),
     };
     Environment {
         sky,
         ground,
         fog,
-        ground_material: if biome == Biome::Snow {
-            Material::Plain
-        } else {
-            Material::Grass
-        },
+        ground_material,
         ..base
     }
 }
@@ -180,6 +204,23 @@ fn rod(a: Vec3, b: Vec3, across: [f32; 2], color: [f32; 3], material: Material) 
     .with_material(material)
 }
 
+/// A flat board from `a` to `b`, `across` wide and thick, level from side
+/// to side however steeply it climbs.
+fn plank(a: Vec3, b: Vec3, across: [f32; 2], color: [f32; 3], material: Material) -> Instance {
+    let d = b - a;
+    let dir = d.normalize_or(Vec3::Z);
+    let turn = Quat::from_rotation_y(dir.x.atan2(dir.z)) * Quat::from_rotation_x(-dir.y.clamp(-1.0, 1.0).asin());
+    Instance {
+        model: Mat4::from_scale_rotation_translation(
+            Vec3::new(across[0], across[1], d.length().max(1e-4)),
+            turn,
+            (a + b) / 2.0,
+        ),
+        ..Instance::new(Shape::Box, Vec3::ZERO, Vec3::ONE, 0.0, color)
+    }
+    .with_material(material)
+}
+
 /// A cylinder from `a` to `b`, `width` across.
 fn along(a: Vec3, b: Vec3, width: f32, color: [f32; 3], material: Material) -> Instance {
     let d = b - a;
@@ -198,8 +239,8 @@ fn shape(shape: Shape, at: Vec3, size: Vec3, yaw: f32, color: [f32; 3], m: Mater
     Instance::new(shape, at, size, yaw, color).with_material(m)
 }
 
-fn biome_tile(b: Biome) -> [f32; 3] {
-    environment(b).ground
+fn land_tile(c: &Chunk) -> [f32; 3] {
+    environment(c.theme, c.biome).ground
 }
 
 /// The id a chunk's land goes by on the GPU.
@@ -226,7 +267,7 @@ fn chunk_land(map: &Map, c: &Chunk) -> Terrain {
         step: HEIGHT_STEP,
         side: HEIGHT_SIDE,
         heights,
-        color: biome_tile(c.biome),
+        color: land_tile(c),
     }
 }
 
@@ -253,6 +294,18 @@ fn clip(a: Vec2, b: Vec2, bounds: game::Aabb2) -> Option<(f32, f32)> {
 struct ChunkArt {
     instances: Vec<Instance>,
     models: Vec<Placed>,
+    /// What glows enough to light what is near it.
+    lights: Vec<PointLight>,
+}
+
+/// A cave's own colours: its spires' rock, how they are finished, and its
+/// crystals' glow.
+fn cave_colors(theme: Theme) -> ([f32; 3], Material, [f32; 3]) {
+    match theme {
+        Theme::LavaCave => ([0.16, 0.1, 0.09], Material::Ember, [1.0, 0.42, 0.08]),
+        Theme::IceCave => ([0.7, 0.86, 1.0], Material::Water, [0.4, 0.85, 1.0]),
+        _ => ([0.3, 0.27, 0.29], Material::Stone, [0.72, 0.35, 1.0]),
+    }
 }
 
 fn chunk_art(c: &Chunk) -> ChunkArt {
@@ -262,14 +315,36 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
     let ground = |p: Vec2| Vec3::new(p.x, c.height(p), p.y);
     let bounds = c.key.bounds();
     let lift = Vec3::Y * 0.03;
+    if let Some((pool, level)) = c.pool {
+        // One sheet over the whole chunk: the land hides it wherever it
+        // stands above the surface.
+        let (color, material) = match pool {
+            game::world::Pool::Water => ([0.16, 0.34, 0.42], Material::Water),
+            game::world::Pool::Lava => ([1.0, 0.36, 0.06], Material::Glow),
+        };
+        let o = c.key.center();
+        art.instances.push(shape(
+            Shape::Box,
+            Vec3::new(o.x, level - 0.05, o.y),
+            Vec3::new(game::world::CHUNK, 0.1, game::world::CHUNK),
+            0.0,
+            color,
+            material,
+        ));
+    }
     let road = [0.52, 0.42, 0.3];
     for r in &c.roads {
         // In pieces a height step long, so the road follows the land.
         let Some((t0, t1)) = clip(r.a, r.b, bounds) else { continue };
         let pieces = (r.a.distance(r.b) * (t1 - t0) / HEIGHT_STEP).ceil().max(1.0) as usize;
-        let at = |i: usize| ground(r.a.lerp(r.b, t0 + (t1 - t0) * i as f32 / pieces as f32)) + lift;
+        let flat = |i: usize| r.a.lerp(r.b, t0 + (t1 - t0) * i as f32 / pieces as f32);
+        let at = |i: usize| ground(flat(i)) + lift;
         for i in 0..pieces {
-            art.instances.push(rod(at(i), at(i + 1), [ROAD_WIDTH, 0.02], road, Material::Concrete));
+            // The road stops at a river's bank.
+            if c.pool_at(flat(i)).is_some() || c.pool_at(flat(i + 1)).is_some() {
+                continue;
+            }
+            art.instances.push(plank(at(i), at(i + 1), [ROAD_WIDTH, 0.02], road, Material::Concrete));
         }
         if bounds.contains(r.a) {
             art.instances.push(shape(
@@ -475,6 +550,55 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                         [0.9, 0.88, 0.8],
                         Material::Plain,
                     ));
+                }
+            }
+            PropKind::Spire => {
+                let (rock, finish, _) = cave_colors(c.theme);
+                art.instances.push(shape(
+                    Shape::Cone,
+                    at + Vec3::Y * (1.6 * s.y),
+                    Vec3::new(1.1 * s.x, 3.2 * s.y, 1.1 * s.x),
+                    p.yaw,
+                    rock,
+                    finish,
+                ));
+            }
+            PropKind::Crystal(v) => {
+                let (_, _, glow) = cave_colors(c.theme);
+                let shards = 3 + usize::from(v % 3);
+                for i in 0..shards {
+                    let a = p.yaw + i as f32 * 2.4;
+                    let h = s.y * (0.9 + 0.35 * ((i * 7 + usize::from(v)) % 4) as f32);
+                    let foot = at + engine::facing(a) * (0.25 * s.x) * (i.min(1) as f32);
+                    let lean = engine::facing(a) * (0.35 * h) * (i.min(1) as f32);
+                    art.instances.push(along(foot, foot + lean + Vec3::Y * h, 0.28 * s.x, glow, Material::Glow));
+                }
+                art.lights.push(PointLight {
+                    pos: at + Vec3::Y * 1.2,
+                    radius: 9.0,
+                    color: glow,
+                    intensity: 2.0,
+                });
+            }
+            PropKind::Web => {
+                let silk = [0.86, 0.86, 0.9];
+                let mid = at + Vec3::Y * 1.4 * s.y;
+                let r = 1.3 * s.x;
+                let across = Quat::from_rotation_y(p.yaw);
+                let spoke = |i: usize, k: f32| mid + across * (Vec3::new((i as f32 * 0.785).cos(), (i as f32 * 0.785).sin(), 0.0) * r * k);
+                for i in 0..8 {
+                    art.instances.push(along(mid, spoke(i, 1.0), 0.02, silk, Material::Plain));
+                    for k in [0.35, 0.65, 0.95] {
+                        art.instances.push(along(spoke(i, k), spoke(i + 1, k), 0.015, silk, Material::Plain));
+                    }
+                }
+            }
+            PropKind::Reed => {
+                for i in 0..5 {
+                    let a = p.yaw + i as f32 * 1.3;
+                    let foot = at + engine::facing(a) * (0.2 + 0.08 * i as f32);
+                    let tip = foot + engine::facing(a) * 0.15 + Vec3::Y * (1.1 + 0.15 * i as f32) * s.y;
+                    art.instances.push(along(foot, tip, 0.05, [0.42, 0.5, 0.22], Material::Foliage));
                 }
             }
             // Drawn each frame: they change.
@@ -1114,6 +1238,64 @@ fn arrow(nock: Vec3, dir: Vec3) -> [Instance; 4] {
     ]
 }
 
+/// Whether `a` guards a town's road.
+fn guards(a: &ActorState) -> bool {
+    matches!(a.look, Look::Beast(s) if s.is_guardian())
+}
+
+/// What ice and lava are built of: their colour, and whether it glows.
+fn construct(s: Species) -> Option<([f32; 3], bool)> {
+    match s {
+        Species::IceSoldier | Species::IceKnight => Some(([0.6, 0.85, 1.0], false)),
+        Species::LavaGuardian | Species::LavaTitan => Some(([1.0, 0.36, 0.06], true)),
+        _ => None,
+    }
+}
+
+/// A beast no figure fits, in shapes: a spider's body and eight walking
+/// legs, or a crocodile low along its length. `phase` is its walk cycle.
+fn creature(s: Species, feet: Vec3, yaw: f32, phase: f32, out: &mut Vec<Instance>) {
+    let k = s.spec().height;
+    let turn = Quat::from_rotation_y(yaw);
+    let at = |x: f32, y: f32, z: f32| feet + turn * Vec3::new(x, y, z) * k;
+    match s {
+        Species::GiantSpider | Species::Spiderling | Species::BroodMother => {
+            let shell = [0.13, 0.1, 0.12];
+            out.push(shape(Shape::Blob, at(0.0, 0.62, -0.45), Vec3::new(1.0, 0.8, 1.2) * k, yaw, shell, Material::Plain));
+            out.push(shape(Shape::Blob, at(0.0, 0.55, 0.25), Vec3::new(0.6, 0.5, 0.6) * k, yaw, shell, Material::Plain));
+            for x in [-0.12, 0.12] {
+                out.push(shape(Shape::Sphere, at(x, 0.65, 0.52), Vec3::splat(0.08 * k), 0.0, [1.0, 0.15, 0.1], Material::Glow));
+            }
+            for side in [-1.0f32, 1.0] {
+                for i in 0..4 {
+                    let swing = (phase * std::f32::consts::TAU + i as f32 * 1.6 + side.max(0.0) * 3.1).sin() * 0.25;
+                    let z = 0.45 - i as f32 * 0.3;
+                    let hip = at(side * 0.2, 0.55, z * 0.5);
+                    let knee = at(side * 0.75, 1.0, z + swing * 0.5);
+                    let foot = at(side * 1.15, 0.0, z * 1.2 + swing);
+                    out.push(along(hip, knee, 0.09 * k, shell, Material::Plain));
+                    out.push(along(knee, foot, 0.07 * k, shell, Material::Plain));
+                }
+            }
+        }
+        _ => {
+            // A crocodile: snout, body, and tail along its length, and four
+            // short legs paddling.
+            let hide = [0.24, 0.33, 0.17];
+            out.push(along(at(0.0, 0.35, -2.6), at(0.0, 0.35, 0.6), 0.85 * k, hide, Material::Plain));
+            out.push(along(at(0.0, 0.3, 0.6), at(0.0, 0.25, 1.8), 0.42 * k, hide, Material::Plain));
+            out.push(shape(Shape::Cone, at(0.0, 0.3, -3.4), Vec3::new(0.4, 1.6, 0.25) * k, yaw, hide, Material::Plain));
+            for x in [-0.1, 0.1] {
+                out.push(shape(Shape::Sphere, at(x, 0.55, 0.75), Vec3::splat(0.09 * k), 0.0, [0.95, 0.85, 0.2], Material::Glow));
+            }
+            for (x, z) in [(-1.0f32, 0.3), (1.0, 0.3), (-1.0, -1.6), (1.0, -1.6)] {
+                let swing = (phase * std::f32::consts::TAU + x * 1.5 + z).sin() * 0.25;
+                out.push(along(at(x * 0.35, 0.35, z), at(x * 0.7, 0.0, z + swing), 0.18 * k, hide, Material::Plain));
+            }
+        }
+    }
+}
+
 /// How tall an actor stands, for its health bar.
 fn height(look: Look) -> f32 {
     match look {
@@ -1123,6 +1305,7 @@ fn height(look: Look) -> f32 {
         Look::Beast(Species::Deer) => 1.8,
         Look::Beast(Species::Stag) => 2.3,
         Look::Beast(Species::Guardian) => 2.8,
+        Look::Beast(s) => s.spec().height + 0.4,
         Look::Turret => 1.4,
     }
 }
@@ -1130,13 +1313,13 @@ fn height(look: Look) -> f32 {
 /// A health bar over `a`, turned to face the camera at `cam_yaw`.
 fn bar(a: &ActorState, ally: bool, cam_yaw: f32, out: &mut Vec<Instance>) {
     let top = feet(a.body) + Vec3::Y * (height(a.look) + 0.25);
-    let w = if matches!(a.look, Look::Beast(Species::Guardian)) { 2.0 } else { 1.0 };
+    let w = if guards(a) { 2.0 } else { 1.0 };
     let frac = f32::from(a.hp.min(100)) / 100.0;
     let side = Quat::from_rotation_y(cam_yaw) * Vec3::X;
     out.push(shape(Shape::Box, top, Vec3::new(w + 0.06, 0.12, 0.02), cam_yaw, [0.05, 0.05, 0.05], Material::Plain));
     let fill = if ally {
         [0.2, 0.95, 0.35]
-    } else if matches!(a.look, Look::Beast(Species::Guardian)) {
+    } else if guards(a) {
         [1.0, 0.65, 0.1]
     } else {
         [0.95, 0.18, 0.12]
@@ -1275,6 +1458,7 @@ impl Painter {
             let art = self.art.entry(c.key).or_insert_with(|| chunk_art(c));
             self.instances.extend_from_slice(&art.instances);
             self.models.extend_from_slice(&art.models);
+            self.lights.extend_from_slice(&art.lights);
             live_props(view.map, c, view.opened, now_s, &mut self.instances);
         }
 
@@ -1286,7 +1470,16 @@ impl Painter {
                 Some(ch) => {
                     let (color, outfit) = match a.look {
                         Look::Hero { class, .. } => (class_color(class), class_outfit(class)),
-                        _ => ([0.5, 0.5, 0.5], Outfit::Bare),
+                        Look::Beast(s) => match construct(s) {
+                            Some((color, glows)) => {
+                                if glows {
+                                    self.lights.push(PointLight { pos: feet + Vec3::Y * 1.2, radius: 6.0, color, intensity: 2.5 });
+                                }
+                                (color, if glows { Outfit::Smith } else { Outfit::Guard })
+                            }
+                            None => ([0.5, 0.5, 0.5], Outfit::Bare),
+                        },
+                        Look::Turret => ([0.5, 0.5, 0.5], Outfit::Bare),
                     };
                     let f = Figure {
                         character: ch,
@@ -1295,11 +1488,22 @@ impl Painter {
                         yaw: a.body.yaw,
                         color,
                         pose: gaits.pose(a.id),
+                        scale: gait::scale(a.look),
                     };
                     if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {
                         self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.hold(a.id), &mut self.instances));
                     }
                     self.figures.push(f);
+                }
+                None if a.is_beast() => {
+                    let Look::Beast(s) = a.look else { continue };
+                    // In water a crocodile lies with only its back and eyes
+                    // over the surface.
+                    let feet = match view.map.pool_at(a.body.pos) {
+                        Some((game::world::Pool::Water, level)) => Vec3::new(feet.x, level - 0.45 * s.spec().height, feet.z),
+                        _ => feet,
+                    };
+                    creature(s, feet, a.body.yaw, gaits.pose(a.id).phase, &mut self.instances);
                 }
                 None => {
                     // A turret: a post with a gun that turns.
@@ -1311,7 +1515,7 @@ impl Painter {
                     self.instances.push(shape(Shape::Sphere, feet + Vec3::Y * 1.05, Vec3::splat(0.25), 0.0, [0.4, 0.8, 1.0], Material::Glow));
                 }
             }
-            if matches!(a.look, Look::Beast(Species::Guardian)) {
+            if guards(a) {
                 self.wedges.push(Wedge {
                     center: feet + Vec3::Y * 0.05,
                     yaw: 0.0,
@@ -1341,7 +1545,7 @@ impl Painter {
                     color: [0.3, 0.9, 0.5, 0.3],
                 });
             }
-            let show_bar = a.hp < 100 || matches!(a.look, Look::Beast(Species::Guardian)) || party.contains(&a.id);
+            let show_bar = a.hp < 100 || guards(a) || party.contains(&a.id);
             if show_bar && !a.downed() && view.me.is_none_or(|m| m.id != a.id) {
                 bar(a, ally, cam_yaw, &mut self.instances);
             }
@@ -1367,11 +1571,10 @@ impl Painter {
             });
         }
 
-        let biome = view
+        let target = view
             .map
             .get(here)
-            .map_or(Biome::Meadow, |c| c.biome);
-        let target = environment(biome);
+            .map_or(environment(Theme::Grassland, Biome::Meadow), |c| environment(c.theme, c.biome));
         let env = match self.env {
             Some(prev) => ease_env(prev, target, 0.03),
             None => target,
@@ -1456,6 +1659,8 @@ mod tests {
                 assert_eq!(m.at.y, land, "{:?} stands on the land", m.model);
             }
             for i in art.instances.iter().filter(|i| i.material == Material::Concrete) {
+                let side = i.model.x_axis.truncate();
+                assert!(side.y.abs() < 1e-3 * side.length(), "a road plank rolls: {side}");
                 let mid = i.model.w_axis.truncate();
                 let land = map.height(Vec2::new(mid.x, mid.z)).expect("built");
                 assert!((mid.y - land - 0.03).abs() < 0.05, "road at {mid} over land at {land}");
@@ -1514,6 +1719,7 @@ mod tests {
             yaw: 0.0,
             color: [1.0; 3],
             pose: figure::Pose::default(),
+            scale: 1.0,
         };
         let light = |w: Option<(Base, Grade)>| held(&hero, w, 0, false, Hold::READY, &mut Vec::new());
         assert!(light(Some((Base::Sword, Grade::Fine))).is_none());
@@ -1534,6 +1740,7 @@ mod tests {
                 yaw,
                 color: [1.0; 3],
                 pose: figure::Pose::default(),
+                scale: 1.0,
             };
             let chest = Vec3::from(figure::joint(&hero, Joint::Chest).expect("a chest").translation);
             let right = Vec3::from(figure::joint(&hero, Joint::RightHand).expect("a hand").translation);

@@ -20,7 +20,7 @@ use engine::figure::{Character, Figure, Outfit, Pose};
 use engine::{Environment, Instance, Offscreen, SceneDraw, View, Wedge, write_png};
 use game::item::{Base, Grade, Material, Potion};
 use game::stats::Class;
-use game::world::Biome;
+use game::world::{Biome, Theme};
 use game::{Body, LootKind};
 use glam::{Mat4, Vec3};
 
@@ -88,6 +88,7 @@ fn hero() -> Figure {
         color: class_color(Class::Fighter),
         pose: Pose::default(),
         outfit: Outfit::Peasant,
+        scale: 1.0,
     }
 }
 
@@ -157,7 +158,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stage = Stage {
         close: Offscreen::new(TILE)?,
         window: Offscreen::new(WINDOW)?,
-        env: environment(Biome::Meadow),
+        env: environment(Theme::Grassland, Biome::Meadow),
     };
     let goods: Vec<LootKind> = [LootKind::Gold]
         .into_iter()

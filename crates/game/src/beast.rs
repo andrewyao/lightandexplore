@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::physics::Gait;
+use crate::world::Theme;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Species {
@@ -12,8 +13,49 @@ pub enum Species {
     Deer,
     /// A pack leader, bigger and meaner than a wolf.
     DireWolf,
-    /// Guards the road into a town. Slay it to open the gate.
+    /// Guards the road into a grassland town. Slay it to open the gate.
     Guardian,
+    /// Stalks a snow peak's slopes.
+    SnowLeopard,
+    /// Guards a snow peak's town.
+    GreatLeopard,
+    /// Waits in a spider cave's webs.
+    GiantSpider,
+    /// Swarms out of a spider cave's webs.
+    Spiderling,
+    /// Guards a spider cave's town.
+    BroodMother,
+    /// Molten rock that walks, and walks through lava.
+    LavaGuardian,
+    /// Guards a lava cave's town.
+    LavaTitan,
+    /// A soldier built of ice.
+    IceSoldier,
+    /// Guards an ice cave's town.
+    IceKnight,
+    /// Lurks in a river, fast in the water.
+    Crocodile,
+    /// Guards a river's town.
+    GreatCroc,
+}
+
+/// A beast's numbers, written once per kind.
+#[allow(clippy::too_many_arguments)]
+const fn spec(hp: u32, attack: u32, defense: u32, speed: f32, aggro: f32, reach: f32, every: f32, xp: u32, height: f32, radius: f32, gait: Gait) -> Spec {
+    Spec {
+        hp,
+        attack,
+        defense,
+        speed,
+        aggro,
+        reach,
+        every,
+        xp,
+        timid: false,
+        radius,
+        height,
+        gait,
+    }
 }
 
 /// One species' numbers at level 1.
@@ -127,7 +169,54 @@ impl Species {
                 gait: Gait::Walk,
                 radius: 0.9,
             },
+            //                                   hp atk def speed aggro reach every  xp  tall radius
+            Species::SnowLeopard => spec(40, 9, 2, 6.8, 16.0, 1.8, 0.9, 16, 1.0, 0.5, Gait::Walk),
+            Species::GreatLeopard => spec(300, 15, 7, 7.0, 18.0, 2.4, 0.9, 150, 1.6, 0.8, Gait::Walk),
+            Species::GiantSpider => spec(45, 8, 4, 5.0, 14.0, 1.9, 1.2, 15, 1.1, 0.8, Gait::Walk),
+            Species::Spiderling => spec(12, 4, 0, 6.0, 12.0, 1.2, 0.7, 4, 0.4, 0.3, Gait::Walk),
+            Species::BroodMother => spec(340, 15, 8, 4.8, 16.0, 2.8, 1.2, 160, 2.2, 1.4, Gait::Walk),
+            Species::LavaGuardian => spec(80, 13, 8, 3.8, 12.0, 2.2, 1.6, 26, 2.4, 0.7, Gait::Lava),
+            Species::LavaTitan => spec(420, 19, 11, 4.2, 16.0, 3.0, 1.5, 180, 3.6, 1.2, Gait::Lava),
+            Species::IceSoldier => spec(55, 10, 6, 4.8, 15.0, 2.0, 1.2, 18, 1.9, 0.45, Gait::Walk),
+            Species::IceKnight => spec(360, 17, 10, 5.0, 16.0, 2.6, 1.2, 170, 2.6, 0.7, Gait::Walk),
+            Species::Crocodile => spec(60, 12, 5, 6.0, 12.0, 2.0, 1.4, 20, 0.7, 0.8, Gait::Swim),
+            Species::GreatCroc => spec(380, 18, 9, 6.0, 16.0, 2.8, 1.3, 170, 1.1, 1.3, Gait::Swim),
         }
+    }
+
+    /// What guards the town at the end of a `theme` leg, and the two
+    /// that keep it company.
+    pub fn guardian_of(theme: Theme) -> (Species, Species) {
+        match theme {
+            Theme::Grassland => (Species::Guardian, Species::Wolf),
+            Theme::SnowPeak => (Species::GreatLeopard, Species::SnowLeopard),
+            Theme::SpiderCave => (Species::BroodMother, Species::GiantSpider),
+            Theme::LavaCave => (Species::LavaTitan, Species::LavaGuardian),
+            Theme::IceCave => (Species::IceKnight, Species::IceSoldier),
+            Theme::River => (Species::GreatCroc, Species::Crocodile),
+        }
+    }
+
+    /// What keeps a guardian company: its leg's own beasts.
+    pub fn escort(self) -> Species {
+        Theme::ALL
+            .into_iter()
+            .map(Species::guardian_of)
+            .find(|(g, _)| *g == self)
+            .map_or(Species::Wolf, |(_, e)| e)
+    }
+
+    /// Whether it guards a town's road, its fall opening the gate.
+    pub fn is_guardian(self) -> bool {
+        matches!(
+            self,
+            Species::Guardian
+                | Species::GreatLeopard
+                | Species::BroodMother
+                | Species::LavaTitan
+                | Species::IceKnight
+                | Species::GreatCroc
+        )
     }
 
     pub fn name(self) -> &'static str {
@@ -138,6 +227,17 @@ impl Species {
             Species::Deer => "Deer 鹿",
             Species::DireWolf => "Dire Wolf 恶狼",
             Species::Guardian => "Guardian 守关兽",
+            Species::SnowLeopard => "Snow Leopard 雪豹",
+            Species::GreatLeopard => "Great Leopard 雪豹王",
+            Species::GiantSpider => "Giant Spider 巨蛛",
+            Species::Spiderling => "Spiderling 幼蛛",
+            Species::BroodMother => "Brood Mother 蛛后",
+            Species::LavaGuardian => "Lava Guardian 熔岩卫士",
+            Species::LavaTitan => "Lava Titan 熔岩巨人",
+            Species::IceSoldier => "Ice Soldier 冰兵",
+            Species::IceKnight => "Ice Knight 冰骑士",
+            Species::Crocodile => "Crocodile 鳄鱼",
+            Species::GreatCroc => "Great Croc 鳄王",
         }
     }
 

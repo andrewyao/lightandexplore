@@ -42,7 +42,8 @@
 //! own rest as the clip turns it from the clips' rest, and moving it as far,
 //! scaled by how long its bone is next to the clips'.
 
-use std::sync::LazyLock;
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock, RwLock};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
@@ -54,7 +55,7 @@ use crate::draw::FogCut;
 pub const JOINTS: usize = 65;
 
 /// Which body a figure wears.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Character {
     Man,
     Woman,
@@ -62,17 +63,27 @@ pub enum Character {
     Stag,
     Fox,
     Wolf,
+    /// From a pack, there only while a spider cave is near.
+    Spider,
 }
 
 impl Character {
-    pub const ALL: [Character; 6] = [
+    pub const ALL: [Character; 7] = [
         Character::Man,
         Character::Woman,
         Character::Deer,
         Character::Stag,
         Character::Fox,
         Character::Wolf,
+        Character::Spider,
     ];
+    /// The bodies that come in packs, loaded and dropped as they are needed.
+    pub const PACKED: [Character; 1] = [Character::Spider];
+
+    /// The packed body a pack names `name`.
+    fn packed(name: &str) -> Option<Character> {
+        Character::PACKED.into_iter().find(|c| format!("{c:?}") == name)
+    }
     /// The bodies on the people's shared skeleton.
     pub const HUMANS: [Character; 2] = [Character::Man, Character::Woman];
     /// The animals, in `assets/beasts.bin` order.
@@ -141,16 +152,18 @@ pub struct Figure {
     /// own.
     pub color: [f32; 3],
     pub pose: Pose,
+    /// Its size, as a multiple of the size its body was made.
+    pub scale: f32,
 }
 
-/// No part of any figure, in any pose, lies farther than this from its
-/// feet.
+/// No part of any figure the size its body was made, in any pose, lies
+/// farther than this from its feet.
 pub const FIGURE_REACH: f32 = 2.5;
 
 impl Figure {
     /// Whether fog hides it and its shadow.
     pub fn hidden_by_fog(&self, cut: &FogCut) -> bool {
-        cut.hides(self.feet, FIGURE_REACH)
+        cut.hides(self.feet, FIGURE_REACH * self.scale.max(1.0))
     }
 }
 
@@ -367,7 +380,7 @@ pub enum Joint {
 /// Where `joint` of `figure` is in the world, and how it is turned, if
 /// its body has one: an animal has no hands.
 pub fn joint(figure: &Figure, joint: Joint) -> Option<Affine3A> {
-    let f = family(figure.character);
+    let f = family(figure.character)?;
     let j = match (joint, f.rig) {
         (Joint::Head, _) => f.head?,
         (Joint::LeftHand, Some(rig)) => rig.left.hand,
@@ -382,7 +395,7 @@ pub fn joint(figure: &Figure, joint: Joint) -> Option<Affine3A> {
 /// Takes `figure` standing upright to where its `Pose::fallen` puts it, so
 /// what it carries can fall with it.
 pub fn toppled(figure: &Figure) -> Affine3A {
-    family(figure.character).toppled(figure)
+    family(figure.character).map_or(Affine3A::IDENTITY, |f| f.toppled(figure))
 }
 
 /// How far the chest turns at full draw, side-on to the shot: negative
@@ -406,8 +419,11 @@ const BOW_NOCK: f32 = 0.054;
 
 /// How many stride cycles cover a metre for `character` at `speed`, so the
 /// planted foot keeps pace with the ground.
+/// A body not loaded takes one cycle a metre.
 pub fn cycles_per_metre(character: Character, speed: f32) -> f32 {
-    let f = family(character);
+    let Some(f) = family(character) else {
+        return 1.0;
+    };
     let body = f.body(character);
     let w = f.ground(body, speed);
     let moving: f32 = LOCOMOTION.iter().map(|&c| w[c as usize]).sum();
@@ -627,41 +643,89 @@ pub(crate) struct Figures {
 const ASSET: &[u8] = include_bytes!(env!("LIGHTSEEK_FIGURES"));
 const BEAST_ASSET: &[u8] = include_bytes!("../assets/beasts.bin");
 
-static FIGURES: LazyLock<Figures> = LazyLock::new(|| {
-    Figures::parse(ASSET)
-        .expect("the embedded asset parses: `the_embedded_figures_parse` checks it")
+static FIGURES: LazyLock<Arc<Figures>> = LazyLock::new(|| {
+    Arc::new(
+        Figures::parse(ASSET)
+            .expect("the embedded asset parses: `the_embedded_figures_parse` checks it"),
+    )
 });
 
-static BEASTS: LazyLock<Vec<Figures>> = LazyLock::new(|| {
+static BEASTS: LazyLock<Vec<Arc<Figures>>> = LazyLock::new(|| {
     Figures::parse_beasts(BEAST_ASSET)
         .expect("the embedded animals parse: `the_embedded_animals_parse` checks it")
+        .into_iter()
+        .map(Arc::new)
+        .collect()
 });
 
+/// The packed bodies loaded now.
+static PACKED: RwLock<BTreeMap<Character, Arc<Figures>>> = RwLock::new(BTreeMap::new());
+
+#[cfg(test)]
 pub(crate) fn figures() -> &'static Figures {
     &FIGURES
 }
 
-/// The skeleton, clips, and bodies `character` is one of.
-fn family(character: Character) -> &'static Figures {
-    match Character::BEASTS.iter().position(|&b| b == character) {
-        Some(i) => &BEASTS[i],
-        None => figures(),
+/// The skeleton, clips, and bodies `character` is one of, if it is loaded:
+/// people and the embedded animals always are.
+pub(crate) fn family(character: Character) -> Option<Arc<Figures>> {
+    if let Some(i) = Character::BEASTS.iter().position(|&b| b == character) {
+        return Some(BEASTS[i].clone());
+    }
+    if Character::HUMANS.contains(&character) {
+        return Some(FIGURES.clone());
+    }
+    PACKED.read().ok()?.get(&character).cloned()
+}
+
+/// Whether `character`'s body is here to draw.
+pub fn loaded(character: Character) -> bool {
+    family(character).is_some()
+}
+
+/// Reads a pack baked by `examples/bake_figures.rs --pack` and makes its
+/// bodies drawable, returning which they are: "LSPK", a u8 count, then per
+/// body its name as a `Character` spells it (u8 length, then the bytes),
+/// a u32 length, and an LSFG file of its own skeleton, clips, and body.
+pub(crate) fn load_pack(bytes: &[u8]) -> Result<Vec<Character>, BadAsset> {
+    let mut r = Reader::new(bytes);
+    if r.take(4)? != b"LSPK" {
+        return Err(BadAsset::Magic);
+    }
+    let count = usize::from(r.u8()?);
+    let mut families = Vec::with_capacity(count);
+    for _ in 0..count {
+        let name = r.name()?;
+        let c = Character::packed(&name).ok_or(BadAsset::Unknown(name))?;
+        let n = r.u32()?;
+        families.push((c, Arc::new(Figures::parse_family(r.take(n)?, BEAST_CLIP_NAMES, &[c], false)?)));
+    }
+    let mut packed = PACKED.write().map_err(|_| BadAsset::Truncated)?;
+    let loaded = families.iter().map(|(c, _)| *c).collect();
+    packed.extend(families);
+    Ok(loaded)
+}
+
+/// Forgets packed bodies, freeing what they hold.
+pub(crate) fn drop_pack(characters: &[Character]) {
+    if let Ok(mut packed) = PACKED.write() {
+        for c in characters {
+            packed.remove(c);
+        }
     }
 }
 
-/// `character`'s mesh and texture.
-pub(crate) fn body(character: Character) -> &'static Body {
-    family(character).body(character)
-}
-
-/// Each bone's transform from the bind pose to where `figure` puts it.
+/// Each bone's transform from the bind pose to where `figure` puts it;
+/// a body not loaded has none to move.
 pub(crate) fn palette(figure: &Figure) -> [Affine3A; JOINTS] {
-    family(figure.character).palette(figure)
+    family(figure.character).map_or([Affine3A::IDENTITY; JOINTS], |f| f.palette(figure))
 }
 
-/// Why `assets/figures.bin` could not be read.
+/// Why `assets/figures.bin`, or a pack, could not be read.
 #[derive(Debug, PartialEq)]
-pub(crate) enum BadAsset {
+pub enum BadAsset {
+    /// A pack names a body the game has no place for.
+    Unknown(String),
     Truncated,
     Magic,
     Joints(usize),
@@ -1023,6 +1087,7 @@ impl Figures {
                     yaw: 0.0,
                     color: [0.0; 3],
                     pose,
+                    scale: 1.0,
                 })
             })
             .map(|p| p.y)
@@ -1067,6 +1132,13 @@ impl Figures {
             return Affine3A::IDENTITY;
         }
         let body = self.body(figure.character);
+        if figure.character == Character::Spider {
+            // A spider crumples where it stands, its legs splayed flat.
+            let flat = Vec3::new(1.0, 1.0 - 0.7 * fallen, 1.0);
+            return Affine3A::from_translation(figure.feet)
+                * Affine3A::from_scale(flat)
+                * Affine3A::from_translation(-figure.feet);
+        }
         let angle = fallen * std::f32::consts::FRAC_PI_2;
         // +Z is ahead, +X its left: a person tips back, an animal rolls.
         let tip = if self.rig.is_some() {
@@ -1075,7 +1147,7 @@ impl Figures {
             Quat::from_rotation_z(angle)
         };
         let turn = Quat::from_rotation_y(figure.yaw);
-        Affine3A::from_translation(figure.feet + Vec3::Y * body.lie * fallen)
+        Affine3A::from_translation(figure.feet + Vec3::Y * (body.lie * figure.scale * fallen))
             * Affine3A::from_quat(turn * tip * turn.inverse())
             * Affine3A::from_translation(-figure.feet)
     }
@@ -1298,9 +1370,10 @@ impl Figures {
     fn world(&self, figure: &Figure) -> [Affine3A; JOINTS] {
         let body = self.body(figure.character);
         let place = self.toppled(figure)
-            * Affine3A::from_rotation_translation(
+            * Affine3A::from_scale_rotation_translation(
+                Vec3::splat(figure.scale),
                 Quat::from_rotation_y(figure.yaw),
-                figure.feet + Vec3::Y * body.lift * figure.pose.air.clamp(0.0, 1.0),
+                figure.feet + Vec3::Y * (body.lift * figure.scale * figure.pose.air.clamp(0.0, 1.0)),
             );
         self.posed(&self.locals(body, figure.pose), place)
     }
@@ -1398,6 +1471,7 @@ mod tests {
             yaw,
             color: BLUE,
             pose,
+            scale: 1.0,
         }
     }
 
@@ -1410,7 +1484,7 @@ mod tests {
     fn worn(c: Character) -> impl Iterator<Item = Outfit> {
         Outfit::ALL
             .into_iter()
-            .filter(move |&o| family(c).body(c).wears(o))
+            .filter(move |&o| family(c).expect("embedded").body(c).wears(o))
     }
 
     fn joint_index(name: &str) -> usize {
@@ -1479,6 +1553,7 @@ mod tests {
 
     #[test]
     fn every_figure_lies_within_its_reach_of_its_feet() {
+        load_packs();
         let feet = Vec3::new(1.0, 2.0, -3.0);
         let mut farthest: f32 = 0.0;
         for c in Character::ALL {
@@ -1497,7 +1572,7 @@ mod tests {
                             outfit,
                             ..figure(c, feet, yaw, pose)
                         };
-                        for p in family(c).skin(&f) {
+                        for p in family(c).expect("embedded").skin(&f) {
                             farthest = farthest.max(p.distance(feet));
                         }
                     }
@@ -1678,7 +1753,8 @@ mod tests {
             assert!(std::ptr::eq(b.mesh(Outfit::Guard), b.mesh(Outfit::Bare)));
         }
         for c in Character::BEASTS {
-            let b = family(c).body(c);
+            let f = family(c).expect("embedded");
+            let b = f.body(c);
             assert!(!b.wears(Outfit::Peasant));
             assert!(std::ptr::eq(b.mesh(Outfit::Peasant), b.mesh(Outfit::Bare)));
         }
@@ -2114,7 +2190,7 @@ mod tests {
 
     /// Every vertex of an animal where the GPU would put it.
     fn beast_skin(f: &Figure) -> Vec<Vec3> {
-        family(f.character).skin(f).collect()
+        family(f.character).expect("embedded").skin(f).collect()
     }
 
     /// How tall each animal is baked to stand, in metres.
@@ -2144,8 +2220,21 @@ mod tests {
         assert_eq!(foreign.unwrap_err(), BadAsset::Truncated);
     }
 
+    /// Every pack in `assets/packs`, so the bodies in them are tested
+    /// with the rest. Nothing in these tests drops one.
+    fn load_packs() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/packs");
+        let mut packed = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            packed.extend(load_pack(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap());
+        }
+        packed.sort();
+        assert_eq!(packed, Character::PACKED, "every packed body has a pack");
+    }
+
     #[test]
     fn a_fallen_figure_lies_on_the_ground_by_its_feet() {
+        load_packs();
         let feet = Vec3::new(1.0, 2.0, -3.0);
         for c in Character::ALL {
             for yaw in [0.0, 1.0, -2.5] {
@@ -2172,7 +2261,9 @@ mod tests {
                 let flat = Vec3::new(head.x, 0.0, head.z);
                 let back = flat.dot(facing(yaw));
                 let side = flat.dot(Vec3::Y.cross(facing(yaw)));
-                if c.has_hands() {
+                if c == Character::Spider {
+                    assert!(flat.length() < 0.3, "{c:?} yaw {yaw}: crumples where it stood, not {flat}");
+                } else if c.has_hands() {
                     assert!(
                         back < -0.5 * tall,
                         "{c:?} yaw {yaw}: head {back} ahead, on its back"
@@ -2213,7 +2304,7 @@ mod tests {
     #[test]
     fn an_animal_walks_and_gallops_on_the_ground_and_covers_it() {
         for c in Character::BEASTS {
-            let f = family(c);
+            let f = family(c).expect("embedded");
             for (clip, speed) in [(Clip::Walk, 1.0), (Clip::Sprint, 4.0)] {
                 let lows: Vec<f32> = phases()
                     .map(|phase| {

@@ -1338,3 +1338,39 @@ fn a_leap_draught_jumps_higher_for_a_while_and_the_replica_knows() {
     let after = hop(&mut m);
     assert!(after < 1.5 * plain, "the draught wore off: {after} m");
 }
+
+#[test]
+fn lava_burns_a_hero_who_wades_in_and_the_road_beside_it_does_not() {
+    let mut room = Room::new(6);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let route = room.map().route.clone();
+    let n = route.legs.iter().position(|t| *t == crate::world::Theme::LavaCave).expect("a lava leg");
+    let mid = route.path[4 * (n - 1) + 2];
+    let map = room.map.as_mut().expect("map");
+    let mut lava = None;
+    for k in ChunkKey::of(mid).around(1) {
+        let c = map.ensure(k).clone();
+        lava = lava.or_else(|| {
+            (0..32 * 32)
+                .map(|i| k.origin() + Vec2::new((i % 32) as f32, (i / 32) as f32))
+                .find(|p| c.pool_at(*p).is_some_and(|(pool, _)| pool == crate::world::Pool::Lava))
+        });
+    }
+    let lava = lava.expect("lava beside the road");
+    let full = room.actors[&a].max_hp();
+    // Alone: the lava guardians would muddle the count.
+    let alone = |room: &mut Room| {
+        for _ in 0..2 * TICK_HZ {
+            room.actors.retain(|_, x| x.beast().is_none());
+            room.tick();
+        }
+    };
+    room.place(a, mid);
+    alone(&mut room);
+    assert_eq!(room.actors[&a].hp, full, "the road is safe");
+    room.place(a, lava);
+    alone(&mut room);
+    let lost = full - room.actors[&a].hp;
+    let want = (crate::physics::LAVA_BURN * 2.0 * full as f32) as u32;
+    assert!(lost + 2 >= want && lost <= want + 4, "lost {lost} of {full}, want about {want}");
+}
