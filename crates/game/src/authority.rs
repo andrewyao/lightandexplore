@@ -1653,6 +1653,7 @@ impl Room {
                     } => {
                         let home = (k, i as u8);
                         if !self.taken.contains(&home) {
+                            let level = self.helper_level(level, at);
                             ids.push(self.spawn_bot(class, level, at, name, female, Some(home)));
                         }
                     }
@@ -1661,6 +1662,20 @@ impl Room {
             }
             self.awake.insert(k, ids);
         }
+    }
+
+    /// A town helper stands at the level of the nearest human hero, less the
+    /// jitter the world gave it; a wanderer keeps the world's level.
+    fn helper_level(&self, world: u8, at: Vec2) -> u8 {
+        let Some(town) = self.map().route.town_at(at) else {
+            return world;
+        };
+        let jitter = crate::world::town_level(usize::from(town)).saturating_sub(world);
+        self.actors
+            .values()
+            .filter_map(|a| Some((a.body.pos.distance(at), a.hero().filter(|h| h.human)?.level)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(world, |(_, human)| human.saturating_sub(jitter).clamp(1, MAX_LEVEL))
     }
 
     fn spawn_beast(

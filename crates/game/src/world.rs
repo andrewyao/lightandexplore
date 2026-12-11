@@ -678,6 +678,11 @@ impl Route {
     }
 }
 
+/// The level of town `n`'s helpers before their jitter.
+pub fn town_level(n: usize) -> u8 {
+    (1 + 2 * n).min(usize::from(crate::stats::MAX_LEVEL)) as u8
+}
+
 /// Each leg's theme: the start and the first leg are grassland, no theme
 /// comes twice running, and the harsh caves wait for `Theme::HARSH_FROM`.
 fn legs(seed: u64) -> Vec<Theme> {
@@ -1138,7 +1143,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
                 let a = trng.range(0.0, std::f32::consts::TAU);
                 spawns.push(Spawn::Hero {
                     class,
-                    level: (1 + 2 * n as u8).saturating_sub(trng.below(2) as u8).max(1),
+                    level: town_level(n).saturating_sub(trng.below(2) as u8).max(1),
                     at: t + facing(a) * trng.range(4.0, 9.0),
                     name: ((n as u16).wrapping_mul(7).wrapping_add(i * 3)) % NAMES,
                     female: trng.chance(0.5),

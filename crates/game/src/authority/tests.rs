@@ -284,6 +284,72 @@ fn a_bot_hero_joins_for_its_fee_and_follows() {
     assert_eq!(save.companions.len(), 1);
 }
 
+fn town_helpers(room: &Room, town: u16) -> Vec<u8> {
+    room.actors
+        .values()
+        .filter(|x| x.hero().is_some_and(|h| !h.human && h.owner.is_none()))
+        .filter(|x| room.map().route.town_at(x.body.pos) == Some(town))
+        .map(Actor::level)
+        .collect()
+}
+
+#[test]
+fn a_seasoned_hero_finds_town_helpers_near_its_level() {
+    let mut room = Room::new(10);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.with_hero(a, |h| h.level = 12);
+    ticks(&mut room, 2);
+    let levels = town_helpers(&room, 0);
+    assert_eq!(levels.len(), 3);
+    assert!(levels.iter().all(|l| (11..=12).contains(l)), "{levels:?}");
+}
+
+#[test]
+fn a_new_hero_finds_level_one_helpers_even_deep_down_the_road() {
+    let mut room = Room::new(10);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let town = room.map().route.towns[2];
+    room.place(a, town);
+    ticks(&mut room, 2);
+    let levels = town_helpers(&room, 2);
+    assert_eq!(levels.len(), 3);
+    assert!(levels.iter().all(|&l| l == 1), "{levels:?}");
+}
+
+#[test]
+fn a_wanderer_keeps_the_level_of_the_wild() {
+    let mut room = Room::new(10);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.with_hero(a, |h| h.level = 30);
+    let (at, level) = {
+        let map = room.map.as_mut().expect("map");
+        let mut found = None;
+        'outer: for r in 0..60 {
+            for k in ChunkKey::new(0, 0).around(r).into_iter().filter(|k| k.ring(ChunkKey::new(0, 0)) == r as u32) {
+                for s in map.ensure(k).spawns.clone() {
+                    if let crate::world::Spawn::Hero { level, at, .. } = s
+                        && map.route.town_at(at).is_none()
+                    {
+                        found = Some((at, level));
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        found.expect("a wanderer somewhere near")
+    };
+    room.place(a, at + Vec2::new(30.0, 0.0));
+    ticks(&mut room, 2);
+    let wanderer = room
+        .actors
+        .values()
+        .filter(|x| x.hero().is_some_and(|h| !h.human && h.owner.is_none()))
+        .min_by(|x, y| x.body.pos.distance(at).total_cmp(&y.body.pos.distance(at)))
+        .expect("the wanderer wakes");
+    assert!(wanderer.body.pos.distance(at) < 2.0);
+    assert_eq!(wanderer.level(), level);
+}
+
 #[test]
 fn a_tampered_save_starts_a_new_hero() {
     let mut room = Room::new(11);
