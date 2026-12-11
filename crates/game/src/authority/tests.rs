@@ -1374,3 +1374,41 @@ fn lava_burns_a_hero_who_wades_in_and_the_road_beside_it_does_not() {
     let want = (crate::physics::LAVA_BURN * 2.0 * full as f32) as u32;
     assert!(lost + 2 >= want && lost <= want + 4, "lost {lost} of {full}, want about {want}");
 }
+
+fn at_waystone(reached: u16) -> (Room, ActorId) {
+    let mut room = Room::new(31);
+    room.join(ConnId(1), &hello_from("Ann", WorldSave { seed: 77, reached }))
+        .expect("joins");
+    let a = room.host.expect("host");
+    room.place(a, room.map().route.towns[0]);
+    room.tick();
+    (room, a)
+}
+
+#[test]
+fn a_hero_travels_from_one_open_town_to_another_and_saves_there() {
+    let (mut room, a) = at_waystone(1);
+    act(&mut room, 1, Action::Travel(1));
+    let there = room.map().route.towns[1];
+    assert!(room.actors[&a].body.pos.distance(there) < 6.0);
+    ticks(&mut room, 2);
+    assert_eq!(room.actors[&a].hero().expect("hero").saved_town, 1);
+}
+
+#[test]
+fn the_waystone_does_not_reach_a_town_whose_gate_is_shut() {
+    let (mut room, a) = at_waystone(1);
+    let home = room.actors[&a].body.pos;
+    act(&mut room, 1, Action::Travel(2));
+    assert_eq!(room.actors[&a].body.pos, home);
+}
+
+#[test]
+fn a_hero_outside_every_town_cannot_travel() {
+    let (mut room, a) = at_waystone(1);
+    let far = Vec2::new(200.0, 200.0);
+    room.place(a, far);
+    room.tick();
+    act(&mut room, 1, Action::Travel(1));
+    assert_eq!(room.actors[&a].body.pos, far);
+}

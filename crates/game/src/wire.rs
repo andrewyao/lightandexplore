@@ -19,7 +19,7 @@ use crate::save::{CharacterSave, WorldSave};
 use crate::stats::{Attr, Class};
 use crate::world::{Chunk, ChunkKey};
 
-pub(crate) const VERSION: u8 = 4;
+pub(crate) const VERSION: u8 = 5;
 /// The largest frame a client may send. Saves are the biggest.
 pub const MAX_CLIENT_FRAME: usize = 64 * 1024;
 
@@ -104,6 +104,8 @@ pub enum Action {
     /// Take back the last equip, unequip, discard, sale, purchase, spent
     /// point, or health or blood draught, if nothing has changed since.
     Undo,
+    /// At a town's waystone: go to another town whose gate stands open.
+    Travel(u16),
 }
 
 #[derive(Debug, Serialize, Deserialize)]

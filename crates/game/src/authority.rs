@@ -694,6 +694,7 @@ impl Room {
             Action::Enhance(at) => self.enhance(id, at),
             Action::Join(who) => self.join_player(id, who),
             Action::Undo => self.undo(id),
+            Action::Travel(to) => self.travel(id, pos, to),
         }
     }
 
@@ -1132,9 +1133,6 @@ impl Room {
         let Some(h) = a.hero() else { return };
         let town = h.saved_town;
         let human = h.human;
-        let center = self.map().route.towns.get(usize::from(town)).copied().unwrap_or(Vec2::ZERO);
-        let angle = self.rng.range(0.0, std::f32::consts::TAU);
-        let pos = center + facing(angle) * self.rng.range(2.0, 5.0);
         let mut lost = 0;
         if let Some(a) = self.actors.get_mut(&who) {
             a.status = Status::Alive;
@@ -1147,20 +1145,48 @@ impl Room {
                 h.pack.gold -= lost;
             }
         }
-        self.place(who, pos);
+        let pos = self.bring_to_town(who, town);
         self.events.push((pos, Event::Respawned { who }));
         if human {
             self.note(who, format!("You wake in town {}. You lost {lost} gold.", town + 1));
-            // Companions come home with their player.
             for c in self.companions_of(who) {
                 if let Some(a) = self.actors.get_mut(&c) {
                     a.status = Status::Alive;
                     a.hp = a.max_hp();
                     a.blood = a.max_blood();
                 }
-                self.place(c, pos + Vec2::new(1.5, 0.0));
             }
         }
+    }
+
+    /// From an open town's waystone to another town whose gate stands open.
+    fn travel(&mut self, id: ActorId, pos: Vec2, to: u16) {
+        let Some(here) = self.in_town(pos) else {
+            return self.note(id, "Travel from a town's waystone.");
+        };
+        let map = self.map();
+        if usize::from(to) >= map.route.towns.len() || !map.gate_open(to) {
+            return self.note(id, format!("The road to town {} is still shut.", to + 1));
+        }
+        if to == here {
+            return;
+        }
+        let pos = self.bring_to_town(id, to);
+        self.events.push((pos, Event::Respawned { who: id }));
+        self.note(id, format!("You travel to town {}.", to + 1));
+    }
+
+    /// Stands `who` 2 to 5 meters round town `town`'s centre, its companions
+    /// beside it.
+    fn bring_to_town(&mut self, who: ActorId, town: u16) -> Vec2 {
+        let center = self.map().route.towns.get(usize::from(town)).copied().unwrap_or(Vec2::ZERO);
+        let angle = self.rng.range(0.0, std::f32::consts::TAU);
+        let pos = center + facing(angle) * self.rng.range(2.0, 5.0);
+        self.place(who, pos);
+        for c in self.companions_of(who) {
+            self.place(c, pos + Vec2::new(1.5, 0.0));
+        }
+        pos
     }
 
     pub(crate) fn drop_loot(&mut self, at: Vec2, goods: Goods) {

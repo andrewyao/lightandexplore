@@ -649,6 +649,7 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
             Panel::Party => view! { <PartyPanel sv ui/> }.into_any(),
             Panel::Shop => view! { <Shop sv ui/> }.into_any(),
             Panel::Forge => view! { <Forge sv ui/> }.into_any(),
+            Panel::Waystone => view! { <Waystone sv ui/> }.into_any(),
             Panel::Help => view! { <Help ui/> }.into_any(),
             Panel::Options => view! { <Options sv ui/> }.into_any(),
         }}
@@ -1020,6 +1021,33 @@ fn Shop(sv: Sv, ui: Ui) -> impl IntoView {
 }
 
 #[component]
+fn Waystone(sv: Sv, ui: Ui) -> impl IntoView {
+    let travel = move |to: u16| {
+        sv.with_value(|sh| sh.borrow().act(Action::Travel(to)));
+        ui.panel.set(Panel::None);
+    };
+    let stops = sv.with_value(|sh| {
+        sh.borrow()
+            .session
+            .replica()
+            .map(|r| ui::destinations(&r.view(now_ms())))
+            .unwrap_or_default()
+    });
+    view! {
+        <Pane ui title="Waystone".into()>
+            {stops.is_empty().then(|| view! { <p class="note">"No other town's gate stands open yet."</p> })}
+            {stops.into_iter().map(|(to, d)| view! {
+                <div class="row">
+                    <span class="label wide">{format!("Town {}", to + 1)}</span>
+                    <span class="note">{format!("{d:.0} m away")}</span>
+                    <button class="small" on:click=move |_| travel(to)>"Travel"</button>
+                </div>
+            }).collect_view()}
+        </Pane>
+    }
+}
+
+#[component]
 fn Forge(sv: Sv, ui: Ui) -> impl IntoView {
     let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
     let base = RwSignal::new(Base::Sword);
@@ -1167,9 +1195,9 @@ fn Help(ui: Ui) -> impl IntoView {
                 <li><b>"Click"</b>" attack. "<b>"1 2 3"</b>" skills, paid in blood, which refills over time."</li>
                 <li><b>"Z X C V"</b>" drink health, blood, revive, leap. A revive draught saves the nearest fallen ally; a leap draught makes you jump about three times as high for 30 s."</li>
                 <li><b>"U"</b>" undo your last equip, unequip, discard, sale, purchase, spent point, or health or blood draught, until anything else changes your gear or purse."</li>
-                <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, and wandering heroes who may join you."</li>
+                <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, waystones, and wandering heroes who may join you."</li>
                 <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"O"</b>" sound and music, "<b>"M"</b>" music on or off, "<b>"Esc"</b>" close."</li>
-                <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there."</li>
+                <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there, and its waystone takes you to any other town whose gate stands open."</li>
                 <li>"Fall and an ally can revive you within 20 s. Otherwise you wake in your last town, a little poorer."</li>
                 <li>"Mechanics mine ore and chop wood, then forge at a town anvil: heat, hammer, quench. Time each strike. Rare ore makes railguns and rocket launchers, and the anvil enhances any weapon up to +10."</li>
             </ul>

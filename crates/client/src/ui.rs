@@ -26,6 +26,7 @@ pub enum Interact {
     },
     Shop,
     Forge,
+    Waystone,
 }
 
 impl Interact {
@@ -35,6 +36,7 @@ impl Interact {
             Interact::Use { label, .. } => format!("F: {label}"),
             Interact::Shop => "F: trade with the merchant".into(),
             Interact::Forge => "F: forge at the anvil".into(),
+            Interact::Waystone => "F: travel from the waystone".into(),
         }
     }
 }
@@ -65,6 +67,7 @@ pub fn interaction(view: &ViewState<'_>) -> Option<Interact> {
             offer(a.body.pos.distance(pos), Interact::Recruit { id: a.id, label, fee });
         }
     }
+    let open_town = in_town(view).is_some();
     let here = ChunkKey::of(pos);
     for k in here.around(1) {
         let Some(c) = view.map.get(k) else { continue };
@@ -81,6 +84,7 @@ pub fn interaction(view: &ViewState<'_>) -> Option<Interact> {
                 PropKind::Shrine if !used => ("pray at the shrine".to_string(), None),
                 PropKind::Stall => (String::new(), Some(Interact::Shop)),
                 PropKind::Anvil => (String::new(), Some(Interact::Forge)),
+                PropKind::Waystone if open_town => (String::new(), Some(Interact::Waystone)),
                 _ => continue,
             };
             let action = kind.unwrap_or(Interact::Use {
@@ -106,6 +110,16 @@ pub fn in_town(view: &ViewState<'_>) -> Option<u16> {
         .min_by(|a, b| a.1.total_cmp(&b.1))?;
     let n = n as u16;
     (d <= TOWN_SAFE && view.map.gate_open(n)).then_some(n)
+}
+
+/// Every other open town a waystone reaches, with its distance from you.
+pub fn destinations(view: &ViewState<'_>) -> Vec<(u16, f32)> {
+    let Some(me) = view.me else { return Vec::new() };
+    let here = in_town(view);
+    (0..view.towns.len() as u16)
+        .filter(|&t| view.map.gate_open(t) && Some(t) != here)
+        .map(|t| (t, view.towns[usize::from(t)].distance(me.body.pos)))
+        .collect()
 }
 
 /// The next town along the road, its distance, and its bearing in radians.
@@ -555,6 +569,39 @@ mod tests {
         assert_eq!(found(one, &[spirit.clone(), spirit.clone()]), one);
         assert_eq!(found(&[], one), one);
         assert!(found(one, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_waystone_reaches_every_other_open_town() {
+        let mut map = game::world::Map::new(1);
+        map.slain.extend([1, 3]);
+        let towns = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(100.0, 0.0),
+            Vec2::new(200.0, 0.0),
+            Vec2::new(300.0, 0.0),
+        ];
+        let opened = BTreeSet::new();
+        let at = |x: f32| {
+            let view = ViewState {
+                you: ActorId(1),
+                host: None,
+                me: Some(crate::sound::tests::hero(1, x)),
+                others: Vec::new(),
+                flights: Vec::new(),
+                loot: &[],
+                map: &map,
+                towns: &towns,
+                roster: &[],
+                party: None,
+                sheet: None,
+                vitals: None,
+                opened: &opened,
+            };
+            destinations(&view)
+        };
+        assert_eq!(at(1.0), vec![(1, 99.0), (3, 299.0)]);
+        assert_eq!(at(101.0), vec![(0, 101.0), (3, 199.0)]);
     }
 
     #[test]

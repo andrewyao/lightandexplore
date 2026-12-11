@@ -56,6 +56,7 @@ pub enum Panel {
     Party,
     Shop,
     Forge,
+    Waystone,
     Help,
     Options,
 }
@@ -479,6 +480,7 @@ impl Play {
             Interact::Use { chunk, prop, .. } => self.act(Action::Use { chunk, prop }),
             Interact::Shop => self.ui.panel.set(Panel::Shop),
             Interact::Forge => self.ui.panel.set(Panel::Forge),
+            Interact::Waystone => self.ui.panel.set(Panel::Waystone),
         }
     }
 }
