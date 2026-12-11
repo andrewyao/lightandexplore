@@ -1241,6 +1241,29 @@ fn weapon_aura(tip: f32, glow: u8) -> Vec<Instance> {
     out
 }
 
+/// A wind fire wheel under each of `f`'s feet, spinning and burning, and
+/// the glow they throw.
+fn fire_wheels(f: &Figure, now_s: f32, out: &mut Vec<Instance>) -> Option<PointLight> {
+    if f.pose.fallen > 0.5 || f.pose.swim > 0.5 {
+        return None;
+    }
+    let ahead = engine::facing(f.yaw);
+    let right = ahead.cross(Vec3::Y);
+    let mut mid = Vec3::ZERO;
+    for foot in [Joint::LeftFoot, Joint::RightFoot] {
+        // Under the sole, a little behind the ankle so the wheel rolls
+        // beneath the whole foot.
+        let at = joint_at(f, foot) - Vec3::Y * ANKLE + ahead * 0.04;
+        mid += at / 2.0;
+        let frame = Mat4::from_cols(ahead.extend(0.0), Vec3::Y.extend(0.0), right.extend(0.0), at.extend(1.0));
+        out.extend(placed(frame, loot::fire_wheel(-now_s * 14.0, now_s)));
+    }
+    Some(PointLight { pos: mid + Vec3::Y * loot::WHEEL, radius: 4.0, color: [1.0, 0.5, 0.15], intensity: 1.8 })
+}
+
+/// How high a figure's foot joint stands over its sole.
+const ANKLE: f32 = 0.08;
+
 /// Where `j` of `f` is in the world.
 fn joint_at(f: &Figure, j: Joint) -> Vec3 {
     figure::joint(f, j).map_or(f.feet, |a| a.translation.into())
@@ -1676,6 +1699,9 @@ impl Painter {
                     };
                     if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {
                         self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.hold(a.id), &mut self.instances, &mut self.models));
+                    }
+                    if let Look::Hero { wheels: true, .. } = a.look {
+                        self.lights.extend(fire_wheels(&f, now_s + a.id.0 as f32, &mut self.instances));
                     }
                     if a.body.gliding {
                         wingsuit(&f, now_s + a.id.0 as f32, &mut self.veils, &mut self.instances);

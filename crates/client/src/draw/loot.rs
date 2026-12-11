@@ -80,6 +80,7 @@ fn item(base: Base, grade: Grade) -> Vec<Instance> {
         Base::ClimbingPicks => pair(|_| pick(), 0.14),
         Base::Boots => pair(|_| boot([0.36, 0.22, 0.12], Material::Fabric, false), 0.15),
         Base::Greaves => pair(|_| boot(STEEL, Material::Metal, true), 0.16),
+        Base::WindFireWheels => pair(|_| fire_wheel(0.3, 0.0), 0.16),
         Base::Ring => ring(gem),
         Base::Amulet => amulet(gem),
     }
@@ -258,6 +259,48 @@ fn boot(color: [f32; 3], m: Material, armoured: bool) -> Vec<Instance> {
     if armoured {
         parts.push(part(Shape::Cylinder, Vec3::new(0.0, 0.15, 0.0), Vec3::Y, Vec3::Z, Vec3::new(0.06, 0.2, 0.15), IRON, Material::Metal));
         parts.push(shape(Shape::Sphere, Vec3::new(0.0, 0.25, 0.0), Vec3::new(0.06, 0.07, 0.08), 0.0, STEEL, Material::Metal));
+    }
+    parts
+}
+
+/// How far across a wind fire wheel is, rim to rim.
+pub(super) const WHEEL: f32 = 0.3;
+const WHEEL_RED: [f32; 3] = [0.78, 0.16, 0.08];
+const FLAME: [f32; 3] = [1.0, 0.42, 0.08];
+const FLAME_CORE: [f32; 3] = [1.0, 0.82, 0.3];
+
+/// A wind fire wheel standing on the ground, rolling toward +X with its
+/// axle along Z: a gold rim round a red disc and spokes turned `spin`
+/// radians, flames licking up and back off the rim, swaying by `flicker`.
+pub(super) fn fire_wheel(spin: f32, flicker: f32) -> Vec<Instance> {
+    let r = WHEEL / 2.0;
+    let hub = Vec3::Y * r;
+    let round = |k: f32| Vec3::new(WHEEL * k, 0.06, WHEEL * k);
+    let rim = |a: f32, k: f32| hub + Vec3::new(a.cos(), a.sin(), 0.0) * (r * k);
+    let mut parts = vec![
+        part(Shape::Ring, hub, Vec3::X, Vec3::Z, round(1.0) + Vec3::Y * 0.3, GOLD, Material::Metal),
+        part(Shape::Ring, hub, Vec3::X, Vec3::Z, round(0.84) + Vec3::Y * 0.2, GOLD, Material::Metal),
+        part(Shape::Cylinder, hub, Vec3::X, Vec3::Z, round(0.84) * Vec3::new(1.0, 0.15, 1.0), WHEEL_RED, Material::Metal),
+        part(Shape::Cylinder, hub, Vec3::X, Vec3::Z, Vec3::new(0.06, 0.05, 0.06), GOLD, Material::Metal),
+    ];
+    for k in 0..4 {
+        let a = spin + k as f32 * FRAC_PI_2;
+        parts.push(rod(rim(a, 0.15), rim(a, 0.85), [0.014, 0.02], GOLD, Material::Metal));
+    }
+    // Flames stream off the rim's upper part, leaning back from the way
+    // it rolls.
+    for k in 0..5 {
+        let a = 0.5 + k as f32 * 0.55;
+        let sway = (flicker * 9.0 + k as f32 * 1.7).sin();
+        let tall = 0.08 + 0.025 * sway + 0.03 * a.sin();
+        let base = rim(a, 1.0);
+        let up = (Vec3::new(a.cos(), a.sin(), 0.0) + Vec3::new(-0.9, 0.8 + 0.15 * sway, 0.0)).normalize();
+        let lean = up.cross(Vec3::Z);
+        let tongue = |grow: f32, width: f32, color| {
+            part(Shape::Cone, base + up * (tall * grow / 2.0), lean, up, Vec3::new(width, tall * grow, width * 0.6), color, Material::Glow)
+        };
+        parts.push(tongue(1.0, 0.05, FLAME));
+        parts.push(tongue(0.55, 0.026, FLAME_CORE));
     }
     parts
 }

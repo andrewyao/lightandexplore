@@ -132,6 +132,114 @@ pub fn next_town(view: &ViewState<'_>) -> Option<(u16, f32, f32)> {
     Some((n as u16, d.length(), game::geom::yaw_toward(d)))
 }
 
+/// What to do next, in a line under the place. None while you are down,
+/// when the fallen screen says it.
+pub fn objective(view: &ViewState<'_>) -> Option<String> {
+    let me = view.me?;
+    if me.downed() {
+        return None;
+    }
+    if engaged(view).is_some() {
+        return Some("Defeat the road guardian to open the gate.".into());
+    }
+    let (n, _, _) = next_town(view)?;
+    let town = n + 1;
+    let robe = view.sheet.is_some_and(|s| s.pack.items.iter().any(|i| i.base == Base::FlyingRobe));
+    let short_of_cliff = view
+        .map
+        .route
+        .valleys
+        .get(&usize::from(n))
+        .is_some_and(|v| v.place(me.body.pos).0 < v.rims().0);
+    Some(if short_of_cliff && !robe {
+        format!("The road to town {town} runs off a cliff. Take a flying robe from the rack at its edge.")
+    } else if view.map.gate_open(n) {
+        format!("Follow the road to town {town}.")
+    } else {
+        format!("Follow the road to town {town} and defeat the guardian at its gate.")
+    })
+}
+
+/// A control the game shows until you have used it once.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Lesson {
+    Move,
+    Fight,
+    Heal,
+    Points,
+}
+
+/// How near a beast comes before the fight lesson shows.
+const FIGHT_NEAR: f32 = 15.0;
+
+impl Lesson {
+    pub const ALL: [Lesson; 4] = [Lesson::Move, Lesson::Fight, Lesson::Heal, Lesson::Points];
+
+    /// The keys to show, as caps.
+    pub fn keys(self) -> &'static [&'static str] {
+        match self {
+            Lesson::Move => &["W", "A", "S", "D"],
+            Lesson::Fight => &["Click", "1", "2", "3"],
+            Lesson::Heal => &["Z"],
+            Lesson::Points => &["I"],
+        }
+    }
+
+    /// What the keys do.
+    pub fn text(self) -> &'static str {
+        match self {
+            Lesson::Move => "move",
+            Lesson::Fight => "attack and skills",
+            Lesson::Heal => "drink a health potion",
+            Lesson::Points => "spend your attribute points",
+        }
+    }
+
+    /// Its name in storage.
+    pub fn name(self) -> &'static str {
+        match self {
+            Lesson::Move => "move",
+            Lesson::Fight => "fight",
+            Lesson::Heal => "heal",
+            Lesson::Points => "points",
+        }
+    }
+
+    /// The lesson pressing the key with this `KeyboardEvent.code` learns.
+    pub fn taught_by(code: &str) -> Option<Lesson> {
+        Some(match code {
+            "KeyW" | "KeyA" | "KeyS" | "KeyD" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" => Lesson::Move,
+            "Digit1" | "Digit2" | "Digit3" => Lesson::Fight,
+            "KeyZ" => Lesson::Heal,
+            "KeyI" | "KeyB" => Lesson::Points,
+            _ => return None,
+        })
+    }
+}
+
+/// The one lesson to show now, if any: moving first, then whatever the
+/// moment calls for, the most pressing first.
+pub fn lesson(view: &ViewState<'_>, learned: &[Lesson]) -> Option<Lesson> {
+    let me = view.me?;
+    let sheet = view.sheet?;
+    if me.downed() {
+        return None;
+    }
+    let low = view.vitals.is_some_and(|v| v.hp * 5 < v.max_hp * 2);
+    let beast_near = view.others.iter().any(|a| {
+        matches!(a.look, Look::Beast(_)) && !a.downed() && a.body.pos.distance(me.body.pos) <= FIGHT_NEAR
+    });
+    let due = |l: Lesson| match l {
+        Lesson::Move => true,
+        Lesson::Heal => low && sheet.pack.potions(game::item::Potion::Health) > 0,
+        Lesson::Fight => beast_near,
+        Lesson::Points => sheet.points > 0,
+    };
+    [Lesson::Move, Lesson::Heal, Lesson::Fight, Lesson::Points]
+        .into_iter()
+        .find(|l| !learned.contains(l) && due(*l))
+}
+
 /// One line per stat an item gives.
 pub fn item_lines(item: &Item) -> Vec<String> {
     item.stats()
@@ -606,6 +714,104 @@ mod tests {
         };
         assert_eq!(at(1.0), vec![(1, 99.0), (3, 299.0)]);
         assert_eq!(at(101.0), vec![(0, 101.0), (3, 199.0)]);
+    }
+
+    fn sheet(points: u16) -> game::Sheet {
+        game::Sheet {
+            class: Class::Fighter,
+            level: 1,
+            xp: 0,
+            xp_next: 1,
+            points,
+            base: Class::Fighter.base(),
+            derived: Default::default(),
+            gear: game::item::starter(Class::Fighter),
+            pack: Default::default(),
+            saved_town: 0,
+            undo: None,
+        }
+    }
+
+    /// Runs `f` on a view of a straight road east, towns every 100 m, you
+    /// at `x` among `others`.
+    fn on_road<R>(
+        x: f32,
+        others: Vec<ActorState>,
+        sheet: &game::Sheet,
+        vitals: Option<game::Vitals>,
+        map: impl FnOnce(&mut game::world::Map),
+        f: impl FnOnce(&ViewState<'_>) -> R,
+    ) -> R {
+        let mut m = game::world::Map::new(1);
+        m.route.valleys.clear();
+        map(&mut m);
+        let towns = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(200.0, 0.0)];
+        let opened = BTreeSet::new();
+        let view = ViewState {
+            you: ActorId(1),
+            host: None,
+            me: Some(crate::sound::tests::hero(1, x)),
+            others,
+            flights: Vec::new(),
+            loot: &[],
+            map: &m,
+            towns: &towns,
+            roster: &[],
+            party: None,
+            sheet: Some(sheet),
+            vitals,
+            opened: &opened,
+        };
+        f(&view)
+    }
+
+    #[test]
+    fn the_objective_follows_the_road_to_the_guardian_then_the_gate() {
+        let s = sheet(0);
+        let say = |x: f32, others: Vec<ActorState>, slain: bool| {
+            on_road(x, others, &s, None, |m| {
+                if slain {
+                    m.slain.insert(1);
+                }
+            }, objective)
+        };
+        let guardian = crate::sound::tests::beast(2, game::beast::Species::Guardian, 70.0);
+        assert_eq!(say(10.0, vec![], false).as_deref(), Some("Follow the road to town 2 and defeat the guardian at its gate."));
+        assert_eq!(say(60.0, vec![guardian], false).as_deref(), Some("Defeat the road guardian to open the gate."));
+        assert_eq!(say(60.0, vec![], true).as_deref(), Some("Follow the road to town 2."));
+    }
+
+    #[test]
+    fn the_objective_sends_you_for_a_robe_only_short_of_the_cliff_and_without_one() {
+        let valley = |m: &mut game::world::Map| {
+            m.route.valleys.insert(1, game::world::Valley { center: Vec2::new(50.0, 0.0), ahead: Vec2::new(1.0, 0.0), from: -50.0, to: 50.0 });
+        };
+        let bare = sheet(0);
+        let mut robed = sheet(0);
+        robed.pack.items.push(Item::plain(Base::FlyingRobe, 1));
+        let robe_line = "The road to town 2 runs off a cliff. Take a flying robe from the rack at its edge.";
+        assert_eq!(on_road(5.0, vec![], &bare, None, valley, objective).as_deref(), Some(robe_line));
+        assert_ne!(on_road(5.0, vec![], &robed, None, valley, objective).as_deref(), Some(robe_line));
+        assert_ne!(on_road(60.0, vec![], &bare, None, valley, objective).as_deref(), Some(robe_line));
+    }
+
+    #[test]
+    fn lessons_show_one_at_a_time_until_learned() {
+        let s = sheet(5);
+        let hurt = game::Vitals { hp: 30, max_hp: 100, ..Default::default() };
+        let wolf = crate::sound::tests::beast(2, game::beast::Species::Wolf, 10.0);
+        let show = |learned: &[Lesson], others: Vec<ActorState>, vitals| {
+            on_road(0.0, others, &s, vitals, |_| {}, |v| lesson(v, learned))
+        };
+        assert_eq!(show(&[], vec![], None), Some(Lesson::Move));
+        let moved = [Lesson::Move];
+        assert_eq!(show(&moved, vec![wolf], Some(hurt)), Some(Lesson::Heal));
+        assert_eq!(show(&moved, vec![wolf], None), Some(Lesson::Fight));
+        assert_eq!(show(&moved, vec![], None), Some(Lesson::Points));
+        assert_eq!(show(&Lesson::ALL, vec![wolf], Some(hurt)), None);
+        assert_eq!(Lesson::taught_by("ArrowLeft"), Some(Lesson::Move));
+        assert_eq!(Lesson::taught_by("KeyB"), Some(Lesson::Points));
+        assert_eq!(Lesson::taught_by("KeyF"), None);
     }
 
     #[test]

@@ -2156,7 +2156,7 @@ mod tests {
         };
         let mut glided = false;
         for _ in 0..60 * crate::TICK_HZ {
-            let (next, landed) = step(b, &input, Motion::hero(5.0, false, false, Some(1)), &map);
+            let (next, landed) = step(b, &input, Motion::hero(5.0, false, &crate::item::Equipment::default(), Some(1)), &map);
             b = next;
             glided |= b.gliding;
             if glided && landed.is_some() {

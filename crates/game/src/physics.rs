@@ -2,6 +2,7 @@
 //! the client's prediction.
 
 use crate::geom::{Footprint, Vec2, facing, right};
+use crate::item::Equipment;
 use crate::model::{Body, Input, TICK_HZ};
 use crate::world::{Footing, Map, Pool};
 
@@ -19,6 +20,9 @@ pub const WALK_SLOPE: f32 = 1.0;
 /// Climbing speed as a share of walking speed, bare-handed and with picks.
 pub const CLIMB: f32 = 0.25;
 pub const CLIMB_PICKS: f32 = 0.6;
+/// How many times as fast wind fire wheels roll over the ground as feet
+/// walk it. They lend nothing on a climb or afloat.
+pub const WHEELS: f32 = 2.5;
 /// Ground dropping more than this in one step leaves you in the air.
 pub const STEP_DOWN: f32 = 0.5;
 /// A fall from higher than this hurts.
@@ -181,6 +185,8 @@ pub struct Motion {
     pub jump: f32,
     /// Share of `speed` kept on a climb.
     pub climb: f32,
+    /// Share of `speed` kept afloat.
+    pub swim: f32,
     pub gait: Gait,
     /// What bears it up once it falls fast enough.
     pub wings: Option<Wings>,
@@ -192,17 +198,21 @@ impl Motion {
             speed,
             jump: 1.0,
             climb: CLIMB,
+            swim: SWIM,
             gait: Gait::Walk,
             wings: None,
         }
     }
 
-    /// A hero's, the room's and the replica's alike, carrying a flying
-    /// robe of level `robe` if any.
-    pub fn hero(speed: f32, leaping: bool, picks: bool, robe: Option<u8>) -> Motion {
+    /// A hero's, the room's and the replica's alike, wearing `gear` and
+    /// carrying a flying robe of level `robe` if any.
+    pub fn hero(speed: f32, leaping: bool, gear: &Equipment, robe: Option<u8>) -> Motion {
+        let roll = if gear.rolls() { WHEELS } else { 1.0 };
         Motion {
+            speed: speed * roll,
             jump: if leaping { LEAP } else { 1.0 },
-            climb: if picks { CLIMB_PICKS } else { CLIMB },
+            climb: if gear.climbs() { CLIMB_PICKS } else { CLIMB } / roll,
+            swim: SWIM / roll,
             wings: robe.map(Wings::robe),
             ..Motion::walk(speed)
         }
@@ -250,7 +260,7 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
     // Afloat: paddle at half pace with the feet hanging under the surface,
     // and wade out where the bed rises to meet them.
     if vz <= 0.0 && float_at(map, body.pos).is_some_and(|f| z <= f + ON_GROUND) {
-        let pos = slide(body.pos, body.pos + dir * (m.speed * SWIM * DT), BODY_RADIUS, map);
+        let pos = slide(body.pos, body.pos + dir * (m.speed * m.swim * DT), BODY_RADIUS, map);
         let z = match float_at(map, pos) {
             Some(f) => f,
             None => ground(pos, z),
@@ -748,7 +758,7 @@ mod tests {
     #[test]
     fn a_leap_jumps_about_three_times_as_high() {
         let map = land(|_| 0.0);
-        let leap = Motion::hero(5.0, true, false, None);
+        let leap = Motion::hero(5.0, true, &Equipment::default(), None);
         let (_, top, _) = until_landed(standing(&map, 16.0), &east(0.0, true), leap, &map, 80);
         assert!((3.4..4.4).contains(&top), "peak {top}");
     }
@@ -803,6 +813,20 @@ mod tests {
         assert!(bare < walked * 0.2, "{bare} of {walked}");
         assert!(picks > bare * 2.0 && picks_up > bare_up * 2.0, "{picks} vs {bare}");
         assert!(picks < walked * 0.5);
+    }
+
+    #[test]
+    fn wind_fire_wheels_roll_far_faster_but_climb_and_swim_no_faster() {
+        use crate::item::{Base, Item, Slot};
+        let mut wheels = Equipment::default();
+        wheels.put(Slot::Boots, Item::plain(Base::WindFireWheels, 1));
+        let (feet, rolling) = (Motion::hero(5.0, false, &Equipment::default(), None), Motion::hero(5.0, false, &wheels, None));
+
+        let map = Map::new(1);
+        let b = step(Body::default(), &walk(0.0), rolling, &map).0;
+        assert!((b.pos.y - 0.25 * WHEELS).abs() < 1e-5, "rolled {}", b.pos.y);
+        assert_eq!(rolling.speed * rolling.climb, feet.speed * feet.climb);
+        assert_eq!(rolling.speed * rolling.swim, feet.speed * feet.swim);
     }
 
     #[test]
@@ -871,7 +895,7 @@ mod tests {
     /// whether it ever glided.
     fn off_the_cliff(robe: Option<u8>, input: &Input) -> (Body, Option<f32>, bool) {
         let map = strip(12, |x| if x <= 16.0 { 30.0 } else { 0.0 });
-        let m = Motion::hero(5.0, false, false, robe);
+        let m = Motion::hero(5.0, false, &Equipment::default(), robe);
         let mut b = standing(&map, 12.0);
         let mut glided = false;
         for _ in 0..2000 {
@@ -908,7 +932,7 @@ mod tests {
         // Two seconds aloft heading east, the input hard aside: how far it
         // drifts, and how much of its eastward way it keeps.
         let turned = |level: u8| {
-            let m = Motion::hero(5.0, false, false, Some(level));
+            let m = Motion::hero(5.0, false, &Equipment::default(), Some(level));
             let mut b = Body {
                 gliding: true,
                 glide: Vec2::new(ROBE_AIRSPEED, 0.0),
@@ -934,7 +958,7 @@ mod tests {
     fn no_jump_on_level_ground_opens_a_robe_but_a_six_metre_drop_does() {
         let map = land(|_| 3.0);
         for leaping in [false, true] {
-            let m = Motion::hero(5.0, leaping, false, Some(1));
+            let m = Motion::hero(5.0, leaping, &Equipment::default(), Some(1));
             let mut b = standing(&map, 16.0);
             for _ in 0..80 {
                 b = step(b, &east(0.3, true), m, &map).0;
@@ -943,7 +967,7 @@ mod tests {
         }
 
         let ledge = strip(4, |x| if x <= 16.0 { 6.0 } else { 0.0 });
-        let m = Motion::hero(5.0, false, false, Some(1));
+        let m = Motion::hero(5.0, false, &Equipment::default(), Some(1));
         let mut b = standing(&ledge, 14.0);
         let mut glided = false;
         for _ in 0..80 {

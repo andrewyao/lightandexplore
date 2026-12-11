@@ -87,6 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 weapon: None,
                 shield: false,
                 weapon_glow: 0,
+                wheels: false,
             },
             body: Body {
                 pos: at,
@@ -132,6 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     weapon: None,
                     shield: false,
                     weapon_glow: 0,
+                    wheels: false,
                 },
                 body: Body {
                     pos,

@@ -19,6 +19,7 @@ use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Element, KeyboardEvent, MouseEvent};
 
@@ -47,6 +48,13 @@ fn typing_into(e: &KeyboardEvent) -> bool {
             "TEXTAREA" | "SELECT" => true,
             _ => false,
         })
+}
+
+/// A touch screen, where key lessons mean nothing.
+fn coarse_pointer() -> bool {
+    web_sys::window()
+        .and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
+        .is_some_and(|m| m.matches())
 }
 
 fn pointer_locked() -> bool {
@@ -79,7 +87,7 @@ const TABS: [(Panel, &str, &str, &str); 4] = [
     (Panel::Inventory, icons::BAG, "Hero and gear", "I"),
     (Panel::Party, icons::PARTY, "Party", "P"),
     (Panel::Help, icons::HELP, "How to play", "H"),
-    (Panel::Options, icons::SOUND, "Sound and music", "O"),
+    (Panel::Options, icons::SOUND, "Options", "O"),
 ];
 
 /// Audio may only start from a gesture, so every key and press wakes it.
@@ -95,6 +103,9 @@ fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
         wake(sv);
     }
     let code = e.code();
+    if down && let Some(l) = ui::Lesson::taught_by(&code) {
+        sv.with_value(|sh| sh.borrow_mut().learn(l));
+    }
     if let Some(k) = Key::of_code(&code) {
         e.prevent_default();
         sv.with_value(|sh| sh.borrow_mut().controls.key(k, down));
@@ -132,6 +143,7 @@ fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
             let on = !p.audio.music_on();
             p.set_music(on);
         }),
+        "Escape" if ui.panel.get_untracked() == Panel::None => toggle(ui, Panel::Options),
         "Escape" => ui.panel.set(Panel::None),
         _ => {}
     }
@@ -141,7 +153,13 @@ fn on_key(sv: Sv, ui: Ui, e: &KeyboardEvent, down: bool) {
 /// locks it does not.
 fn on_click(sv: Sv, e: &MouseEvent, down: bool) {
     if e.button() == 0 && (!down || pointer_locked()) {
-        sv.with_value(|sh| sh.borrow_mut().controls.attack(down));
+        sv.with_value(|sh| {
+            let mut p = sh.borrow_mut();
+            p.controls.attack(down);
+            if down {
+                p.learn(ui::Lesson::Fight);
+            }
+        });
     }
 }
 
@@ -413,11 +431,27 @@ fn RoomView(room: String) -> impl IntoView {
         sv.with_value(|sh| sh.borrow_mut().controls.release_keys());
     });
     let press = window_event_listener(ev::pointerdown, move |_| wake(sv));
+    // Esc frees a locked mouse before the page sees the key, so freeing it
+    // with no panel open is what opens the options, as Esc does unlocked.
+    // A panel's own unlock finds that panel already open. The change is
+    // told to the document alone: it does not bubble to the window.
+    let freed = Closure::<dyn Fn()>::new(move || {
+        if !pointer_locked() && ui.screen.get_untracked() == Screen::Game && ui.panel.get_untracked() == Panel::None {
+            ui.panel.set(Panel::Options);
+        }
+    })
+    .into_js_value();
+    if let Some(d) = web_sys::window().and_then(|w| w.document()) {
+        d.set_onpointerlockchange(Some(freed.unchecked_ref()));
+    }
     on_cleanup(move || {
         keys.remove();
         keys_up.remove();
         blur.remove();
         press.remove();
+        if let Some(d) = web_sys::window().and_then(|w| w.document()) {
+            d.set_onpointerlockchange(None);
+        }
     });
 
     let lock = move |_: MouseEvent| {
@@ -564,6 +598,7 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
             <b>{move || hud(|h| h.place.clone())}</b>
             <span>{move || hud(|h| h.next.clone().unwrap_or_default())}</span>
         </section>
+        <p class="objective" data-testid="objective">{move || hud(|h| h.objective.clone().unwrap_or_default())}</p>
 
         {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.guardian)).map(|(hp, level)| view! {
             <section class="boss" data-testid="boss">
@@ -616,6 +651,12 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
         </section>
 
         <p class="prompt" data-testid="prompt">{move || ui.prompt.get()}</p>
+        {move || ui.lesson.get().filter(|_| !coarse_pointer()).map(|l| view! {
+            <p class="lesson" data-testid="lesson">
+                {l.keys().iter().map(|k| view! { <kbd>{*k}</kbd> }).collect_view()}
+                <span>{l.text()}</span>
+            </p>
+        })}
 
         {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.downed)).map(|secs| view! {
             <section class="downed" data-testid="downed">
@@ -961,16 +1002,21 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
 fn Players(sv: Sv, ui: Ui) -> impl IntoView {
     let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
     let open = RwSignal::new(None::<game::ActorId>);
+    let shown = RwSignal::new(false);
+    let count = move || ui.hud.with(|h| h.as_ref().map_or(0, |h| h.players.len()));
     view! {
-        <section class="players" data-testid="players">
-            {move || ui.hud.with(|h| h.as_ref().map(|h| h.players.iter().map(|p| {
+        <section class="players" data-testid="players" class:hidden=move || count() == 0>
+            <button class="players-toggle" data-testid="players-toggle" class:on=move || shown.get()
+                on:click=move |_| shown.update(|s| *s = !*s)>
+                {move || format!("Players ({})", count())}
+            </button>
+            {move || shown.get().then(|| ui.hud.with(|h| h.as_ref().map(|h| view! { <div class="players-list">{h.players.iter().map(|p| {
                 let id = p.id;
-                let pickable = !p.you && p.online;
                 view! {
-                    <div class="player" class:you=p.you class:away=!p.online>
-                        <button class="player-name" disabled=!pickable
+                    <div class="player" class:away=!p.online>
+                        <button class="player-name" disabled=!p.online title=p.label.clone()
                             on:click=move |_| open.update(|o| *o = if *o == Some(id) { None } else { Some(id) })>
-                            {p.label.clone()}{p.you.then_some(" (you)")}
+                            {p.label.clone()}
                         </button>
                         {move || (open.get() == Some(id)).then(|| {
                             let go = move |way| { act(Action::Ask { to: id, way }); open.set(None); };
@@ -986,7 +1032,7 @@ fn Players(sv: Sv, ui: Ui) -> impl IntoView {
                         })}
                     </div>
                 }
-            }).collect_view()))}
+            }).collect_view()}</div> })))}
         </section>
     }
 }
@@ -1238,13 +1284,13 @@ fn Help(ui: Ui) -> impl IntoView {
     view! {
         <Pane ui title="How to play".into()>
             <ul class="plain help">
-                <li><b>"W/S"</b>" walk, "<b>"A/D"</b>" or "<b>"←/→"</b>" turn, "<b>"Q/E"</b>" step sideways. Click the world to steer with the mouse (Esc frees it)."</li>
+                <li><b>"W/S"</b>" walk, "<b>"A/D"</b>" or "<b>"←/→"</b>" turn, "<b>"Q/E"</b>" step sideways. Click the world to steer with the mouse (Esc frees it). Wind fire wheels, worn on the feet, roll two and a half times as fast, though no faster up a cliff or through water."</li>
                 <li><b>"Space"</b>" jump. Ground too steep to walk is climbed, slowly; climbing picks, sold by merchants and worn on the hands, climb more than twice as fast. A fall from higher than 4 m hurts, and a long one can down you."</li>
                 <li><b>"Click"</b>" attack. "<b>"1 2 3"</b>" skills, paid in blood, which refills over time."</li>
                 <li><b>"Z X C V"</b>" drink health, blood, revive, leap. A revive draught saves the nearest fallen ally; a leap draught makes you jump about three times as high for 30 s."</li>
                 <li><b>"U"</b>" undo your last equip, unequip, discard, sale, purchase, spent point, or health or blood draught, until anything else changes your gear or purse."</li>
                 <li><b>"F"</b>" use what's nearby: chests, ore, shrines, merchants, anvils, waystones, and wandering heroes who may join you."</li>
-                <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"O"</b>" sound and music, "<b>"M"</b>" music on or off, "<b>"Esc"</b>" close."</li>
+                <li><b>"I"</b>" your hero and gear, "<b>"P"</b>" the party, "<b>"O"</b>" sound and music, "<b>"M"</b>" music on or off, "<b>"Esc"</b>" options, or close a panel."</li>
                 <li>"Follow the road. Each town past the first is walled, and its guardian waits on the road outside. Slay it to open the gate. Reaching a town saves your progress there, and its waystone takes you to any other town whose gate stands open, or lets you change class."</li>
                 <li>"Where the road runs off a cliff over a valley, take a flying robe from the rack on the cliff top, if your backpack has room. Carried, it opens whenever you drop far and glides you down unhurt. A low robe flies straight on, steers not at all, and leaves no hand free to fight; a higher one steers and frees the hands, though never wholly. Fall short and the valley floor is yours to climb out of."</li>
                 <li>"Fall and an ally can revive you within 20 s. Otherwise you wake in your last town, a little poorer."</li>
@@ -1278,15 +1324,43 @@ fn Switch(
 
 #[component]
 fn Options(sv: Sv, ui: Ui) -> impl IntoView {
+    let doc = web_sys::window().and_then(|w| w.document());
+    let can_fill = doc.as_ref().is_some_and(|d| d.fullscreen_enabled());
+    let full_now = move || {
+        web_sys::window()
+            .and_then(|w| w.document())
+            .is_some_and(|d| d.fullscreen_element().is_some())
+    };
+    let full = RwSignal::new(full_now());
+    let change = window_event_listener(ev::fullscreenchange, move |_| full.set(full_now()));
+    on_cleanup(move || change.remove());
+    let fill = move |on: bool| {
+        let Some(d) = web_sys::window().and_then(|w| w.document()) else { return };
+        if on {
+            if let Some(root) = d.document_element() {
+                let _ = root.request_fullscreen();
+            }
+        } else {
+            d.exit_fullscreen();
+        }
+    };
     view! {
-        <Pane ui title="Sound and music".into()>
+        <Pane ui title="Options".into()>
             <div class="switches">
+                {can_fill.then(|| view! {
+                    <Switch label="Full screen" note="Fill the screen with the world. Esc leaves it."
+                        testid="fullscreen-switch" on=full.into() set=fill/>
+                })}
                 <Switch label="Sound effects" note="Blows, spells, level-ups, and gates."
                     testid="sound-switch" on=ui.sound.into()
                     set=move |on| sv.with_value(|sh| sh.borrow_mut().set_sound(on))/>
                 <Switch label="Music" note="Grows more intense as enemies close in. M toggles it."
                     testid="music-switch" on=ui.music.into()
                     set=move |on| sv.with_value(|sh| sh.borrow_mut().set_music(on))/>
+            </div>
+            <div class="row options-foot">
+                <button class="yes" data-testid="resume" on:click=move |_| ui.panel.set(Panel::None)>"Back to the road"</button>
+                <button data-testid="leave" title="Your hero keeps what it saved at its last town" on:click=move |_| sv.with_value(play::leave_room)>"Leave the room"</button>
             </div>
         </Pane>
     }

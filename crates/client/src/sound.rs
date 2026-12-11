@@ -274,6 +274,7 @@ pub(crate) mod tests {
                 weapon: None,
                 shield: false,
                 weapon_glow: 0,
+                wheels: false,
             },
             ..beast(id, Species::Wolf, x)
         }

@@ -415,6 +415,7 @@ mod tests {
             weapon: Some((weapon, Grade::Mundane)),
             shield: false,
             weapon_glow: 0,
+            wheels: false,
         };
         actor(1, look, Vec2::ZERO)
     }
@@ -444,7 +445,7 @@ mod tests {
             map.ensure(k);
         }
         let float = game::physics::float_at(&map, river.center).expect("deep enough to swim");
-        let mut a = actor(1, Look::Hero { class: Class::Fighter, female: false, weapon: None, shield: false, weapon_glow: 0 }, river.center);
+        let mut a = actor(1, Look::Hero { class: Class::Fighter, female: false, weapon: None, shield: false, weapon_glow: 0, wheels: false }, river.center);
         a.body.z = float;
         let mut gaits = Gaits::default();
         let mut t = 0.0;

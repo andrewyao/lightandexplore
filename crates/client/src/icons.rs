@@ -72,6 +72,7 @@ pub fn base(b: Base) -> &'static str {
         Base::Ring => "M12 9a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM10 4h4l1 3H9z",
         Base::Amulet => "M5 3c0 6 3 9 7 9s7-3 7-9M12 12l-3 4 3 5 3-5z",
         Base::ClimbingPicks => "M5 21L13 6M13 6l4-3 2 3-5 1M11 21L19 9M19 9l2 2",
+        Base::WindFireWheels => "M12 7a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 13v.01M12 7v12M6 13h12M7 6c0-2 2-3 2-5 1 2 3 2 3 5M15 7c1-1 1-3 3-4 0 2 2 3 1 5",
         Base::FlyingRobe => "M12 4l-3 2-7 13 6-2 4 4 4-4 6 2-7-13zM12 4v17",
     }
 }

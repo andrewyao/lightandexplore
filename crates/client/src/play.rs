@@ -97,10 +97,10 @@ pub struct MemberView {
 
 /// A player in the room, from the roster.
 #[derive(Clone, Debug, PartialEq)]
+/// Another human in the room, for the players list.
 pub struct PlayerView {
     pub id: ActorId,
     pub label: String,
-    pub you: bool,
     pub online: bool,
 }
 
@@ -125,6 +125,8 @@ pub struct Hud {
     pub gliding: Option<bool>,
     pub place: String,
     pub next: Option<String>,
+    /// What to do next.
+    pub objective: Option<String>,
     /// You lead a party of more than yourself, or one someone asks into.
     pub is_leader: bool,
     /// You are in a party someone else leads.
@@ -162,6 +164,8 @@ pub struct Ui {
     pub floaters: RwSignal<Vec<FloatView>>,
     pub minimap: RwSignal<Option<Minimap>>,
     pub prompt: RwSignal<Option<String>>,
+    /// The control to teach now.
+    pub lesson: RwSignal<Option<ui::Lesson>>,
     pub panel: RwSignal<Panel>,
     /// A clock the forge's strike bar runs on, while it is open.
     pub clock: RwSignal<f64>,
@@ -190,6 +194,7 @@ impl Ui {
             floaters: RwSignal::new(Vec::new()),
             minimap: RwSignal::new(None),
             prompt: RwSignal::new(None),
+            lesson: RwSignal::new(None),
             panel: RwSignal::new(Panel::None),
             clock: RwSignal::new(0.0),
             banner: RwSignal::new(None),
@@ -250,6 +255,8 @@ pub struct Play {
     packs: Packs,
     /// Packs fetched since the last frame, or `None` where a fetch failed.
     fetched: Rc<RefCell<Vec<Fetched>>>,
+    /// The controls this browser has used, so their lessons stay away.
+    learned: Vec<ui::Lesson>,
 }
 
 /// A leg's pack as its fetch came back: its bytes, or `None` if it failed.
@@ -298,6 +305,7 @@ impl Play {
             systems: 0,
             system_until: 0.0,
             audio: Audio::new(),
+            learned: crate::store::learned(),
             intensity: Intensity::default(),
             packs: Packs::default(),
             fetched: Rc::default(),
@@ -642,6 +650,7 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
             .gliding
             .then(|| sheet.pack.robe().is_some_and(|l| game::physics::armed(game::physics::grip(l)))),
         place,
+        objective: ui::objective(view),
         next,
         is_leader: view.party.is_some_and(|p| p.leader == view.you),
         in_party: view.party.is_some_and(|p| p.leader != view.you),
@@ -667,17 +676,11 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
         players: view
             .roster
             .iter()
-            .filter(|m| m.owner.is_none())
-            .map(|m| {
-                let host = if Some(m.id) == view.host { " ★ host" } else { "" };
-                let off = if m.online { "" } else { " (away)" };
-                let you = m.id == view.you;
-                PlayerView {
-                    id: m.id,
-                    label: format!("{} · lv {} {}{host}{off}", m.name, m.level, m.class.name()),
-                    you,
-                    online: m.online,
-                }
+            .filter(|m| m.owner.is_none() && m.id != view.you)
+            .map(|m| PlayerView {
+                id: m.id,
+                label: format!("{} · lv {}", m.name, m.level),
+                online: m.online,
             })
             .collect(),
         in_town: town.is_some(),
@@ -741,6 +744,7 @@ pub fn sync(sh: &Shared) {
             view.sheet.cloned(),
             ui::minimap(&view),
             ui::interaction(&view).map(|i| i.prompt()),
+            ui::lesson(&view, &p.learned),
         )
     });
     drop(view);
@@ -754,11 +758,12 @@ pub fn sync(sh: &Shared) {
     set(ui.toasts, toasts);
     set(ui.gpu, gpu);
     set(ui.floaters, floats);
-    if let Some((h, sheet, map, prompt)) = refresh {
+    if let Some((h, sheet, map, prompt, lesson)) = refresh {
         set(ui.hud, h);
         set(ui.sheet, sheet);
         set(ui.minimap, map);
         set(ui.prompt, prompt);
+        set(ui.lesson, lesson);
     }
     if let Some(perf) = perf {
         set(ui.perf, perf);
@@ -769,6 +774,18 @@ pub fn sync(sh: &Shared) {
 }
 
 impl Play {
+    /// Notes `lesson` as learned, here and in this browser, and takes it
+    /// off the screen.
+    pub fn learn(&mut self, lesson: ui::Lesson) {
+        if !self.learned.contains(&lesson) {
+            self.learned.push(lesson);
+            crate::store::set_learned(&self.learned);
+            if self.ui.lesson.get_untracked() == Some(lesson) {
+                self.ui.lesson.set(None);
+            }
+        }
+    }
+
     /// Screen positions for `floaters` this frame, and those still alive.
     fn floater_pass(
         floaters: &[Floater],

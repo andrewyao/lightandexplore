@@ -96,6 +96,9 @@ pub enum Base {
     /// Carried, never worn: opens over a long drop and glides its bearer
     /// down. Only a valley's rack gives one.
     FlyingRobe,
+    /// 风火轮: a burning wheel under each foot. Worn on the feet: rolls
+    /// over the ground far faster than any boot walks.
+    WindFireWheels,
 }
 
 /// How a weapon attacks.
@@ -164,7 +167,7 @@ impl Base {
         Base::RocketLauncher,
     ];
 
-    pub const ALL: [Base; 26] = [
+    pub const ALL: [Base; 27] = [
         Base::Sword,
         Base::Axe,
         Base::Blade,
@@ -191,6 +194,7 @@ impl Base {
         Base::RocketLauncher,
         Base::ClimbingPicks,
         Base::FlyingRobe,
+        Base::WindFireWheels,
     ];
 
     pub fn name(self) -> &'static str {
@@ -221,6 +225,7 @@ impl Base {
             Base::RocketLauncher => "Rocket Launcher",
             Base::ClimbingPicks => "Climbing Picks",
             Base::FlyingRobe => "Flying Robe",
+            Base::WindFireWheels => "Wind Fire Wheels",
         }
     }
 
@@ -232,7 +237,7 @@ impl Base {
             Base::Cap | Base::Helm => Slot::Head,
             Base::Robe | Base::Leather | Base::Plate => Slot::Body,
             Base::Gloves | Base::Gauntlets | Base::ClimbingPicks => Slot::Gloves,
-            Base::Boots | Base::Greaves => Slot::Boots,
+            Base::Boots | Base::Greaves | Base::WindFireWheels => Slot::Boots,
             Base::Ring => Slot::Ring1,
             Base::Amulet => Slot::Amulet,
             Base::FlyingRobe => return None,
@@ -335,6 +340,7 @@ impl Base {
             Base::ClimbingPicks => &[(Stat::Defense, 1)],
             Base::Boots => &[(Stat::Defense, 1), (Stat::Speed, 4)],
             Base::Greaves => &[(Stat::Defense, 3)],
+            Base::WindFireWheels => &[],
             Base::Ring | Base::Amulet | Base::FlyingRobe => &[],
         }
     }
@@ -777,6 +783,11 @@ impl Equipment {
 
     pub fn climbs(&self) -> bool {
         self.get(Slot::Gloves).is_some_and(|i| i.base == Base::ClimbingPicks)
+    }
+
+    /// Whether it rolls on wind fire wheels.
+    pub fn rolls(&self) -> bool {
+        self.get(Slot::Boots).is_some_and(|i| i.base == Base::WindFireWheels)
     }
 }
 

@@ -1526,7 +1526,7 @@ impl Room {
         let mut racks = Vec::new();
         for a in self.actors.values_mut() {
             let Some(h) = a.hero() else { continue };
-            let motion = Motion::hero(crate::stats::BASE_SPEED * h.derived.speed, a.leap_until > now, h.gear.climbs(), h.pack.robe());
+            let motion = Motion::hero(crate::stats::BASE_SPEED * h.derived.speed, a.leap_until > now, &h.gear, h.pack.robe());
             // The downed still drop to the ground, unhurt.
             let still = Input {
                 yaw: a.body.yaw,

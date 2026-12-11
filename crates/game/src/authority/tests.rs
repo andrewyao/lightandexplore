@@ -1530,6 +1530,25 @@ fn climbing_picks_climb_faster_and_the_replica_knows() {
 }
 
 #[test]
+fn wind_fire_wheels_roll_far_faster_and_the_replica_knows() {
+    let rolled = |wheels: bool| {
+        let mut m = Mirror::new(15);
+        let you = m.replica.you();
+        if wheels {
+            m.room.with_hero(you, |h| {
+                h.gear.put(Slot::Boots, Item::plain(Base::WindFireWheels, 1));
+                h.refresh();
+            });
+        }
+        let from = m.room.actors[&you].body.pos;
+        m.walk(0.0, 0.0, 20, |_| false);
+        m.room.actors[&you].body.pos.distance(from)
+    };
+    let (walked, rolled) = (rolled(false), rolled(true));
+    assert!(rolled > walked * 2.0, "wheels rolled {rolled} m, feet walked {walked} m");
+}
+
+#[test]
 fn a_leap_draught_jumps_higher_for_a_while_and_the_replica_knows() {
     let mut m = Mirror::new(15);
     let you = m.replica.you();

@@ -4,6 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
     <title>lightandexplore</title>
+    <!-- What a shared link shows. share.jpg is rendered by examples/share.rs;
+         the image's URL must be absolute, so it names where deploy-web.sh ships. -->
+    <meta name="description" content="An endless road of towns. Gather a party, beat the guardians, forge your blade." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="lightandexplore" />
+    <meta property="og:description" content="An endless road of towns. Gather a party, beat the guardians, forge your blade." />
+    <meta property="og:image" content="https://andrewyao.app/explore/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link data-trunk rel="copy-file" href="share.jpg" />
     <link data-trunk rel="rust" data-bin="client" data-wasm-opt="0" />
     <!-- The people, animals, and models, fetched apart from the wasm (src/assets.rs),
          and each leg's creatures, fetched when the leg is near (src/packs.rs). -->
@@ -46,6 +57,7 @@
       .note { font-size: 12.5px; color: var(--muted); }
       p.note { margin: 6px 0 0; }
       .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+      .options-foot { justify-content: space-between; margin-top: 16px; max-width: 520px; }
       .label { width: 84px; color: var(--muted); }
       .label.wide { width: 150px; color: var(--paper); }
       .refused { color: #f0a090; margin: 8px 0 0; min-height: 1em; }
@@ -98,6 +110,9 @@
       .cartouche b { font-family: var(--serif); font-size: 18px; color: var(--bronze-hi); }
       .cartouche span { font-size: 12px; color: var(--muted); }
       .cartouche span:empty { display: none; }
+      .objective { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); margin: 0; max-width: min(560px, calc(100% - 300px)); text-align: center; font-family: var(--serif); font-size: 14px; color: var(--paper); text-shadow: 0 1px 3px rgba(0,0,0,0.9); pointer-events: none; }
+      .objective::before { content: "✦ "; color: var(--bronze-hi); }
+      .objective:empty { display: none; }
 
       .boss { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); width: min(460px, 70vw); text-align: center; }
       .boss-name { font-family: var(--serif); font-size: 15px; color: #f3c56a; text-shadow: 0 1px 4px #000; }
@@ -140,6 +155,10 @@
 
       .prompt { position: absolute; bottom: 142px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 16px; font-family: var(--serif); font-size: 15px; background: rgba(20,24,34,0.85); border: 1px solid var(--bronze-lo); border-radius: 4px; }
       .prompt:empty { display: none; }
+      .lesson { position: absolute; bottom: 186px; left: 50%; transform: translateX(-50%); margin: 0; display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--paper); text-shadow: 0 1px 3px rgba(0,0,0,0.9); pointer-events: none; white-space: nowrap; animation: lesson-in 0.6s ease-out; }
+      .lesson kbd { min-width: 26px; padding: 3px 7px; text-align: center; font: 600 12px var(--sans); color: var(--paper); background: rgba(20,24,34,0.8); border: 1px solid var(--bronze); border-radius: 5px; box-shadow: 0 2px 0 var(--bronze-lo); }
+      .lesson span { margin-left: 6px; }
+      @keyframes lesson-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 
       .menu { position: absolute; bottom: 16px; right: 16px; display: flex; gap: 8px; }
       .menu button { position: relative; width: 46px; height: 46px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: radial-gradient(circle at 50% 35%, #323a4d, #141821); border-color: var(--bronze); }
@@ -159,11 +178,15 @@
       .mm-loot { fill: #f3d77a; }
       .mm-n { fill: var(--bronze-hi); font: 600 11px var(--serif); text-anchor: middle; }
 
-      .players { position: absolute; top: 202px; right: 12px; width: 200px; display: grid; gap: 4px; }
-      .player { display: grid; gap: 4px; }
-      .player-name { width: 100%; text-align: left; padding: 4px 10px; font-size: 12.5px; background: rgba(20,24,34,0.72); border: 1px solid var(--bronze-lo); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .players { position: absolute; top: 202px; right: 12px; width: 180px; display: grid; gap: 3px; }
+      .players.hidden { display: none; }
+      .players-toggle { width: 100%; text-align: left; padding: 3px 8px; font-size: 11px; background: rgba(20,24,34,0.72); border: 1px solid var(--bronze-lo); border-radius: 4px; }
+      .players-toggle::after { content: "▾"; float: right; }
+      .players-toggle.on::after { content: "▴"; }
+      .players-list { display: grid; gap: 3px; max-height: 40vh; overflow-y: auto; }
+      .player { display: grid; gap: 3px; }
+      .player-name { width: 100%; text-align: left; padding: 2px 8px; font-size: 11px; background: rgba(20,24,34,0.72); border: 1px solid var(--bronze-lo); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .player-name:disabled { cursor: default; opacity: 1; }
-      .player.you .player-name { color: var(--bronze-hi); }
       .player.away .player-name { opacity: 0.5; }
       .player-menu { display: flex; gap: 4px; justify-content: flex-end; }
       .player-menu button { padding: 3px 10px; font-size: 12px; }
@@ -332,11 +355,12 @@
         .hero { grid-template-columns: 1fr; grid-template-rows: none; height: auto; }
         .bag { grid-template-columns: repeat(auto-fill, 54px); overflow: visible; }
         .cartouche { top: 86px; }
+        .objective { top: 144px; max-width: calc(100% - 28px); font-size: 13px; }
         .system { left: 50%; top: 18%; transform: translateX(-50%); max-width: calc(100% - 28px); animation: none; }
       }
       @media (prefers-reduced-motion: reduce) {
         .turn { animation: none; }
-        .banner, .system, .pane { animation: none; }
+        .banner, .system, .pane, .lesson { animation: none; }
         .hurt { animation: none; opacity: 0; }
         .orb .liquid, .xp span, .boss-bar span, .pm-bar span { transition: none; }
       }

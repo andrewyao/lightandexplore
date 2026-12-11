@@ -39,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let z = map.height(at).unwrap_or(0.0);
         let me = ActorState {
             id: ActorId(1),
-            look: Look::Hero { class: Class::Fighter, female: false, weapon: None, shield: false, weapon_glow: 0 },
+            look: Look::Hero { class: Class::Fighter, female: false, weapon: None, shield: false, weapon_glow: 0, wheels: false },
             body: Body { pos: at, z, ..Body::default() },
             hp: 100,
             level: 1,

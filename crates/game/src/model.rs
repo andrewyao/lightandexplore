@@ -82,6 +82,8 @@ pub enum Look {
         shield: bool,
         /// How mighty that weapon is, 0 to `item::MAX_GLOW`, for its aura.
         weapon_glow: u8,
+        /// It rolls on wind fire wheels.
+        wheels: bool,
     },
     Beast(Species),
     Turret,

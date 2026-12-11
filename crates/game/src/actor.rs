@@ -344,6 +344,7 @@ impl Actor {
                 weapon: h.gear.weapon(),
                 shield: h.gear.shielded(),
                 weapon_glow: h.gear.get(crate::item::Slot::MainHand).map_or(0, Item::glow),
+                wheels: h.gear.rolls(),
             },
             Kind::Beast(b) => Look::Beast(b.species),
             Kind::Turret(_) => Look::Turret,
