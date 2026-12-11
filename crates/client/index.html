@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
     <title>lightandexplore</title>
     <link data-trunk rel="rust" data-bin="client" data-wasm-opt="0" />
-    <!-- Each leg's creatures, fetched when the leg is near: see src/packs.rs. -->
-    <link data-trunk rel="copy-dir" href="../engine/assets/packs" />
+    <!-- The people, animals, and models, fetched apart from the wasm (src/assets.rs),
+         and each leg's creatures, fetched when the leg is near (src/packs.rs). -->
+    <link data-trunk rel="copy-dir" href="../engine/assets" />
     <!-- Each item turning round, baked by examples/icons.rs. -->
     <link data-trunk rel="copy-dir" href="icons" />
     <style>

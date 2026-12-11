@@ -43,7 +43,7 @@
 //! scaled by how long its bone is next to the clips'.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, RwLock};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
@@ -639,41 +639,27 @@ pub(crate) struct Figures {
     bodies: Vec<Body>,
 }
 
-/// The asset `build.rs` picked.
-const ASSET: &[u8] = include_bytes!(env!("LIGHTSEEK_FIGURES"));
-const BEAST_ASSET: &[u8] = include_bytes!("../assets/beasts.bin");
-
-static FIGURES: LazyLock<Arc<Figures>> = LazyLock::new(|| {
-    Arc::new(
-        Figures::parse(ASSET)
-            .expect("the embedded asset parses: `the_embedded_figures_parse` checks it"),
-    )
-});
-
-static BEASTS: LazyLock<Vec<Arc<Figures>>> = LazyLock::new(|| {
-    Figures::parse_beasts(BEAST_ASSET)
-        .expect("the embedded animals parse: `the_embedded_animals_parse` checks it")
-        .into_iter()
-        .map(Arc::new)
-        .collect()
-});
+#[cfg(test)]
+const ASSET: &[u8] = crate::assets::EMBEDDED.figures;
+#[cfg(test)]
+const BEAST_ASSET: &[u8] = crate::assets::EMBEDDED.beasts;
 
 /// The packed bodies loaded now.
 static PACKED: RwLock<BTreeMap<Character, Arc<Figures>>> = RwLock::new(BTreeMap::new());
 
 #[cfg(test)]
 pub(crate) fn figures() -> &'static Figures {
-    &FIGURES
+    &crate::assets::loaded().figures
 }
 
 /// The skeleton, clips, and bodies `character` is one of, if it is loaded:
 /// people and the embedded animals always are.
 pub(crate) fn family(character: Character) -> Option<Arc<Figures>> {
     if let Some(i) = Character::BEASTS.iter().position(|&b| b == character) {
-        return Some(BEASTS[i].clone());
+        return Some(crate::assets::loaded().beasts[i].clone());
     }
     if Character::HUMANS.contains(&character) {
-        return Some(FIGURES.clone());
+        return Some(crate::assets::loaded().figures.clone());
     }
     PACKED.read().ok()?.get(&character).cloned()
 }

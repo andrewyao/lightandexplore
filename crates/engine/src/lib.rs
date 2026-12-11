@@ -3,6 +3,7 @@
 //! for wasm32 (WebGPU, else WebGL2) and natively for headless PNGs.
 //!
 //! - `draw`    the draw model, plus the avatar figure.
+//! - `assets`  the people, animals, and models, embedded or fetched.
 //! - `camera`  follow and orbit cameras.
 //! - `mesh`    unit meshes for each shape.
 //! - `model`   hand-made scenery models: trees, bushes, rocks.
@@ -12,6 +13,7 @@
 
 use std::fmt;
 
+pub mod assets;
 pub mod camera;
 pub mod draw;
 pub mod figure;
@@ -114,7 +116,10 @@ impl Gpu {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub async fn from_canvas(canvas: web_sys::HtmlCanvasElement) -> Result<Gpu, InitError> {
+    pub async fn from_canvas(
+        canvas: web_sys::HtmlCanvasElement,
+        _: assets::Installed,
+    ) -> Result<Gpu, InitError> {
         let (w, h) = (canvas.width(), canvas.height());
         Gpu::new(wgpu::SurfaceTarget::Canvas(canvas), w, h).await
     }

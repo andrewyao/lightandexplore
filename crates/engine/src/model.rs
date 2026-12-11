@@ -22,8 +22,6 @@
 //!     u32 indices, each u16, three per triangle
 //! ```
 
-use std::sync::LazyLock;
-
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3};
 
@@ -236,15 +234,13 @@ pub(crate) struct Library {
     pub layers: Vec<Image>,
 }
 
-const PROPS: &[u8] = include_bytes!("../assets/props.bin");
-const WEAPONS: &[u8] = include_bytes!("../assets/weapons.bin");
-
-static LIBRARY: LazyLock<Library> = LazyLock::new(|| {
-    Library::load().expect("the embedded models parse: `the_embedded_models_parse` checks it")
-});
+#[cfg(test)]
+const PROPS: &[u8] = crate::assets::EMBEDDED.props;
+#[cfg(test)]
+const WEAPONS: &[u8] = crate::assets::EMBEDDED.weapons;
 
 pub(crate) fn library() -> &'static Library {
-    &LIBRARY
+    &crate::assets::loaded().library
 }
 
 /// Most layers and vertices any props file may hold, so a bad length can't
@@ -254,9 +250,9 @@ const MAX_LAYER_SIDE: usize = 2048;
 
 impl Library {
     /// The scenery, then the weapons, as `Model::ALL` lists them.
-    fn load() -> Result<Library, BadAsset> {
-        let mut lib = Library::parse(PROPS, Model::SCENERY.len())?;
-        lib.append(Library::parse(WEAPONS, Weapon::ALL.len())?)?;
+    pub(crate) fn load(props: &[u8], weapons: &[u8]) -> Result<Library, BadAsset> {
+        let mut lib = Library::parse(props, Model::SCENERY.len())?;
+        lib.append(Library::parse(weapons, Weapon::ALL.len())?)?;
         Ok(lib)
     }
 
@@ -402,7 +398,7 @@ mod tests {
 
     #[test]
     fn the_embedded_models_parse() {
-        let lib = Library::load().unwrap();
+        let lib = Library::load(PROPS, WEAPONS).unwrap();
         assert_eq!(lib.models.len(), Model::ALL.len());
         for m in Model::SCENERY {
             assert!(m.height() > 0.5, "{m:?} stands {}", m.height());

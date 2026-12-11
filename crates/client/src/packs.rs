@@ -27,7 +27,7 @@ pub fn pack(theme: Theme) -> Option<&'static str> {
 
 /// Where the pack named `name` is served from.
 pub fn url(name: &str) -> String {
-    format!("packs/{name}.bin")
+    format!("assets/packs/{name}.bin")
 }
 
 /// The legs worth having loaded at `p`: the one it is on, and near a town
@@ -143,7 +143,7 @@ mod tests {
             orders,
             vec![Order::Fetch {
                 theme: Theme::SpiderCave,
-                url: "packs/spider-cave.bin".into()
+                url: "assets/packs/spider-cave.bin".into()
             }],
             "only a leg with a pack fetches one"
         );
