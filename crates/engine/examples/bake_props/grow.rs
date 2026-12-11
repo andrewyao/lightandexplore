@@ -13,13 +13,17 @@ type Make = fn(&mut Layers) -> Result<Model>;
 const GENERATED: [(&str, Make); 3] = [("grass", grass), ("stump", stump), ("log", log)];
 
 /// Makes the model `@NAME` names: one of `GENERATED`, or a tree as
-/// `SPECIES-VARIANT`, such as `birch-0`.
+/// `SPECIES-VARIANT`, such as `birch-0`, with `-far` for its far twin.
 pub(crate) fn make(name: &str, layers: &mut Layers) -> Option<Result<Model>> {
     if let Some(&(_, make)) = GENERATED.iter().find(|(n, _)| *n == name) {
         return Some(make(layers));
     }
+    let (name, far) = match name.strip_suffix("-far") {
+        Some(name) => (name, true),
+        None => (name, false),
+    };
     let (species, variant) = name.split_once('-')?;
-    Some(tree::tree(tree::Species::named(species)?, variant.parse().ok()?, layers))
+    Some(tree::tree(tree::Species::named(species)?, variant.parse().ok()?, far, layers))
 }
 
 /// SplitMix64: the same seed paints and grows the same bytes on every

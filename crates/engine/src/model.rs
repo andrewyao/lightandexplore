@@ -55,6 +55,9 @@ pub enum Model {
     Stump,
     /// A fallen trunk 3 m long, lying along X, half sunk at its origin.
     Log,
+    /// `Tree` with the same seed, grown for the distance and the wider
+    /// shadow maps: its outline, in a fraction of the triangles.
+    FarTree(TreeKind, u8),
     Weapon(Weapon),
 }
 
@@ -117,7 +120,7 @@ impl Weapon {
 
 impl Model {
     /// The models `assets/props.bin` holds, in its order.
-    pub const SCENERY: [Model; 21] = [
+    pub const SCENERY: [Model; 30] = [
         Model::Tree(TreeKind::Birch, 0),
         Model::Tree(TreeKind::Birch, 1),
         Model::Tree(TreeKind::Birch, 2),
@@ -139,6 +142,15 @@ impl Model {
         Model::Plant,
         Model::Stump,
         Model::Log,
+        Model::FarTree(TreeKind::Birch, 0),
+        Model::FarTree(TreeKind::Birch, 1),
+        Model::FarTree(TreeKind::Birch, 2),
+        Model::FarTree(TreeKind::Broadleaf, 0),
+        Model::FarTree(TreeKind::Broadleaf, 1),
+        Model::FarTree(TreeKind::Broadleaf, 2),
+        Model::FarTree(TreeKind::Spruce, 0),
+        Model::FarTree(TreeKind::Spruce, 1),
+        Model::FarTree(TreeKind::Spruce, 2),
     ];
 
     /// The scenery, then the weapons: the library's order.
@@ -171,6 +183,14 @@ impl Model {
 
     fn mesh(self) -> &'static Mesh {
         &library().models[self.index()]
+    }
+
+    /// What draws in its place far off: a tree's far twin, or itself.
+    pub(crate) fn far(self) -> Model {
+        match self {
+            Model::Tree(kind, n) => Model::FarTree(kind, n),
+            m => m,
+        }
     }
 
     /// Whether it is small ground cover, whose shadow is lost at a
@@ -483,6 +503,20 @@ mod tests {
         // A rock is all crown.
         assert!(Model::RockA.height() < 3.0);
         assert!(Model::RockA.crown().0.y < 0.0);
+    }
+
+    #[test]
+    fn a_far_tree_stands_as_its_tree_does_in_a_fraction_of_the_triangles() {
+        for s in TreeKind::ALL {
+            for n in 0..TreeKind::VARIANTS {
+                let (near, far) = (Model::tree(s, n), Model::tree(s, n).far());
+                assert_eq!(far, Model::FarTree(s, n));
+                assert!((far.height() - near.height()).abs() < 1.0, "{far:?} stands {} to {}", far.height(), near.height());
+                let (a, b) = (near.bounds(), far.bounds());
+                assert!(a.0.distance(b.0) < 1.5 && a.1.distance(b.1) < 1.5, "{far:?} fills {b:?}, {near:?} {a:?}");
+                assert!(far.mesh().count * 3 < near.mesh().count, "{far:?}: {} of {}", far.mesh().count, near.mesh().count);
+            }
+        }
     }
 
     #[test]

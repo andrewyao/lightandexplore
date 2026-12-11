@@ -306,10 +306,10 @@ fn chunk_land(map: &Map, c: &Chunk) -> Terrain {
         roads: c.roads.iter().map(|r| [glam::Vec2::new(r.a.x, r.a.y), glam::Vec2::new(r.b.x, r.b.y)]).collect(),
         road_width: ROAD_WIDTH,
         litter: match c.biome {
-            Biome::Forest => 1.0,
-            Biome::Marsh => 0.5,
-            Biome::Hills => 0.25,
-            Biome::Meadow => 0.12,
+            Biome::Forest => 0.6,
+            Biome::Marsh => 0.3,
+            Biome::Hills => 0.15,
+            Biome::Meadow => 0.07,
             Biome::Snow => 0.0,
         },
     }

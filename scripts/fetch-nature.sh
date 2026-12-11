@@ -49,14 +49,18 @@ for model in "${MODELS[@]}"; do
 done
 
 # In `engine::Model::ALL` order. The plain bush is the flowering one
-# without its flowers. `@NAME` is a model the bake makes itself.
+# without its flowers. `@NAME` is a model the bake makes itself. `~N`
+# simplifies a model to N triangles: the kit's are dense for what draws
+# by the hundred underfoot.
 echo "==> Baking $OUT"
 (cd "$ROOT" && cargo run --release -p engine --example bake_props -- \
   @birch-0 @birch-1 @birch-2 @broadleaf-0 @broadleaf-1 @broadleaf-2 \
   @spruce-0 @spruce-1 @spruce-2 \
-  "$CACHE/bush2.glb=bush!Flowers" "$CACHE/bush2.glb=flowerbush" \
+  "$CACHE/bush2.glb=bush!Flowers~400" "$CACHE/bush2.glb=flowerbush~600" \
   "$CACHE/rock1.glb" "$CACHE/rock2.glb" "$CACHE/rock3.glb" \
   @grass \
-  "$CACHE/mushroom.glb" "$CACHE/fern.glb" "$CACHE/clover.glb" "$CACHE/plant.glb" \
+  "$CACHE/mushroom.glb~320" "$CACHE/fern.glb~140" "$CACHE/clover.glb~150" "$CACHE/plant.glb" \
   @stump @log \
+  @birch-0-far @birch-1-far @birch-2-far @broadleaf-0-far @broadleaf-1-far @broadleaf-2-far \
+  @spruce-0-far @spruce-1-far @spruce-2-far \
   "$OUT")

@@ -29,13 +29,17 @@ pub struct MeshData {
     pub indices: Vec<u16>,
 }
 
+/// Sides round a smooth lathed shape.
 const SEGMENTS: usize = 32;
+/// Sides round a cylinder or cone: posts, towers, and walls of logs, of
+/// which a town has hundreds.
+const SIDES: usize = 16;
 const RINGS: usize = 16;
 
 pub fn build(shape: Shape) -> MeshData {
     match shape {
         Shape::Box => cube(),
-        Shape::Cylinder => lathe(&[
+        Shape::Cylinder => lathe(SIDES, &[
             [0.0, 0.5, 0.0, 1.0],
             [0.5, 0.5, 0.0, 1.0],
             [0.5, 0.5, 1.0, 0.0],
@@ -43,16 +47,16 @@ pub fn build(shape: Shape) -> MeshData {
             [0.5, -0.5, 0.0, -1.0],
             [0.0, -0.5, 0.0, -1.0],
         ]),
-        Shape::Sphere => lathe(&arc(0.0, PI, RINGS, 0.0)),
+        Shape::Sphere => lathe(SEGMENTS, &arc(0.0, PI, RINGS, 0.0)),
         Shape::Capsule => {
             let mut profile = arc(0.0, FRAC_PI_2, RINGS / 2, 0.5);
             profile.extend(arc(FRAC_PI_2, PI, RINGS / 2, -0.5));
-            lathe(&profile)
+            lathe(SEGMENTS, &profile)
         }
         Shape::Cone => {
             // The slant's outward normal: (height, radius) normalised.
             let (nr, ny) = (1.0 / 1.25f32.sqrt(), 0.5 / 1.25f32.sqrt());
-            lathe(&[
+            lathe(SIDES, &[
                 [0.0, 0.5, nr, ny],
                 [0.5, -0.5, nr, ny],
                 [0.5, -0.5, 0.0, -1.0],
@@ -76,6 +80,7 @@ const RING_TUBE: f32 = 0.04;
 /// A tube of radius `tube` swept around a circle of radius `radius`.
 fn ring(radius: f32, tube: f32) -> MeshData {
     lathe(
+        SEGMENTS,
         &(0..=RINGS * 2)
             .map(|i| {
                 let t = i as f32 / (RINGS * 2) as f32 * TAU;
@@ -238,19 +243,20 @@ fn arc(from: f32, to: f32, steps: usize, dy: f32) -> Vec<[f32; 4]> {
 }
 
 /// Sweeps `profile` (radius, y, normal radial, normal y), ordered top to
-/// bottom, around Y. Repeating a point with a new normal makes a crease.
-fn lathe(profile: &[[f32; 4]]) -> MeshData {
-    let mut vertices = Vec::with_capacity(profile.len() * (SEGMENTS + 1));
+/// bottom, around Y in `segments` sides. Repeating a point with a new
+/// normal makes a crease.
+fn lathe(segments: usize, profile: &[[f32; 4]]) -> MeshData {
+    let mut vertices = Vec::with_capacity(profile.len() * (segments + 1));
     for &[r, y, nr, ny] in profile {
-        for j in 0..=SEGMENTS {
-            let (s, c) = (j as f32 / SEGMENTS as f32 * TAU).sin_cos();
+        for j in 0..=segments {
+            let (s, c) = (j as f32 / segments as f32 * TAU).sin_cos();
             vertices.push(vertex([r * s, y, r * c], [nr * s, ny, nr * c]));
         }
     }
-    let row = SEGMENTS as u16 + 1;
+    let row = segments as u16 + 1;
     let mut indices = Vec::new();
     for k in 0..profile.len() as u16 - 1 {
-        for j in 0..SEGMENTS as u16 {
+        for j in 0..segments as u16 {
             let (a, b) = (k * row + j, k * row + j + 1);
             let (c, d) = (a + row, b + row);
             indices.extend([a, c, d, a, d, b]);

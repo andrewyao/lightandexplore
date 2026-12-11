@@ -906,7 +906,8 @@ impl Renderer {
                 let mut v = [0.0; 20];
                 v[..16].copy_from_slice(&i.model.to_cols_array());
                 v[16..].copy_from_slice(&linear4(i.color, i.material.id()));
-                Item { gpu: v, kind: i.shape as usize, bound: i.bound(), underfoot: false }
+                let kind = i.shape as usize;
+                Item { gpu: v, kind, far: kind, bound: i.bound(), underfoot: false }
             })
             .collect();
         let runs = sort_into_runs::<{ Shape::ALL.len() }>(&mut self.staging, &sights, &instances);
@@ -926,7 +927,7 @@ impl Renderer {
                 v[..16].copy_from_slice(&m.matrix().to_cols_array());
                 // The tint's alpha says whether its edges are forged.
                 v[16..].copy_from_slice(&linear4(m.tint, if m.forged { 2.0 } else { 1.0 }));
-                Item { gpu: v, kind: m.model.index(), bound: m.bound(), underfoot: m.model.underfoot() }
+                Item { gpu: v, kind: m.model.index(), far: m.model.far().index(), bound: m.bound(), underfoot: m.model.underfoot() }
             })
             .collect();
         let model_runs = sort_into_runs::<{ Model::ALL.len() }>(&mut self.model_staging, &sights, &models);
@@ -1488,11 +1489,13 @@ fn vertex_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer
 const PASSES: usize = 1 + CASCADES.len();
 
 /// What a pass draws: what lies inside all six of its planes, and ground
-/// cover only if `underfoot`. A plane that bounds nothing, as an endless
+/// cover only if `underfoot`, each thing as its far twin past `far`'s
+/// distance from its point. A plane that bounds nothing, as an endless
 /// far plane does, holds everything.
 struct Sight {
     planes: [glam::Vec4; 6],
     underfoot: bool,
+    far: Option<(Vec3, f32)>,
 }
 
 impl Sight {
@@ -1502,7 +1505,7 @@ impl Sight {
             let n = p.truncate().length();
             if n > 1e-6 { p / n } else { glam::Vec4::W }
         });
-        Sight { planes, underfoot: true }
+        Sight { planes, underfoot: true, far: None }
     }
 
     /// Whether any of the sphere at `center` of radius `reach` lies inside.
@@ -1515,17 +1518,24 @@ impl Sight {
         if (!self.underfoot && item.underfoot) || !self.holds(item.bound) {
             return None;
         }
-        Some(item.kind)
+        Some(match self.far {
+            Some((from, beyond)) if item.bound.0.distance(from) >= beyond => item.far,
+            _ => item.kind,
+        })
     }
 }
 
-/// The scene pass's sight, then each shadow map's. Ground cover casts only
-/// into the finest map: past it, its shadows are specks nobody misses.
+/// How far from the eye a tree draws as its far twin.
+const FAR: f32 = 35.0;
+
+/// The scene pass's sight, then each shadow map's. Past the finest map,
+/// shadows are coarse enough that ground cover casts none and trees cast
+/// their far twins'.
 fn sights(view: &View, suns: &[Mat4; CASCADES.len()]) -> [Sight; PASSES] {
     std::array::from_fn(|p| match p {
-        0 => Sight::of(view.view_proj()),
+        0 => Sight { far: Some((view.eye, FAR)), ..Sight::of(view.view_proj()) },
         1 => Sight::of(suns[0]),
-        _ => Sight { underfoot: false, ..Sight::of(suns[p - 1]) },
+        _ => Sight { underfoot: false, far: Some((view.eye, 0.0)), ..Sight::of(suns[p - 1]) },
     })
 }
 
@@ -1534,6 +1544,8 @@ struct Item {
     gpu: GpuInstance,
     /// Its shape's or model's place in `Shape::ALL` or `Model::ALL`.
     kind: usize,
+    /// Its far twin's place.
+    far: usize,
     /// A sphere that holds it.
     bound: (Vec3, f32),
     /// Whether it is ground cover.
@@ -1682,10 +1694,25 @@ mod tests {
     fn ground_cover_casts_only_into_the_finest_shadow_map() {
         let view = FollowCamera::new(Vec3::new(0.0, 1.0, 0.0), 0.0).view(1.5);
         let suns = CASCADES.map(|half| sun_view_proj(&view, SUN, half, 0.0));
-        let at = |kind, underfoot| Item { gpu: [0.0; 20], kind, bound: (Vec3::new(0.0, 0.2, 2.0), 0.3), underfoot };
+        let at = |kind, underfoot| Item { gpu: [0.0; 20], kind, far: kind, bound: (Vec3::new(0.0, 0.2, 2.0), 0.3), underfoot };
         let items = [at(0, true), at(1, false)];
         let runs = sort_into_runs::<2>(&mut Vec::new(), &sights(&view, &suns), &items);
         assert_eq!(runs, [[1, 1], [1, 1], [0, 1], [0, 1]]);
+    }
+
+    /// A tree near the eye draws whole in the scene and the finest shadow
+    /// map, and as its far twin in the wider maps; one far off draws as
+    /// its twin in the scene too.
+    #[test]
+    fn a_tree_draws_as_its_far_twin_far_off_and_in_the_wider_shadow_maps() {
+        let view = FollowCamera::new(Vec3::new(0.0, 1.0, 0.0), 0.0).view(1.5);
+        let ahead = view.view.inverse().transform_vector3(Vec3::NEG_Z);
+        let suns = CASCADES.map(|half| sun_view_proj(&view, SUN, half, 0.0));
+        let tree = |d: f32| Item { gpu: [0.0; 20], kind: 0, far: 1, bound: (view.eye + ahead * d, 5.0), underfoot: false };
+        let near = sort_into_runs::<2>(&mut Vec::new(), &sights(&view, &suns), &[tree(8.0)]);
+        assert_eq!(near, [[1, 0], [1, 0], [0, 1], [0, 1]]);
+        let far = sort_into_runs::<2>(&mut Vec::new(), &sights(&view, &suns), &[tree(60.0)]);
+        assert_eq!(far[0], [0, 1]);
     }
 
     /// The renderer files each instance under its shape's place in

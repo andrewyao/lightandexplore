@@ -117,6 +117,14 @@ grown from a seed: wood as tapered tubes, and leaves as cards, three
 crossed through one another to a cluster or laid along a spruce's boughs.
 `cargo run --release -p engine --example trees -- out.png` shows them.
 
+Drawn by the hundred underfoot, the kit's models are dense for their size,
+so the bake simplifies the bushes, the mushroom, the fern, and the clover
+to a triangle budget each (`~N` in the script), each texture layer to its
+share so the bush keeps its flowers. Each tree also has a far twin, grown
+from the same seed with only the trunk and first boughs as wood and one
+bigger cluster of leaves where three would be, a quarter of the
+triangles: the renderer draws it past 35 m and in the wider shadow maps.
+
 `scripts/fetch-nature.sh` downloads the GLBs from poly.pizza, checks them
 against pinned hashes, and bakes them again (`examples/bake_props/`).
 

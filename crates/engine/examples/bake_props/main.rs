@@ -6,7 +6,8 @@
 //!
 //! `PATH=NAME` names a model other than by its file, and `!MATERIAL` after
 //! it leaves out the primitives with that material: one bush file becomes
-//! a bush in flower and a plain one. `@NAME` is a model the baker makes
+//! a bush in flower and a plain one. `~TRIANGLES` at the end simplifies a
+//! model to at most that many triangles. `@NAME` is a model the baker makes
 //! itself, its texture painted here too (see `grow.rs`).
 //!
 //! Each GLB, from Quaternius's Stylized Nature MegaKit, becomes one model,
@@ -55,6 +56,10 @@ fn main() -> Result<()> {
             models.push((name.to_owned(), model));
             continue;
         }
+        let (spec, budget) = match spec.split_once('~') {
+            Some((spec, n)) => (spec, Some(n.parse::<usize>().map_err(|_| format!("{spec}: a budget that is not a number"))?)),
+            None => (spec, None),
+        };
         let (path, rest) = spec.split_once('=').unwrap_or((spec, ""));
         let (name, without) = rest.split_once('!').unwrap_or((rest, ""));
         let path = PathBuf::from(path);
@@ -67,7 +72,10 @@ fn main() -> Result<()> {
             name.to_owned()
         };
         let doc = Gltf::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let model = read_model(&doc, &mut layers, without).map_err(|e| format!("{name}: {e}"))?;
+        let mut model = read_model(&doc, &mut layers, without).map_err(|e| format!("{name}: {e}"))?;
+        if let Some(budget) = budget {
+            model = simplified(&model, budget);
+        }
         report(&name, &model);
         models.push((name, model));
     }
@@ -121,6 +129,7 @@ fn report(name: &str, model: &Model) {
     );
 }
 
+#[derive(Clone, Copy)]
 struct Vertex {
     position: [f32; 3],
     normal: [i8; 4],
@@ -270,6 +279,74 @@ fn read_model(doc: &Gltf, layers: &mut Layers, without: &str) -> Result<Model> {
         return Err("no triangles".into());
     }
     Ok(out)
+}
+
+/// `model` with its triangles collapsed to about `budget`, each texture
+/// layer to its share, so a small part such as a bush's flowers keeps
+/// its own few rather than melting into the rest.
+fn simplified(model: &Model, budget: usize) -> Model {
+    let total = model.indices.len() / 3;
+    let mut layers: Vec<u8> = model.vertices.iter().map(|v| v.layer).collect();
+    layers.sort_unstable();
+    layers.dedup();
+    let mut out = Model { vertices: Vec::new(), indices: Vec::new() };
+    for layer in layers {
+        let part: Vec<u16> = model
+            .indices
+            .chunks_exact(3)
+            .filter(|t| model.vertices[usize::from(t[0])].layer == layer)
+            .flatten()
+            .copied()
+            .collect();
+        let share = (budget * part.len() / 3).div_ceil(total).max(1);
+        let simple = simplified_part(model, &part, share);
+        let base = out.vertices.len() as u16;
+        out.vertices.extend(simple.vertices);
+        out.indices.extend(simple.indices.iter().map(|&i| base + i));
+    }
+    out
+}
+
+/// The triangles `indices` of `model` collapsed to at most `budget`.
+fn simplified_part(model: &Model, indices: &[u16], budget: usize) -> Model {
+    let positions: Vec<[f32; 3]> = model.vertices.iter().map(|v| v.position).collect();
+    // Corners split for a face's own normal or texture are welded into
+    // one, so the simplifier sees a surface rather than loose triangles.
+    let mut copies: BTreeMap<[u32; 3], Vec<u16>> = BTreeMap::new();
+    for (i, p) in positions.iter().enumerate() {
+        copies.entry(p.map(f32::to_bits)).or_default().push(i as u16);
+    }
+    let weld = |i: u16| u32::from(copies[&positions[usize::from(i)].map(f32::to_bits)][0]);
+    let indices: Vec<u32> = indices.iter().map(|&i| weld(i)).collect();
+    let kept = meshopt::simplify_decoder(&indices, &positions, budget * 3, 1.0, meshopt::SimplifyOptions::None, None);
+
+    // Each corner splits again into the copy that faces most nearly as its
+    // new triangle does, so facets stay crisp and keep their texture.
+    let mut remap: BTreeMap<u16, u16> = BTreeMap::new();
+    let mut out = Model { vertices: Vec::new(), indices: Vec::with_capacity(kept.len()) };
+    for tri in kept.chunks_exact(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(positions[tri[k] as usize]));
+        let face = (b - a).cross(c - a).normalize_or(Vec3::Y);
+        for &w in tri {
+            let copy = *copies[&positions[w as usize].map(f32::to_bits)]
+                .iter()
+                .max_by(|&&x, &&y| {
+                    let facing = |i: u16| {
+                        let n = model.vertices[usize::from(i)].normal;
+                        Vec3::new(n[0].into(), n[1].into(), n[2].into()).dot(face)
+                    };
+                    facing(x).total_cmp(&facing(y))
+                })
+                .expect("every corner has a copy");
+            let next = out.vertices.len() as u16;
+            let at = *remap.entry(copy).or_insert_with(|| {
+                out.vertices.push(model.vertices[usize::from(copy)]);
+                next
+            });
+            out.indices.push(at);
+        }
+    }
+    out
 }
 
 /// The bytes of an image stored in the GLB's binary chunk.

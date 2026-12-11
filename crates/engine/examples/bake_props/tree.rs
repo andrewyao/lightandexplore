@@ -231,8 +231,11 @@ fn grow(rng: &mut Rng, from: Sprout, rings: usize, droop: f32, wander: f32) -> V
         .collect()
 }
 
-/// Tree `variant` of `species`.
-pub(crate) fn tree(species: Species, variant: u64, layers: &mut Layers) -> Result<Model> {
+/// Tree `variant` of `species`, or, `far`, its twin for the distance: the
+/// same wood grown from the same seed, but only the trunk and the first
+/// boughs drawn, every other ring, and one bigger cluster of leaves where
+/// three would be.
+pub(crate) fn tree(species: Species, variant: u64, far: bool, layers: &mut Layers) -> Result<Model> {
     let shape = species.shape();
     let tl = TreeLayers::of(species, layers)?;
     let mut rng = Rng(0x7e3e ^ (variant << 16) ^ ((species as u64) << 32));
@@ -295,14 +298,28 @@ pub(crate) fn tree(species: Species, variant: u64, layers: &mut Layers) -> Resul
     };
     for b in &boughs {
         let sides = if b.order == 0 { shape.trunk_sides } else { shape.orders[b.order - 1].sides };
-        tube(&mut out, &b.rings, sides, tl.bark)?;
+        if !far {
+            tube(&mut out, &b.rings, sides, tl.bark)?;
+        } else if b.order == 0 || b.order < shape.orders.len() {
+            let last = b.rings.len() - 1;
+            let rings: Vec<(Vec3, f32)> =
+                b.rings.iter().enumerate().filter(|&(i, _)| i % 2 == 0 || i == last).map(|(_, r)| *r).collect();
+            tube(&mut out, &rings, sides.saturating_sub(2).max(3), tl.bark)?;
+        }
     }
     let crown = Crown::of(species, &boughs, &parents);
     match shape.leaves {
         Leaves::Clusters { size, per_bough } => {
+            // Far off, one bigger cluster where `per_bough` would be,
+            // kept inside the crown they fill.
+            let (per_bough, size, step) = if far {
+                (1, size * 1.5, 0.0)
+            } else {
+                (per_bough, size, 0.2)
+            };
             for &p in &parents {
                 for k in 0..per_bough {
-                    let t = 1.0 - 0.2 * k as f32;
+                    let t = 1.0 - step * k as f32 - if far { 0.15 } else { 0.0 };
                     let (at, _, _) = boughs[p].at(t);
                     let s = size * rng.range(0.8, 1.15);
                     cluster(&mut out, &mut rng, at, s, &crown, tl.leaves)?;
@@ -428,13 +445,13 @@ mod tests {
         let mut layers = Layers::default();
         for species in ALL {
             for variant in 0..3 {
-                let t = tree(species, variant, &mut layers).unwrap();
+                let t = tree(species, variant, false, &mut layers).unwrap();
                 let triangles = t.indices.len() / 3;
                 assert!((600..3500).contains(&triangles), "{species:?} {variant}: {triangles} triangles");
-                let again = tree(species, variant, &mut layers).unwrap();
+                let again = tree(species, variant, false, &mut layers).unwrap();
                 assert_eq!(t.indices, again.indices);
                 assert!(t.vertices.iter().zip(&again.vertices).all(|(a, b)| a.position == b.position && a.normal == b.normal));
-                let other = tree(species, variant + 1, &mut layers).unwrap();
+                let other = tree(species, variant + 1, false, &mut layers).unwrap();
                 assert!(other.vertices.len() != t.vertices.len() || other.vertices[0].position != t.vertices[0].position);
                 let top = t.vertices.iter().map(|v| v.position[1]).fold(0.0, f32::max);
                 assert!((7.0..14.0).contains(&top), "{species:?} {variant} stands {top} m");
@@ -446,25 +463,28 @@ mod tests {
     fn leaves_face_out_from_the_crown_and_wood_does_not_count_as_leaves() {
         let mut layers = Layers::default();
         for species in ALL {
-            let t = tree(species, 0, &mut layers).unwrap();
-            let leaves: Vec<&Vertex> = t.vertices.iter().filter(|v| v.material == Material::Foliage).collect();
-            assert!(leaves.len() > 100, "{species:?} has {} leaf corners", leaves.len());
-            let crown = match species {
-                Species::Spruce => Crown::Axis,
-                _ => Crown::Ball(leaves.iter().map(|v| Vec3::from(v.position)).sum::<Vec3>() / leaves.len() as f32),
-            };
-            let outward = leaves
-                .iter()
-                .filter(|v| {
-                    let n = Vec3::new(v.normal[0].into(), v.normal[1].into(), v.normal[2].into()) / 127.0;
-                    n.dot(crown.out(Vec3::from(v.position))) > 0.5
-                })
-                .count();
-            // A cluster's corners may poke past the middle the normals were
-            // taken from, but nearly all face out.
-            assert!(outward * 100 >= leaves.len() * 95, "{species:?}: {outward} of {} face out", leaves.len());
-            let bark = t.vertices.iter().filter(|v| v.material == Material::Plain).count();
-            assert!(bark > 100, "{species:?} has {bark} corners of wood");
+            for far in [false, true] {
+                let t = tree(species, 0, far, &mut layers).unwrap();
+                let leaves: Vec<&Vertex> = t.vertices.iter().filter(|v| v.material == Material::Foliage).collect();
+                assert!(leaves.len() > 60, "{species:?} has {} leaf corners", leaves.len());
+                let crown = match species {
+                    Species::Spruce => Crown::Axis,
+                    _ => Crown::Ball(leaves.iter().map(|v| Vec3::from(v.position)).sum::<Vec3>() / leaves.len() as f32),
+                };
+                let outward = leaves
+                    .iter()
+                    .filter(|v| {
+                        let n = Vec3::new(v.normal[0].into(), v.normal[1].into(), v.normal[2].into()) / 127.0;
+                        n.dot(crown.out(Vec3::from(v.position))) > 0.5
+                    })
+                    .count();
+                // A cluster's corners may poke past the middle the normals were
+                // taken from, but nearly all face out.
+                assert!(outward * 100 >= leaves.len() * 95, "{species:?}: {outward} of {} face out", leaves.len());
+                let bark = t.vertices.iter().filter(|v| v.material == Material::Plain).count();
+                let least = if far { 20 } else { 100 };
+                assert!(bark > least, "{species:?} has {bark} corners of wood");
+            }
         }
     }
 }
