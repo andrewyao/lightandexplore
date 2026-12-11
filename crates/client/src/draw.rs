@@ -154,6 +154,8 @@ fn land_environment(theme: Theme, biome: Biome) -> Environment {
         Theme::LavaCave => ([0.3, 0.11, 0.06], [0.3, 0.2, 0.17], [20.0, 80.0], Material::Stone),
         Theme::IceCave => ([0.32, 0.46, 0.6], [0.74, 0.86, 0.96], [22.0, 85.0], Material::Plain),
         Theme::River => ([0.58, 0.76, 0.9], [0.28, 0.48, 0.26], [35.0, 110.0], Material::Grass),
+        // High clear air, to see across the valley to its far rim.
+        Theme::Valley => ([0.6, 0.8, 0.98], [0.33, 0.46, 0.25], [55.0, 150.0], Material::Grass),
     };
     Environment {
         sky,
@@ -221,6 +223,26 @@ fn along(a: Vec3, b: Vec3, width: f32, color: [f32; 3], material: Material) -> I
 
 fn shape(shape: Shape, at: Vec3, size: Vec3, yaw: f32, color: [f32; 3], m: Material) -> Instance {
     Instance::new(shape, at, size, yaw, color).with_material(m)
+}
+
+/// The pale cloth of a flying robe, and its hem.
+const ROBE: [f32; 3] = [0.84, 0.88, 0.94];
+const ROBE_HEM: [f32; 3] = [0.32, 0.58, 0.84];
+
+/// Two posts and a bar facing the road along `yaw`, three flying robes
+/// hung from it.
+fn robe_rack(art: &mut ChunkArt, at: Vec3, yaw: f32) {
+    let side = engine::facing(yaw + std::f32::consts::FRAC_PI_2);
+    for k in [-1.1, 1.1] {
+        art.instances.push(rod(at + side * k, at + side * k + Vec3::Y * 2.2, [0.14, 0.14], WOOD, Material::Wood));
+    }
+    let bar = at + Vec3::Y * 2.05;
+    art.instances.push(rod(bar - side * 1.3, bar + side * 1.3, [0.1, 0.1], WOOD, Material::Wood));
+    for i in [-0.65, 0.0, 0.65] {
+        let top = bar + side * i;
+        art.instances.push(shape(Shape::Box, top - Vec3::Y * 0.65, Vec3::new(0.52, 1.25, 0.07), yaw, ROBE, Material::Fabric));
+        art.instances.push(shape(Shape::Box, top - Vec3::Y * 1.25, Vec3::new(0.54, 0.1, 0.09), yaw, ROBE_HEM, Material::Fabric));
+    }
 }
 
 /// A town's dressed stone, for walls, towers, and a city's houses.
@@ -501,6 +523,7 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                     Material::Tile,
                 ));
             }
+            PropKind::RobeRack => robe_rack(&mut art, at, p.yaw),
             PropKind::Pillar => art.instances.push(shape(
                 Shape::Cylinder,
                 at + Vec3::Y * (s.y / 2.0),

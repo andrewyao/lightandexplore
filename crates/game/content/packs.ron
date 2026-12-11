@@ -13,6 +13,8 @@
         (themes: [SpiderCave], species: GiantSpider, count: 1, extra: 1),
         (themes: [LavaCave], species: LavaGuardian, count: 1, extra: 1),
         (themes: [IceCave], species: IceSoldier, count: 2, extra: 1),
+        (themes: [Valley], roll: (0, 3), species: Stag, count: 2, extra: 1),
+        (themes: [Valley], species: DireWolf, count: 1, extra: 1),
         (biomes: [Meadow], roll: (0, 2), species: Deer, count: 2, extra: 2),
         (biomes: [Meadow], species: Fox, count: 1, extra: 1),
         (biomes: [Forest, Snow], roll: (0, 3), species: Wolf, count: 2, extra: 2),

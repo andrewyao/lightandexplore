@@ -194,6 +194,7 @@ impl Species {
             Theme::LavaCave => (Species::LavaTitan, Species::LavaGuardian),
             Theme::IceCave => (Species::IceKnight, Species::IceSoldier),
             Theme::River => (Species::GreatCroc, Species::Crocodile),
+            Theme::Valley => (Species::Guardian, Species::Stag),
         }
     }
 

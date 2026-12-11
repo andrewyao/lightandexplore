@@ -394,6 +394,7 @@ impl Room {
             derived: Default::default(),
             poison: None,
             gliding: false,
+            at_rack: false,
             saved_town: town,
             furthest: save.furthest.max(town),
             brain: Brain::default(),
@@ -1472,11 +1473,12 @@ impl Room {
     }
 
     /// Walks, climbs, and drops every hero; a long fall costs health, and
-    /// so does wading in lava.
+    /// so does wading in lava. Heroes passing a valley's rack take a robe.
     fn move_heroes(&mut self) {
         use crate::physics::{FALL_HURT, LAVA_BURN, Motion, SAFE_FALL, standing_in, step};
         let map = self.map.as_ref().expect("checked in tick");
         let now = self.now;
+        let mut racks = Vec::new();
         for a in self.actors.values_mut() {
             let Some(h) = a.hero() else { continue };
             let motion = Motion::hero(crate::stats::BASE_SPEED * h.derived.speed, a.leap_until > now, h.gear.climbs(), h.pack.robe());
@@ -1488,11 +1490,18 @@ impl Room {
             let input = if a.alive() { &a.input } else { &still };
             let (body, landed) = step(a.body, input, motion, map);
             a.body = body;
-            if let Kind::Hero(h) = &mut a.kind
-                && h.gliding != body.gliding
-            {
-                h.gliding = body.gliding;
-                h.refresh();
+            let rack = map.route.valleys.values().map(|v| v.rack()).find(|r| r.distance(body.pos) < crate::world::RACK_REACH);
+            if let Kind::Hero(h) = &mut a.kind {
+                if let Some(r) = rack
+                    && a.status == Status::Alive
+                {
+                    racks.push((a.id, map.route.level_at(r), !h.at_rack));
+                }
+                h.at_rack = rack.is_some();
+                if h.gliding != body.gliding {
+                    h.gliding = body.gliding;
+                    h.refresh();
+                }
             }
             if !a.alive() {
                 continue;
@@ -1516,6 +1525,27 @@ impl Room {
                     crit: false,
                 },
             ));
+        }
+        for (id, level, arrived) in racks {
+            self.take_robe(id, level, arrived);
+        }
+    }
+
+    /// At a valley's rack, a robe of `level` for `id`, unless it already
+    /// carries one as good. A full pack takes none, said once, as it
+    /// `arrived`.
+    fn take_robe(&mut self, id: ActorId, level: u8, arrived: bool) {
+        let mut took = None;
+        self.with_hero(id, |h| {
+            if h.pack.robe().is_some_and(|l| l >= level) {
+                return;
+            }
+            took = Some(h.pack.add_item(Item::plain(Base::FlyingRobe, level)));
+        });
+        match took {
+            Some(true) => self.note(id, format!("You take a level {level} Flying Robe from the rack. Step off any high place and it opens.")),
+            Some(false) if arrived => self.note(id, "Your backpack is full: no room for a Flying Robe."),
+            _ => {}
         }
     }
 

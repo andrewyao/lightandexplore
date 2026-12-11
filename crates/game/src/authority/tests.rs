@@ -1843,3 +1843,125 @@ fn a_robes_glide_off_a_cliff_and_the_replica_knows() {
     assert!(high - low > 6.0, "came down from {high} to {low}");
     assert!(fastest < 10.0, "borne down, never falling freely: {fastest}");
 }
+
+/// What one tick tells `conn`.
+fn told(room: &mut Room, conn: u64) -> Vec<String> {
+    room.tick()
+        .send
+        .iter()
+        .filter(|(to, _)| *to == To::One(ConnId(conn)))
+        .filter_map(|(_, f)| match wire::decode_server(f.as_bytes()) {
+            Ok(ServerMsg::Notice(text)) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn robes(room: &Room, who: ActorId) -> Vec<u8> {
+    let h = room.actors[&who].hero().expect("hero");
+    h.pack.items.iter().filter(|i| i.base == Base::FlyingRobe).map(|i| i.level).collect()
+}
+
+#[test]
+fn a_valleys_rack_hands_each_hero_who_comes_by_one_robe_and_its_companion_too() {
+    let mut room = Room::new(10);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    ticks(&mut room, 2);
+    let bot = room
+        .actors
+        .values()
+        .find(|x| x.hero().is_some_and(|h| !h.human && h.owner.is_none()))
+        .map(|x| x.id)
+        .expect("town 1's tavern has bots");
+    room.place(a, room.actors[&bot].body.pos + Vec2::new(1.0, 0.0));
+    room.with_hero(a, |h| h.pack.gold = 100_000);
+    act(&mut room, 1, Action::Recruit(bot));
+
+    let v = *room.map().route.valleys.values().next().expect("a valley on the road");
+    let level = room.map().route.level_at(v.rack());
+    let by = v.rack() - v.ahead * 3.0;
+    room.place(a, by);
+    let said = told(&mut room, 1);
+    assert_eq!(robes(&room, a), vec![level], "one robe of the leg's level");
+    assert!(said.iter().any(|s| s.contains("Flying Robe")), "{said:?}");
+    ticks(&mut room, 40);
+    assert_eq!(robes(&room, a), vec![level], "and only one, however long it stays");
+    assert_eq!(robes(&room, bot), vec![level], "its companion followed and took one too");
+
+    room.place(a, by - v.ahead * 40.0);
+    ticks(&mut room, 2);
+    room.place(a, by);
+    ticks(&mut room, 2);
+    assert_eq!(robes(&room, a), vec![level], "coming back takes no second");
+}
+
+#[test]
+fn a_full_backpack_leaves_the_rack_empty_handed_and_says_so_once() {
+    let mut room = Room::new(10);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    room.with_hero(a, |h| {
+        while h.pack.add_item(Item::plain(Base::Cap, 1)) {}
+    });
+    let v = *room.map().route.valleys.values().next().expect("a valley on the road");
+    room.place(a, v.rack() - v.ahead * 3.0);
+    let said = told(&mut room, 1);
+    assert!(robes(&room, a).is_empty(), "no room, no robe");
+    assert!(said.iter().any(|s| s.contains("backpack is full")), "{said:?}");
+    let mut later = Vec::new();
+    for _ in 0..20 {
+        later.extend(told(&mut room, 1));
+    }
+    assert!(!later.iter().any(|s| s.contains("backpack is full")), "said once: {later:?}");
+    assert!(robes(&room, a).is_empty());
+    let pos = room.actors[&a].body.pos;
+    let x = room.actors.get_mut(&a).expect("a");
+    x.body.z += 30.0;
+    for _ in 0..TICK_HZ * 2 {
+        room.tick();
+    }
+    assert!(!room.actors[&a].body.gliding, "and with no robe it cannot glide");
+    assert!(room.actors[&a].body.pos.distance(pos) < 5.0);
+}
+
+#[test]
+fn a_companion_follows_its_player_off_the_cliff_top_and_over_the_valley() {
+    let mut room = Room::new(10);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    ticks(&mut room, 2);
+    let bot = room
+        .actors
+        .values()
+        .find(|x| x.hero().is_some_and(|h| !h.human && h.owner.is_none()))
+        .map(|x| x.id)
+        .expect("town 1's tavern has bots");
+    room.place(a, room.actors[&bot].body.pos + Vec2::new(1.0, 0.0));
+    room.with_hero(a, |h| h.pack.gold = 100_000);
+    act(&mut room, 1, Action::Recruit(bot));
+
+    let v = *room.map().route.valleys.values().next().expect("a valley on the road");
+    room.place(a, v.rack() - v.ahead * 4.0);
+    ticks(&mut room, 20);
+    let yaw = crate::geom::yaw_toward(v.ahead);
+    let mut glided = BTreeSet::new();
+    for t in 0..40 * TICK_HZ {
+        let input = Input {
+            tick: Tick(t + 1),
+            mv: Vec2::new(1.0, 0.0),
+            yaw,
+            ..Input::default()
+        };
+        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input))).expect("input");
+        room.tick();
+        for who in [a, bot] {
+            if room.actors[&who].body.gliding {
+                glided.insert(who);
+            }
+        }
+    }
+    assert!(glided.contains(&a) && glided.contains(&bot), "both glided: {glided:?}");
+    for who in [a, bot] {
+        let (along, _) = v.place(room.actors[&who].body.pos);
+        assert!(along > v.rims().1, "{who:?} is over the far rim, {along} m past the middle");
+    }
+}

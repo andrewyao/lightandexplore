@@ -42,13 +42,13 @@ pub const MAX_GLIDE: f32 = 15.0;
 /// jump by this much, metres per second: no jump on level ground opens it.
 pub const OPEN_MARGIN: f32 = 1.5;
 /// How fast an open robe brings the fall to its sink, per second.
-const SETTLE: f32 = 3.0;
+const SETTLE: f32 = 6.0;
 /// How fast full grip would turn a glide to the input, per second.
 const TURN: f32 = 2.0;
 /// A flying robe's steady descent and the way it keeps on, metres per
 /// second.
 pub const ROBE_SINK: f32 = 1.2;
-pub const ROBE_AIRSPEED: f32 = 8.0;
+pub const ROBE_AIRSPEED: f32 = 9.0;
 /// The grip a flying robe nears with level but never reaches.
 pub const MAX_GRIP: f32 = 0.9;
 /// Levels over which a robe's grip closes most of the way to `MAX_GRIP`.
@@ -942,7 +942,7 @@ mod tests {
             }
         }
 
-        let ledge = land(|x| if x <= 16.0 { 6.0 } else { 0.0 });
+        let ledge = strip(4, |x| if x <= 16.0 { 6.0 } else { 0.0 });
         let m = Motion::hero(5.0, false, false, Some(1));
         let mut b = standing(&ledge, 14.0);
         let mut glided = false;

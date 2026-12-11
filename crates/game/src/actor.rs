@@ -68,6 +68,8 @@ pub(crate) struct Hero {
     pub poison: Option<Poison>,
     /// Its body's flying robe is open, as of the last step.
     pub gliding: bool,
+    /// It stood within reach of a valley's rack last tick.
+    pub at_rack: bool,
     pub saved_town: u16,
     /// The furthest town it has reached in any room.
     pub furthest: u16,

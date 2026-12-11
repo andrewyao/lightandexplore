@@ -84,6 +84,26 @@ const RIVER_REACH: f32 = 160.0;
 const RIVER_DEPTH: f32 = 2.6;
 /// A cave's walls stand this far from the road.
 const CAVE_FLOOR: f32 = 13.0;
+/// A valley leg's road climbs to a cliff top this high, falls to a valley
+/// floor, and goes on from a lower far rim.
+const VALLEY_NEAR: f32 = 28.0;
+const VALLEY_FLOOR: f32 = 1.0;
+const VALLEY_FAR: f32 = 16.0;
+/// A valley leg runs this much longer than another, so its road climbs
+/// to the cliff top as gently as any road.
+const VALLEY_STRETCH: f32 = 1.35;
+/// The road starts its climb this far from a town's centre, and tops out
+/// this far short of the rim.
+const VALLEY_SETTLE: f32 = 30.0;
+const VALLEY_TOP: f32 = 4.0;
+/// From the valley's middle along the road to the top of either wall, and
+/// to its foot: the walls are cliffs a step short of sheer.
+const VALLEY_RIM: f32 = 26.0;
+const VALLEY_FOOT: f32 = 21.0;
+/// Out from the road, the valley runs this far before the land closes it.
+const VALLEY_REACH: f32 = 120.0;
+/// Heroes this near a valley's rack take a robe from it, across the road.
+pub const RACK_REACH: f32 = 10.0;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ChunkKey {
@@ -162,6 +182,8 @@ impl Biome {
             Theme::SpiderCave | Theme::LavaCave | Theme::IceCave => Biome::Hills,
             Theme::River if matches!(wild, Biome::Snow | Biome::Hills) => Biome::Forest,
             Theme::River => wild,
+            Theme::Valley if matches!(wild, Biome::Snow | Biome::Meadow) => Biome::Hills,
+            Theme::Valley => wild,
         }
     }
 
@@ -191,16 +213,20 @@ pub enum Theme {
     IceCave,
     /// A wide river to swim across; crocodiles.
     River,
+    /// Off a cliff top, over a deep valley, to a lower far rim, borne on
+    /// flying robes; stags and dire wolves on the valley floor.
+    Valley,
 }
 
 impl Theme {
-    pub const ALL: [Theme; 6] = [
+    pub const ALL: [Theme; 7] = [
         Theme::Grassland,
         Theme::SnowPeak,
         Theme::SpiderCave,
         Theme::LavaCave,
         Theme::IceCave,
         Theme::River,
+        Theme::Valley,
     ];
 
     /// The first leg either harsh cave may fall on.
@@ -214,6 +240,7 @@ impl Theme {
             Theme::LavaCave => "Lava Cave",
             Theme::IceCave => "Ice Cave",
             Theme::River => "River Crossing",
+            Theme::Valley => "Cliff Valley",
         }
     }
 
@@ -270,6 +297,9 @@ pub enum PropKind {
     Web,
     /// Reeds on a river's bank.
     Reed,
+    /// Flying robes hung at a valley's cliff top: each hero who comes by
+    /// takes one.
+    RobeRack,
 }
 
 impl PropKind {
@@ -339,7 +369,7 @@ impl Prop {
             }
             // A plank's yaw runs along the gate.
             PropKind::Gate { .. } if !open => self.wall(facing(self.yaw)),
-            PropKind::Pillar | PropKind::Shrine | PropKind::Waystone => circle(0.6),
+            PropKind::Pillar | PropKind::Shrine | PropKind::Waystone | PropKind::RobeRack => circle(0.6),
             PropKind::Tower => circle(0.5 * self.size.x),
             PropKind::Spire => circle(0.5 * self.size.x),
             PropKind::Crystal(_) => circle(0.35 * self.size.x),
@@ -445,6 +475,56 @@ pub struct River {
     pub level: f32,
 }
 
+/// Where a valley leg's road runs off a cliff, over a valley, and on from
+/// its lower far rim. The road runs straight across.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Valley {
+    /// The middle of the valley floor, on the road.
+    pub center: Vec2,
+    /// Along the road toward the leg's town.
+    pub ahead: Vec2,
+    /// How far along the road the towns before and after lie, from the
+    /// middle.
+    pub from: f32,
+    pub to: f32,
+}
+
+impl Valley {
+    /// How far `p` is past the valley's middle along the road, and out
+    /// from the road.
+    pub fn place(&self, p: Vec2) -> (f32, f32) {
+        let d = p - self.center;
+        let along = d.dot(self.ahead);
+        (along, (d - self.ahead * along).length())
+    }
+
+    /// The robe rack, on the cliff top at the road's right hand.
+    pub fn rack(&self) -> Vec2 {
+        let right = Vec2::new(-self.ahead.y, self.ahead.x);
+        self.center - self.ahead * (VALLEY_RIM + 6.0) + right * (ROAD_WIDTH + 1.0)
+    }
+
+    /// Where the near and far rims' tops are along the road, from the
+    /// middle.
+    pub fn rims(&self) -> (f32, f32) {
+        (-VALLEY_RIM, VALLEY_RIM)
+    }
+
+    /// How far up its rim's height the road has climbed at `along`, 0 by
+    /// either town and 1 near the rims: evenly, so no stretch is steeper
+    /// than the rest.
+    fn climbed(&self, along: f32) -> f32 {
+        let top = VALLEY_RIM + VALLEY_TOP;
+        if along < 0.0 {
+            let start = self.from + VALLEY_SETTLE;
+            ((along - start) / (-top - start)).clamp(0.0, 1.0)
+        } else {
+            let start = self.to - VALLEY_SETTLE;
+            ((start - along) / (start - top)).clamp(0.0, 1.0)
+        }
+    }
+}
+
 impl River {
     /// How far `p` is from the river's middle line, across it.
     pub fn across(&self, p: Vec2) -> f32 {
@@ -523,6 +603,8 @@ pub struct Route {
     pub legs: Vec<Theme>,
     /// The river across each river leg's road, by leg.
     pub rivers: BTreeMap<usize, River>,
+    /// The valley across each valley leg's road, by leg.
+    pub valleys: BTreeMap<usize, Valley>,
 }
 
 /// The nearest piece of road to a point.
@@ -542,20 +624,26 @@ impl Route {
         let mut drift = 0.0f32;
         let mut towns = vec![Vec2::ZERO];
         let mut path = vec![Vec2::ZERO];
-        for _ in 1..MAX_TOWNS {
+        let legs = legs(seed);
+        for &leg in &legs[1..] {
             drift = (drift + rng.range(-0.7, 0.7)).clamp(-1.0, 1.0);
             let heading = base + drift;
             let from = *towns.last().expect("starts with town 0");
-            let to = from + facing(heading) * rng.range(230.0, 320.0);
+            let stretch = if leg == Theme::Valley { VALLEY_STRETCH } else { 1.0 };
+            let to = from + facing(heading) * rng.range(230.0, 320.0) * stretch;
             let side = facing(heading + std::f32::consts::FRAC_PI_2);
             for t in [0.25, 0.5, 0.75] {
                 let bend = rng.range(-22.0, 22.0);
                 path.push(from.lerp(to, t) + side * bend);
             }
+            if leg == Theme::Valley {
+                // Straight over the valley, so a glide along the road keeps to it.
+                let at = path.len() - 2;
+                path[at] = path[at - 1].lerp(path[at + 1], 0.5);
+            }
             path.push(to);
             towns.push(to);
         }
-        let legs = legs(seed);
         let rivers = legs
             .iter()
             .enumerate()
@@ -572,11 +660,28 @@ impl Route {
                 (n, river)
             })
             .collect();
+        let valleys = legs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t == Theme::Valley)
+            .map(|(n, _)| {
+                let at = 4 * (n - 1);
+                let (center, ahead) = (path[at + 2], (path[at + 3] - path[at + 1]).normalize_or_zero());
+                let valley = Valley {
+                    center,
+                    ahead,
+                    from: (towns[n - 1] - center).dot(ahead),
+                    to: (towns[n] - center).dot(ahead),
+                };
+                (n, valley)
+            })
+            .collect();
         Route {
             towns,
             path,
             legs,
             rivers,
+            valleys,
         }
     }
 
@@ -1002,9 +1107,30 @@ pub fn height_at(seed: u64, route: &Route, p: Vec2) -> f32 {
                 ground -= 2.2 * lava_channel(seed, p, road) * smoothstep(TOWN_RADIUS + 4.0, TOWN_RADIUS + 10.0, town);
             }
         }
+        Theme::Valley => {
+            // The road climbs to the cliff top and comes down from the far
+            // rim; the land closes the valley off away from the road and
+            // around each town.
+            if let Some(v) = route.valleys.get(&piece.leg) {
+                let (along, _) = v.place(p);
+                let rim = if along < 0.0 { VALLEY_NEAR } else { VALLEY_FAR };
+                ground += (rim - ground).max(0.0) * v.climbed(along) * valley_spread(v, p);
+            }
+        }
         Theme::Grassland | Theme::River => {}
     }
     let mut h = ground + detail * open + walls;
+    // After the road's flattening, or the road would fill the valley.
+    if theme == Theme::Valley
+        && let Some(v) = route.valleys.get(&piece.leg)
+    {
+        let (along, _) = v.place(p);
+        // Straight down from a sharp lip: a rounded one would walk a hero
+        // down the first metres of the drop.
+        let cut = ((VALLEY_RIM - along.abs()) / (VALLEY_RIM - VALLEY_FOOT)).clamp(0.0, 1.0) * valley_spread(v, p);
+        let floor = VALLEY_FLOOR + 2.5 * rolling;
+        h += (floor - h) * cut;
+    }
     if let Some(r) = route.river_near(p, 100.0) {
         // Dry ground well above the surface beside the river, so only its
         // bed floods; then the bed, shelving to its ends.
@@ -1016,6 +1142,11 @@ pub fn height_at(seed: u64, route: &Route, p: Vec2) -> f32 {
         h += (r.level - RIVER_DEPTH - h) * bed;
     }
     h.clamp(0.0, MAX_HEIGHT)
+}
+
+/// 1 by the road across a valley, falling to 0 where the land closes it.
+fn valley_spread(v: &Valley, p: Vec2) -> f32 {
+    1.0 - smoothstep(VALLEY_REACH, VALLEY_REACH + 50.0, v.place(p).1)
 }
 
 fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
@@ -1283,6 +1414,12 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
         }
     }
 
+    for v in route.valleys.values() {
+        if ChunkKey::of(v.rack()) == key {
+            props.push(Prop::new(PropKind::RobeRack, v.rack(), yaw_of(-v.ahead), Vec3::new(1.0, 1.0, 1.0)));
+        }
+    }
+
     let road_dist = |p: Vec2| roads.iter().map(|r| r.distance(p)).fold(f32::INFINITY, f32::min);
     let town_clear = |p: Vec2| {
         route
@@ -1453,8 +1590,8 @@ struct Laid {
 /// By a river, the grassland's, since crocodiles keep to the water.
 fn camp(theme: Theme, biome: Biome) -> (Species, Species) {
     match theme {
-        Theme::Grassland | Theme::River if matches!(biome, Biome::Hills) => (Species::DireWolf, Species::Stag),
-        Theme::Grassland | Theme::River => (Species::DireWolf, Species::Wolf),
+        Theme::Grassland | Theme::River | Theme::Valley if matches!(biome, Biome::Hills) => (Species::DireWolf, Species::Stag),
+        Theme::Grassland | Theme::River | Theme::Valley => (Species::DireWolf, Species::Wolf),
         t => (Species::guardian_of(t).1, Species::guardian_of(t).1),
     }
 }
@@ -1617,9 +1754,10 @@ mod tests {
         for (n, t) in r.towns.iter().enumerate() {
             assert_eq!(r.path[4 * n], *t);
         }
-        for w in r.towns.windows(2) {
+        for (n, w) in r.towns.windows(2).enumerate() {
             let d = w[0].distance(w[1]);
-            assert!((230.0..=320.0).contains(&d), "{d}");
+            let stretch = if r.legs[n + 1] == Theme::Valley { VALLEY_STRETCH } else { 1.0 };
+            assert!((230.0 * stretch..=320.0 * stretch).contains(&d), "{d}");
         }
         for w in r.path.windows(2) {
             assert!(w[0].distance(w[1]) < 120.0, "no long jumps in the road");
@@ -1738,9 +1876,11 @@ mod tests {
                 for z in 0..HEIGHT_SIDE {
                     for x in 0..HEIGHT_SIDE {
                         let p = sample_pos(&c, x, z);
-                        // A river's bed and banks cut the road.
+                        // A river's bed and banks cut the road, and a valley's walls.
+                        let across_valley = route.valleys.get(&route.piece(p).leg).is_some_and(|v| v.place(p).0.abs() < VALLEY_RIM + HEIGHT_STEP);
                         let on_road = c.roads.iter().any(|r| r.distance(p) <= ROAD_WIDTH)
-                            && route.river_near(p, 2.0).is_none();
+                            && route.river_near(p, 2.0).is_none()
+                            && !across_valley;
                         let in_town = route.nearest_town(p).1 <= TOWN_RADIUS;
                         if on_road || in_town {
                             checked += 1;
@@ -1834,13 +1974,16 @@ mod tests {
 
     /// The first leg of `theme` on the road of world `seed`, and that seed.
     fn leg_of(theme: Theme) -> (u64, Route, usize) {
-        (0..)
-            .find_map(|seed| {
-                let r = Route::new(seed);
-                let n = r.legs.iter().take(12).position(|t| *t == theme)?;
-                Some((seed, r, n))
-            })
-            .expect("some world has it")
+        legs_of(theme).next().expect("some world has it")
+    }
+
+    /// The first leg of `theme` in each world that has one early on.
+    fn legs_of(theme: Theme) -> impl Iterator<Item = (u64, Route, usize)> {
+        (0..).filter_map(move |seed| {
+            let r = Route::new(seed);
+            let n = r.legs.iter().take(12).position(|t| *t == theme)?;
+            Some((seed, r, n))
+        })
     }
 
     /// Height samples of the chunks along leg `n`'s road, by where they lie.
@@ -1941,22 +2084,25 @@ mod tests {
     #[test]
     fn each_leg_breeds_its_own_beasts_and_guardian() {
         for theme in Theme::ALL.into_iter().filter(|t| *t != Theme::Grassland) {
-            let (seed, r, n) = leg_of(theme);
             let (guardian, kin) = Species::guardian_of(theme);
-            let mut map = Map::new(seed);
-            let lair = r.lair(n).expect("lair");
-            let spawns = map.ensure(ChunkKey::of(lair)).spawns.clone();
-            assert!(
-                spawns.iter().any(|s| matches!(s, Spawn::Guardian { species, .. } if *species == guardian)),
-                "{theme:?}'s town is guarded by a {guardian:?}"
-            );
+            // Over a few such legs, so one leg's luck with its packs does
+            // not decide.
             let mut seen = BTreeSet::new();
-            for (_, _, c) in leg_samples(seed, &r, n).iter().step_by(HEIGHT_SIDE * HEIGHT_SIDE) {
-                for s in &c.spawns {
-                    if let Spawn::Pack { species, at, .. } = s {
-                        seen.insert(*species);
-                        if theme == Theme::River && *species == Species::Crocodile {
-                            assert_eq!(c.pool_at(*at).map(|p| p.0), Some(Pool::Water), "a crocodile starts in the water");
+            for (seed, r, n) in legs_of(theme).take(3) {
+                let mut map = Map::new(seed);
+                let lair = r.lair(n).expect("lair");
+                let spawns = map.ensure(ChunkKey::of(lair)).spawns.clone();
+                assert!(
+                    spawns.iter().any(|s| matches!(s, Spawn::Guardian { species, .. } if *species == guardian)),
+                    "{theme:?}'s town is guarded by a {guardian:?}"
+                );
+                for (_, _, c) in leg_samples(seed, &r, n).iter().step_by(HEIGHT_SIDE * HEIGHT_SIDE).filter(|s| s.2.theme == theme) {
+                    for s in &c.spawns {
+                        if let Spawn::Pack { species, at, .. } = s {
+                            seen.insert(*species);
+                            if theme == Theme::River && *species == Species::Crocodile {
+                                assert_eq!(c.pool_at(*at).map(|p| p.0), Some(Pool::Water), "a crocodile starts in the water");
+                            }
                         }
                     }
                 }
@@ -1967,6 +2113,68 @@ mod tests {
                 assert!(seen.iter().all(|s| !strays.contains(s)), "{theme:?}: {seen:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_valley_falls_from_a_cliff_top_to_its_floor_and_rises_to_a_lower_far_rim() {
+        let (seed, r, n) = leg_of(Theme::Valley);
+        let v = r.valleys[&n];
+        let at = |along: f32| height_at(seed, &r, v.center + v.ahead * along);
+        let (near, far) = v.rims();
+        let (top, floor, other) = (at(near), at(0.0), at(far));
+        assert!((25.0..=35.0).contains(&(top - floor)), "a {} m drop", top - floor);
+        assert!((10.0..=15.0).contains(&(top - other)), "the far rim {} m lower", top - other);
+        assert!((50.0..=80.0).contains(&(far - near)), "{} m across", far - near);
+        let steepest = (0..8).map(|i| (at(near + i as f32) - at(near + i as f32 + 1.0)).abs()).fold(0.0, f32::max);
+        assert!(steepest > 2.0, "a cliff, not a slope: {steepest}");
+        assert!(at(near - 6.0) > top - 1.0, "the road tops out before the edge");
+
+        let rack = v.rack();
+        let c = generate(seed, ChunkKey::of(rack), &r);
+        assert_eq!(c.props.iter().filter(|p| p.kind == PropKind::RobeRack).count(), 1);
+        assert!(r.piece(rack).distance < RACK_REACH - ROAD_WIDTH, "beside the road, in reach from all of it");
+        assert!(height_at(seed, &r, rack) > top - 1.0, "on the cliff top");
+    }
+
+    /// From the cliff top `back` metres short of the near rim, walks off
+    /// turned `off` radians from the road, with a level 1 robe: how far
+    /// past the valley's middle it landed, and how high.
+    fn glide_over(seed: u64, v: Valley, back: f32, off: f32) -> (f32, f32) {
+        use crate::physics::{Motion, step};
+        let mut map = Map::new(seed);
+        for i in -3..=4 {
+            for k in ChunkKey::of(v.center + v.ahead * (i as f32 * 25.0)).around(2) {
+                map.ensure(k);
+            }
+        }
+        let start = v.center + v.ahead * (v.rims().0 - back);
+        let mut b = crate::model::Body { pos: start, z: map.height(start).expect("built"), ..Default::default() };
+        let input = crate::model::Input {
+            mv: Vec2::new(1.0, 0.0),
+            yaw: yaw_of(v.ahead) + off,
+            ..Default::default()
+        };
+        let mut glided = false;
+        for _ in 0..60 * crate::TICK_HZ {
+            let (next, landed) = step(b, &input, Motion::hero(5.0, false, false, Some(1)), &map);
+            b = next;
+            glided |= b.gliding;
+            if glided && landed.is_some() {
+                return (v.place(b.pos).0, b.z);
+            }
+        }
+        panic!("never landed: {b:?}");
+    }
+
+    #[test]
+    fn a_level_one_robe_walked_off_along_the_road_clears_the_valley_and_one_at_a_slant_falls_short() {
+        let (seed, r, n) = leg_of(Theme::Valley);
+        let v = r.valleys[&n];
+        let floor = height_at(seed, &r, v.center);
+        let (along, z) = glide_over(seed, v, 6.0, 0.0);
+        assert!(along > v.rims().1 && z > floor + 5.0, "over the far rim: {along} m along, {z} m up");
+        let (along, z) = glide_over(seed, v, 6.0, 0.9);
+        assert!(along < v.rims().1 && z < floor + 3.0, "short, on the floor: {along} m along, {z} m up");
     }
 
     /// Every chunk within three of the road through the first `legs` legs
@@ -2010,9 +2218,9 @@ mod tests {
         // only on purpose: a new piece, or a changed table, moves the world
         // under every saved seed.
         let want = [
-            (7_807_403_159_591_137_990, 13_720_386_953_649_321_250),
-            (8_479_225_845_277_835_225, 11_226_025_764_099_741_600),
-            (11_447_683_022_610_167_448, 13_618_303_640_256_219_995),
+            (5_233_624_542_721_877_336, 10_400_194_418_369_647_219),
+            (9_737_281_696_329_959_292, 14_714_941_239_870_844_033),
+            (2_020_377_507_471_386_619, 15_434_986_893_821_842_407),
         ];
         assert_eq!(got, want, "saved worlds would change");
     }
