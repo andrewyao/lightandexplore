@@ -640,6 +640,8 @@ fn ridge() -> Terrain {
         side,
         heights,
         color: [0.3, 0.45, 0.2],
+        roads: Vec::new(),
+        road_width: 4.0,
     }
 }
 
@@ -742,4 +744,54 @@ fn a_packed_body_is_drawn_once_loaded_and_freed_when_dropped() {
     assert_eq!(changed(&draw(&mut off, &[spider(1.0)]), &empty), 0, "gone once dropped");
     assert!(off.load_pack(&pack[..pack.len() / 2]).is_err(), "a cut pack is refused");
     assert!(!figure::loaded(Character::Spider));
+}
+
+/// Level land 40 m square around the origin, with `roads` 4 m wide.
+fn meadow(roads: Vec<[glam::Vec2; 2]>) -> Terrain {
+    Terrain {
+        heights: vec![1.0; 43 * 43],
+        roads,
+        ..ridge()
+    }
+}
+
+fn earthy(c: [u8; 3]) -> bool {
+    c[0] >= c[1]
+}
+
+#[test]
+fn a_road_is_painted_into_the_land_as_earth_between_grass() {
+    let mut off = Offscreen::new(SIZE).unwrap();
+    off.set_bloom(false);
+    let mut cam = OrbitCamera::new(Vec3::new(0.0, 1.0, 0.0));
+    cam.pitch = 1.45;
+    cam.distance = 22.0;
+    let view = cam.view(off.aspect());
+    let road = |z: f32| [glam::Vec2::new(-30.0, z), glam::Vec2::new(30.0, z)];
+    off.set_terrain(1, &meadow(vec![road(0.0)]));
+    let rgba = render(&mut off, &view, &[], &[]);
+    if let Some(dir) = std::env::var_os("LIGHTSEEK_DUMP") {
+        engine::write_png(&std::path::Path::new(&dir).join("road.png"), SIZE, &rgba).unwrap();
+    }
+
+    let xs = [-8.0, -4.0, 0.0, 4.0, 8.0];
+    let at = |x: f32, z: f32| pixel(&rgba, &view, Vec3::new(x, 1.0, z));
+    let tracks = xs.iter().flat_map(|&x| [at(x, -1.1), at(x, 1.1)]).filter(|&c| earthy(c)).count();
+    assert!(tracks >= 9, "{tracks} of 10 points in the wheel tracks are earth");
+    for x in xs {
+        for z in [-5.0, 5.0] {
+            assert!(!earthy(at(x, z)), "({x}, {z}) off the road is grass: {:?}", at(x, z));
+        }
+    }
+
+    // Two roads 12 m apart: the land between them keeps its grass, though
+    // the side of the nearest road flips halfway across.
+    off.set_terrain(1, &meadow(vec![road(-6.0), road(6.0)]));
+    let rgba = render(&mut off, &view, &[], &[]);
+    for x in xs {
+        for z in [-0.5, 0.0, 0.5] {
+            let c = pixel(&rgba, &view, Vec3::new(x, 1.0, z));
+            assert!(!earthy(c), "({x}, {z}) between the roads is grass: {c:?}");
+        }
+    }
 }

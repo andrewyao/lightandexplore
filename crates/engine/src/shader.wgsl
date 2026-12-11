@@ -74,7 +74,8 @@ struct Lit {
     @location(5) r1: vec3<f32>,
     @location(6) r2: vec3<f32>,
     @location(7) @interpolate(flat) material: u32,
-    // A figure's or model's texture coordinate; unused elsewhere.
+    // A figure's or model's texture coordinate; for land, its distance
+    // from the nearest road (see `road`).
     @location(8) uv: vec2<f32>,
     // A model's texture layer; unused elsewhere.
     @location(9) @interpolate(flat) layer: u32,
@@ -89,6 +90,7 @@ fn vs_solid(
     @location(4) m2: vec4<f32>,
     @location(5) m3: vec4<f32>,
     @location(6) color: vec4<f32>,
+    @location(7) road: vec2<f32>,
 ) -> Lit {
     let m = mat4x4<f32>(m0, m1, m2, m3);
     let world = (m * vec4<f32>(pos, 1.0)).xyz;
@@ -106,6 +108,8 @@ fn vs_solid(
     out.r1 = m1.xyz / s.y;
     out.r2 = m2.xyz / s.z;
     out.material = u32(color.a + 0.5);
+    // Land carries its distance from the nearest road here.
+    out.uv = road;
     return out;
 }
 
@@ -563,12 +567,43 @@ fn surface(id: u32, c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, fw: f32, detail: f
     return array<vec3<f32>, 2>(mix(c, albedo, detail), bumped);
 }
 
-// The land: grass over `c`, or `c` as it is where it is pale as snow,
-// giving way to rock as the true normal's `up` falls from level.
-fn terrain(c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, fw: f32, detail: f32, up: f32) -> array<vec3<f32>, 2> {
+// Packed earth, before its grit and tracks.
+const DIRT: vec3<f32> = vec3<f32>(0.3, 0.22, 0.14);
+// How far, in road half-widths, interpolating the unsigned distance can
+// overshoot the true one inside a triangle of land (see `mesh::Vertex`).
+const ROAD_SLACK: f32 = 0.75;
+
+// A dirt road at `p` on the ground, laid as the eye reads it: packed earth
+// with a ragged verge the grass bites into, two wheel tracks with grass
+// surviving between them, fine grit, then loose gravel. `d` is the
+// distance from the road's centreline in half-widths, signed then
+// unsigned. Returns the albedo and how much of the ground is road.
+fn road(p: vec2<f32>, d: vec2<f32>, detail: f32) -> vec4<f32> {
+    let across = max(abs(d.x), d.y - ROAD_SLACK);
+    if across > 1.5 {
+        return vec4<f32>(0.0);
+    }
+    let verge = (fbm(p * 0.7) - 0.5) * 0.45 + (noise(p * 4.0) - 0.5) * 0.15 * detail;
+    let cover = 1.0 - smoothstep(0.82, 1.05, across + verge);
+    let crown = (1.0 - smoothstep(0.1, 0.26, across)) * smoothstep(0.42, 0.68, fbm(p * 1.3 + 7.0));
+    let rut = 1.0 - smoothstep(0.08, 0.2, abs(across - 0.55) + (noise(p * 2.0) - 0.5) * 0.1);
+    var dirt = DIRT * (0.82 + 0.36 * fbm(p * 0.6));
+    dirt *= mix(1.0, 0.88 + 0.24 * noise(p * 11.0), detail);
+    dirt = mix(dirt, DIRT * 0.6, rut * 0.8);
+    let gravel = smoothstep(0.82, 0.9, noise(p * 9.0 + 3.0)) * (1.0 - rut) * detail;
+    dirt = mix(dirt, DIRT * vec3<f32>(1.25, 1.2, 1.15), gravel * 0.6);
+    return vec4<f32>(dirt, cover * (1.0 - 0.85 * crown));
+}
+
+// The land: grass over `c`, or `c` as it is where it is pale as snow, a
+// road painted in `to_road` from one, giving way to rock as the true
+// normal's `up` falls from level.
+fn terrain(c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, fw: f32, detail: f32, up: f32, to_road: vec2<f32>) -> array<vec3<f32>, 2> {
     let pale = smoothstep(0.35, 0.6, dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)));
     let grass = surface(GRASS, c, p, n, fw, detail);
-    let flat = array<vec3<f32>, 2>(mix(grass[0], c, pale), normalize(mix(grass[1], n, pale)));
+    let wild = array<vec3<f32>, 2>(mix(grass[0], c, pale), normalize(mix(grass[1], n, pale)));
+    let r = road(p.xz, to_road, detail);
+    let flat = array<vec3<f32>, 2>(mix(wild[0], r.rgb, r.a), normalize(mix(wild[1], n, r.a)));
     let steep = 1.0 - smoothstep(0.6, 0.8, up);
     if steep <= 0.0 {
         return flat;
@@ -682,7 +717,7 @@ fn shade(in: Lit, base: vec3<f32>, ao: f32, rim: f32) -> vec4<f32> {
     }
     var n = geo;
     if in.material == TERRAIN {
-        let s = terrain(albedo, in.local, local_n, footprint, detail, geo.y);
+        let s = terrain(albedo, in.local, local_n, footprint, detail, geo.y, in.uv);
         albedo = s[0];
         n = normalize(rot * s[1]);
     } else if in.material != PLAIN {

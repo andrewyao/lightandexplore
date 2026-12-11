@@ -204,23 +204,6 @@ fn rod(a: Vec3, b: Vec3, across: [f32; 2], color: [f32; 3], material: Material) 
     .with_material(material)
 }
 
-/// A flat board from `a` to `b`, `across` wide and thick, level from side
-/// to side however steeply it climbs.
-fn plank(a: Vec3, b: Vec3, across: [f32; 2], color: [f32; 3], material: Material) -> Instance {
-    let d = b - a;
-    let dir = d.normalize_or(Vec3::Z);
-    let turn = Quat::from_rotation_y(dir.x.atan2(dir.z)) * Quat::from_rotation_x(-dir.y.clamp(-1.0, 1.0).asin());
-    Instance {
-        model: Mat4::from_scale_rotation_translation(
-            Vec3::new(across[0], across[1], d.length().max(1e-4)),
-            turn,
-            (a + b) / 2.0,
-        ),
-        ..Instance::new(Shape::Box, Vec3::ZERO, Vec3::ONE, 0.0, color)
-    }
-    .with_material(material)
-}
-
 /// A cylinder from `a` to `b`, `width` across.
 fn along(a: Vec3, b: Vec3, width: f32, color: [f32; 3], material: Material) -> Instance {
     let d = b - a;
@@ -268,25 +251,9 @@ fn chunk_land(map: &Map, c: &Chunk) -> Terrain {
         side: HEIGHT_SIDE,
         heights,
         color: land_tile(c),
+        roads: c.roads.iter().map(|r| [glam::Vec2::new(r.a.x, r.a.y), glam::Vec2::new(r.b.x, r.b.y)]).collect(),
+        road_width: ROAD_WIDTH,
     }
-}
-
-/// Where along `a` to `b`, from 0 to 1, the segment runs inside `bounds`.
-fn clip(a: Vec2, b: Vec2, bounds: game::Aabb2) -> Option<(f32, f32)> {
-    let (mut lo, mut hi) = (0.0f32, 1.0f32);
-    let d = b - a;
-    for (from, step, min, max) in [(a.x, d.x, bounds.min.x, bounds.max.x), (a.y, d.y, bounds.min.y, bounds.max.y)] {
-        if step.abs() < 1e-6 {
-            if from < min || from > max {
-                return None;
-            }
-            continue;
-        }
-        let (t0, t1) = ((min - from) / step, (max - from) / step);
-        lo = lo.max(t0.min(t1));
-        hi = hi.min(t0.max(t1));
-    }
-    (lo < hi).then_some((lo, hi))
 }
 
 /// What never changes in a chunk, built once when it arrives.
@@ -313,8 +280,6 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
     // The chunk's own land, so what lies on its far edges stands on it
     // before the next chunk arrives.
     let ground = |p: Vec2| Vec3::new(p.x, c.height(p), p.y);
-    let bounds = c.key.bounds();
-    let lift = Vec3::Y * 0.03;
     if let Some((pool, level)) = c.pool {
         // One sheet over the whole chunk: the land hides it wherever it
         // stands above the surface.
@@ -331,31 +296,6 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
             color,
             material,
         ));
-    }
-    let road = [0.52, 0.42, 0.3];
-    for r in &c.roads {
-        // In pieces a height step long, so the road follows the land.
-        let Some((t0, t1)) = clip(r.a, r.b, bounds) else { continue };
-        let pieces = (r.a.distance(r.b) * (t1 - t0) / HEIGHT_STEP).ceil().max(1.0) as usize;
-        let flat = |i: usize| r.a.lerp(r.b, t0 + (t1 - t0) * i as f32 / pieces as f32);
-        let at = |i: usize| ground(flat(i)) + lift;
-        for i in 0..pieces {
-            // The road stops at a river's bank.
-            if c.pool_at(flat(i)).is_some() || c.pool_at(flat(i + 1)).is_some() {
-                continue;
-            }
-            art.instances.push(plank(at(i), at(i + 1), [ROAD_WIDTH, 0.02], road, Material::Concrete));
-        }
-        if bounds.contains(r.a) {
-            art.instances.push(shape(
-                Shape::Cylinder,
-                ground(r.a) + lift,
-                Vec3::new(ROAD_WIDTH, 0.02, ROAD_WIDTH),
-                0.0,
-                road,
-                Material::Concrete,
-            ));
-        }
     }
     for p in &c.props {
         let at = ground(p.pos);
@@ -1707,16 +1647,12 @@ mod tests {
                 let land = map.height(Vec2::new(m.at.x, m.at.z)).expect("built");
                 assert_eq!(m.at.y, land, "{:?} stands on the land", m.model);
             }
-            for i in art.instances.iter().filter(|i| i.material == Material::Concrete) {
-                let side = i.model.x_axis.truncate();
-                assert!(side.y.abs() < 1e-3 * side.length(), "a road plank rolls: {side}");
-                let mid = i.model.w_axis.truncate();
-                let land = map.height(Vec2::new(mid.x, mid.z)).expect("built");
-                assert!((mid.y - land - 0.03).abs() < 0.05, "road at {mid} over land at {land}");
-                roads += 1;
-            }
+            let land = chunk_land(&map, c);
+            assert_eq!(land.roads.len(), c.roads.len(), "the land paints every road the chunk has");
+            assert_eq!(land.road_width, ROAD_WIDTH);
+            roads += land.roads.len();
         }
-        assert!(roads > 10, "{roads} pieces of road");
+        assert!(roads > 10, "{roads} pieces of road painted into the land");
     }
 
     #[test]

@@ -328,7 +328,9 @@ pub const MAX_LIGHTS: usize = 4;
 /// `step` metres apart, the first at `origin` on the ground plane (x, z).
 /// `heights` runs row by row along z, with one more ring of samples around
 /// the patch, `side + 2` to a row: the land just past its edges, so its
-/// slope there matches its neighbours'.
+/// slope there matches its neighbours'. `roads` are the centrelines, end to
+/// end, of the straight pieces of road `road_width` wide near enough to
+/// show on it: the land paints them into itself.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Terrain {
     pub origin: Vec2,
@@ -336,6 +338,8 @@ pub struct Terrain {
     pub side: usize,
     pub heights: Vec<f32>,
     pub color: [f32; 3],
+    pub roads: Vec<[Vec2; 2]>,
+    pub road_width: f32,
 }
 
 impl Terrain {

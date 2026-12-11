@@ -5,12 +5,22 @@
 use std::collections::BTreeMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use crate::draw::{Shape, Terrain};
 
-/// Position, then normal.
-pub type Vertex = [f32; 6];
+/// Position, normal, then how far the point lies from the nearest road's
+/// centreline in road half-widths: signed (exact across one straight piece),
+/// then unsigned (which keeps two roads' opposite signs from meeting at a
+/// false zero between them). Only land has roads; shapes lie far from any.
+pub type Vertex = [f32; 8];
+
+/// A road distance no road reaches.
+const FAR: f32 = 1e4;
+
+fn vertex(p: [f32; 3], n: [f32; 3]) -> Vertex {
+    [p[0], p[1], p[2], n[0], n[1], n[2], FAR, FAR]
+}
 
 #[derive(Debug)]
 pub struct MeshData {
@@ -172,7 +182,7 @@ fn blob() -> MeshData {
             .zip(&normals)
             .map(|(p, n)| {
                 let n = n.normalize_or(*p);
-                [p.x, p.y, p.z, n.x, n.y, n.z]
+                vertex(p.to_array(), n.to_array())
             })
             .collect(),
         indices: faces.into_iter().flatten().collect(),
@@ -188,7 +198,7 @@ fn prism() -> MeshData {
     let mut quad = |q: [[f32; 3]; 4], n: [f32; 3], vertices: &mut Vec<Vertex>| {
         let base = vertices.len() as u16;
         for p in q {
-            vertices.push([p[0], p[1], p[2], n[0], n[1], n[2]]);
+            vertices.push(vertex(p, n));
         }
         indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     };
@@ -207,7 +217,7 @@ fn prism() -> MeshData {
         let base = vertices.len() as u16;
         for k in order {
             let [x, y] = corners[k];
-            vertices.push([x, y, z, 0.0, 0.0, z * 2.0]);
+            vertices.push(vertex([x, y, z], [0.0, 0.0, z * 2.0]));
         }
         indices.extend([base, base + 1, base + 2]);
     }
@@ -233,7 +243,7 @@ fn lathe(profile: &[[f32; 4]]) -> MeshData {
     for &[r, y, nr, ny] in profile {
         for j in 0..=SEGMENTS {
             let (s, c) = (j as f32 / SEGMENTS as f32 * TAU).sin_cos();
-            vertices.push([r * s, y, r * c, nr * s, ny, nr * c]);
+            vertices.push(vertex([r * s, y, r * c], [nr * s, ny, nr * c]));
         }
     }
     let row = SEGMENTS as u16 + 1;
@@ -263,7 +273,7 @@ fn cube() -> MeshData {
                 p[axis] = 0.5 * sign;
                 p[u] = 0.5 * du * sign;
                 p[v] = 0.5 * dv;
-                vertices.push([p[0], p[1], p[2], n[0], n[1], n[2]]);
+                vertices.push(vertex(p, n));
             }
             indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }
@@ -277,7 +287,10 @@ pub fn terrain(t: &Terrain) -> MeshData {
     let n = t.side as isize;
     let (o, s) = (t.origin, t.step);
     let up = |dx: f32, dz: f32| Vec3::new(-dx, 1.0, -dz).normalize();
-    let vertex = |p: Vec3, n: Vec3| [p.x, p.y, p.z, n.x, n.y, n.z];
+    let vertex = |p: Vec3, n: Vec3| {
+        let [signed, unsigned] = road_distance(t, Vec2::new(p.x, p.z));
+        [p.x, p.y, p.z, n.x, n.y, n.z, signed, unsigned]
+    };
     let mut vertices = Vec::with_capacity(t.side * t.side + (t.side - 1) * (t.side - 1));
     for z in 0..n {
         for x in 0..n {
@@ -307,6 +320,22 @@ pub fn terrain(t: &Terrain) -> MeshData {
     MeshData { vertices, indices }
 }
 
+/// How far `p` lies from the nearest of `t`'s roads, in road half-widths:
+/// signed by the side of that road's piece it lies on, then unsigned.
+fn road_distance(t: &Terrain, p: Vec2) -> [f32; 2] {
+    let half = t.road_width / 2.0;
+    t.roads
+        .iter()
+        .map(|&[a, b]| {
+            let ab = b - a;
+            let along = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            let d = p.distance(a + ab * along) / half;
+            [if ab.perp_dot(p - a) < 0.0 { -d } else { d }, d]
+        })
+        .min_by(|x, y| x[1].total_cmp(&y[1]))
+        .unwrap_or([FAR, FAR])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,6 +343,26 @@ mod tests {
 
     fn pos(v: &Vertex) -> Vec3 {
         Vec3::from_slice(&v[..3])
+    }
+
+    #[test]
+    fn land_measures_its_distance_from_the_road_in_half_widths_signed_by_side() {
+        let t = Terrain {
+            origin: Vec2::ZERO,
+            step: 1.0,
+            side: 2,
+            heights: vec![0.0; 16],
+            color: [0.0; 3],
+            roads: vec![[Vec2::new(-10.0, 0.0), Vec2::new(10.0, 0.0)]],
+            road_width: 4.0,
+        };
+        assert_eq!(road_distance(&t, Vec2::new(3.0, 0.0)), [0.0, 0.0]);
+        assert_eq!(road_distance(&t, Vec2::new(3.0, 5.0)), [2.5, 2.5]);
+        assert_eq!(road_distance(&t, Vec2::new(3.0, -5.0)), [-2.5, 2.5]);
+        let past_the_end = road_distance(&t, Vec2::new(13.0, 4.0));
+        assert!((past_the_end[1] - 2.5).abs() < 1e-6, "{past_the_end:?}");
+        let bare = Terrain { roads: Vec::new(), ..t };
+        assert!(road_distance(&bare, Vec2::ZERO)[1] >= FAR);
     }
 
     /// Back-face culling depends on it, and so does lighting.
