@@ -728,8 +728,12 @@ struct Mirror {
 
 impl Mirror {
     fn new(seed: u64) -> Mirror {
+        Mirror::as_a(seed, Class::Archer)
+    }
+
+    fn as_a(seed: u64, class: Class) -> Mirror {
         let mut room = Room::new(seed);
-        let step = room.join(ConnId(1), &hello("Ann", Class::Archer)).expect("joins");
+        let step = room.join(ConnId(1), &hello("Ann", class)).expect("joins");
         let mut frames: Vec<Vec<u8>> = step
             .send
             .iter()
@@ -1964,4 +1968,78 @@ fn a_companion_follows_its_player_off_the_cliff_top_and_over_the_valley() {
         let (along, _) = v.place(room.actors[&who].body.pos);
         assert!(along > v.rims().1, "{who:?} is over the far rim, {along} m past the middle");
     }
+}
+
+#[test]
+fn a_wolf_turned_away_swings_round_slower_than_a_snap_and_bites_only_once_it_faces_its_foe() {
+    let mut room = Room::new(20);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    let me = room.actors[&a].body;
+    let at = me.pos + Vec2::new(0.0, 1.5);
+    let wolf = put_beast(&mut room, Species::Wolf, 30, at);
+    room.actors.retain(|id, _| *id == a || *id == wolf);
+    let w = room.actors.get_mut(&wolf).expect("the wolf lives");
+    w.body.yaw = crate::geom::yaw_toward(at - me.pos);
+    if let Kind::Beast(b) = &mut w.kind {
+        b.target = Some(a);
+    }
+    let mut yaws = Vec::new();
+    let mut bitten_at = None;
+    for t in 1..=40 {
+        room.actors.get_mut(&wolf).expect("the wolf lives").body.pos = at;
+        room.tick();
+        yaws.push(room.actors[&wolf].body.yaw);
+        if bitten_at.is_none() && room.events.iter().any(|(_, e)| matches!(*e, Event::Hit { target, .. } | Event::Dodged { target } if target == a)) {
+            bitten_at = Some(t);
+        }
+    }
+    let toward = crate::geom::yaw_toward(me.pos - at);
+    let off = |y: f32| ((toward - y + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs();
+    assert!(off(yaws[0]) > 2.5, "a tick on, still mostly turned away: {}", off(yaws[0]));
+    let t = bitten_at.expect("it turns and bites");
+    assert!(t >= 8, "no bite before it has turned: tick {t}");
+    assert!(off(yaws[t as usize - 1]) <= 1.0 + 1e-3, "bites only what it faces");
+}
+
+#[test]
+fn a_fighter_holding_attack_circles_a_wolf_and_cuts_it_from_its_flanks_and_back() {
+    use crate::footwork::Fight;
+    let mut m = Mirror::as_a(20, Class::Fighter);
+    for _ in 0..40 {
+        m.deliver();
+    }
+    let you = m.replica.you();
+    let start = m.room.actors[&you].body;
+    let at = start.pos + Vec2::new(0.0, 2.5);
+    let wolf = put_beast(&mut m.room, Species::Wolf, 30, at);
+    let mut fight = Fight::default();
+    let (mut flank, mut back, mut stages) = (0, 0, Vec::new());
+    for _ in 0..240 {
+        m.room.actors.retain(|id, _| *id == you || *id == wolf);
+        let me = m.room.actors.get_mut(&you).expect("me");
+        me.hp = me.max_hp();
+        let w = m.room.actors.get_mut(&wolf).expect("the wolf lives");
+        w.body.pos = at;
+        w.hp = w.max_hp();
+        let view = m.replica.view(m.now);
+        let (mv, yaw, attack) = fight.steer(&view, Vec2::ZERO, 0.0, true);
+        stages.extend(fight.stage(&view));
+        let f = m.replica.input(mv, yaw, attack, 0, false).expect("a hero");
+        m.room.frame(ConnId(1), f.as_bytes()).expect("input");
+        m.deliver();
+        if m.room.events.iter().any(|(_, e)| matches!(*e, Event::Hit { target, .. } | Event::Dodged { target } if target == wolf)) {
+            let w = m.room.actors[&wolf].body;
+            let to_me = m.room.actors[&you].body.pos - w.pos;
+            let off = crate::geom::facing(w.yaw).dot(to_me.normalize_or_zero());
+            if off < 0.5 { flank += 1; }
+            if off < -0.5 { back += 1; }
+        }
+    }
+    assert!(flank >= 3, "cut it where it was not looking, {flank} times");
+    assert!(back >= 1, "and from behind, {back} times");
+    // Once the wolf has stepped in to meet it, the stage holds.
+    let settled = &stages[20..];
+    let spread = settled.iter().map(|s| s.distance(settled[0])).fold(0.0f32, f32::max);
+    assert!(spread < 0.05, "the camera's stage held still: {spread}");
 }

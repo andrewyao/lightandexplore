@@ -16,6 +16,7 @@ use client::music::{Intensity, Mood};
 use client::packs::{self, Order, Packs};
 use client::sound;
 use client::ui::{self, Floater, Interact, Minimap};
+use game::footwork::Fight;
 use game::item::Potion;
 use game::world::Theme;
 use game::stats::Class;
@@ -224,6 +225,11 @@ pub struct Play {
     eye: Option<(f32, f64)>,
     /// How far the camera has sunk to a swimmer's view, 0 to 1.
     under: f32,
+    /// Your hero's footwork round a beast.
+    fight: Fight,
+    /// Where the camera holds while your hero circles a beast, and how far
+    /// it has eased there from following, 0 to 1.
+    stage: (game::Vec2, f32),
     hud_at: f64,
     /// When each frame of the last second was drawn.
     frames: std::collections::VecDeque<f64>,
@@ -277,6 +283,8 @@ impl Play {
             camera: None,
             eye: None,
             under: 0.0,
+            fight: Fight::default(),
+            stage: (game::Vec2::ZERO, 0.0),
             hud_at: f64::NEG_INFINITY,
             frames: std::collections::VecDeque::new(),
             triangles: 0,
@@ -401,6 +409,7 @@ impl Play {
             }
             let (mv, yaw) = self.controls.intent();
             let attack = self.controls.take_attack();
+            let (mv, yaw, attack) = self.fight.steer(&r.view(now), mv, yaw, attack);
             let skill = self.controls.take_skill();
             let jump = self.controls.take_jump();
             if let Some(f) = r.input(mv, yaw, attack, skill, jump) {
@@ -449,7 +458,17 @@ impl Play {
                 let eye = draw::ease_eye(self.eye.map(|e| e.0), me.body.z, dt);
                 self.eye = Some((eye, now));
                 self.under = draw::ease_under(self.under, game::physics::swimming(view.map, me.body), dt);
-                draw::submerge(draw::follow(me.body, eye, yaw, self.controls.look()), self.under)
+                // While your hero circles a beast the camera holds where the
+                // fight began, and eases back to following after.
+                let staged = self.fight.stage(&view);
+                let ease = 1.0 - (-dt / 300.0).exp() as f32;
+                self.stage = (
+                    staged.unwrap_or(self.stage.0),
+                    self.stage.1 + (f32::from(u8::from(staged.is_some())) - self.stage.1) * ease,
+                );
+                let (at, k) = self.stage;
+                let pivot = game::Body { pos: me.body.pos + (at - me.body.pos) * k, ..me.body };
+                draw::submerge(draw::follow(pivot, eye, yaw, self.controls.look()), self.under)
             }
             None => draw::follow(game::Body::default(), 0.0, yaw, 0.0),
         };

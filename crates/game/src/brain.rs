@@ -22,6 +22,14 @@ const GUARDIAN_LEASH: f32 = 22.0;
 const ROAM: f32 = 6.0;
 /// A leashed beast is home again this near it.
 const HOME: f32 = 2.0;
+/// How fast a beast at close quarters turns to follow its foe, radians a
+/// second: a little slower than a hero circles it, so a flank can be won.
+const BEAST_TURN: f32 = 2.2;
+/// A beast bites only what is this far, radians, either side of its nose.
+const BITE_ARC: f32 = 1.0;
+/// Within this far past its bite, a beast squares up and turns at
+/// `BEAST_TURN` instead of whipping round.
+const CLOSE: f32 = 1.0;
 
 impl Room {
     pub(crate) fn think_heroes(&mut self) {
@@ -251,8 +259,10 @@ impl Room {
         let mut goal: Option<Vec2> = None;
         let mut speed = spec.speed;
         let mut bite: Option<ActorId> = None;
+        let mut close = false;
         if let Some(t) = target.and_then(|t| self.actors.get(&t)) {
             let d = t.body.pos.distance(body.pos);
+            close = !spec.timid && d <= spec.reach + t.radius() + CLOSE;
             if spec.timid {
                 goal = Some(body.pos + (body.pos - t.body.pos).normalize_or_zero() * 6.0);
             } else if d > spec.reach + t.radius() || (t.body.z - body.z).abs() > REACH_HIGH {
@@ -294,16 +304,18 @@ impl Room {
                 let yaw = yaw_toward(to);
                 let step = (speed / TICK_HZ as f32).min(to.length());
                 let to = body.pos + facing(yaw) * step;
-                a.body = crate::physics::prowl(Body { yaw, ..body }, to, a.radius(), spec.gait, map);
+                let turned = if close { turn(body.yaw, yaw, BEAST_TURN / TICK_HZ as f32) } else { yaw };
+                a.body = crate::physics::prowl(Body { yaw: turned, ..body }, to, a.radius(), spec.gait, map);
             }
         }
         if let Some(t) = bite {
             let goal = self.actors.get(&t).map(|x| x.body.pos);
             let Some(a) = self.actors.get_mut(&id) else { return };
-            if let Some(g) = goal {
-                a.body.yaw = yaw_toward(g - a.body.pos);
-            }
-            if now >= a.ready && a.status == Status::Alive {
+            let Some(g) = goal else { return };
+            let want = yaw_toward(g - a.body.pos);
+            a.body.yaw = turn(a.body.yaw, want, BEAST_TURN / TICK_HZ as f32);
+            let facing_it = (want - a.body.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            if facing_it.abs() <= BITE_ARC && now >= a.ready && a.status == Status::Alive {
                 a.ready = now + (spec.every * TICK_HZ as f32) as u32;
                 a.pulse |= flag::SWING;
                 let s = a.striker(now);
@@ -311,4 +323,10 @@ impl Room {
             }
         }
     }
+}
+
+/// `from` turned toward `to` by at most `by` radians, the short way round.
+fn turn(from: f32, to: f32, by: f32) -> f32 {
+    let off = (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    from + off.clamp(-by, by)
 }

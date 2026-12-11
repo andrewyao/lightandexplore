@@ -28,6 +28,7 @@ pub mod beast;
 mod brain;
 mod combat;
 pub mod content;
+pub mod footwork;
 pub mod geom;
 pub mod item;
 pub mod model;
