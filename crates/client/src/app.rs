@@ -553,6 +553,9 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
                     {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.gliding).map(|armed| view! {
                         <span class="gliding" data-testid="gliding">{if armed { "Gliding" } else { "Gliding, hands full" }}</span>
                     }))}
+                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.rushing_to.clone())).map(|to| view! {
+                        <span class="gliding" data-testid="rushing">{format!("Running to {to}")}</span>
+                    })}
                 </span>
             </div>
         </section>
@@ -634,13 +637,13 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
             </section>
         }))}
 
-        {move || ui.hud.with(|h| h.as_ref().filter(|h| h.is_host && !h.requests.is_empty()).map(|h| view! {
+        {move || ui.hud.with(|h| h.as_ref().filter(|h| h.is_leader && !h.requests.is_empty()).map(|h| view! {
             <section class="requests" data-testid="requests">
                 {h.requests.iter().map(|(id, label)| {
                     let id = *id;
                     view! {
                         <div class="request">
-                            <span>{format!("{label} asks to join your party")}</span>
+                            <span>{label.clone()}</span>
                             <button class="yes" data-testid="accept" on:click=move |_| act(Action::Decide { who: id, accept: true })>"Accept"</button>
                             <button on:click=move |_| act(Action::Decide { who: id, accept: false })>"Decline"</button>
                         </div>
@@ -650,6 +653,7 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
         }))}
 
         <Minimap ui/>
+        <Players sv ui/>
         <nav class="menu">
             {TABS.map(|(panel, ico, title, key)| view! {
                 <button title=format!("{title} ({key})") on:click=move |_| toggle(ui, panel)>{icon(ico)}<span class="key">{key}</span></button>
@@ -951,6 +955,42 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
     }
 }
 
+/// Every player in the room, under the minimap. Another one, clicked,
+/// offers to chat, or to run or teleport there once its leader says yes.
+#[component]
+fn Players(sv: Sv, ui: Ui) -> impl IntoView {
+    let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
+    let open = RwSignal::new(None::<game::ActorId>);
+    view! {
+        <section class="players" data-testid="players">
+            {move || ui.hud.with(|h| h.as_ref().map(|h| h.players.iter().map(|p| {
+                let id = p.id;
+                let pickable = !p.you && p.online;
+                view! {
+                    <div class="player" class:you=p.you class:away=!p.online>
+                        <button class="player-name" disabled=!pickable
+                            on:click=move |_| open.update(|o| *o = if *o == Some(id) { None } else { Some(id) })>
+                            {p.label.clone()}{p.you.then_some(" (you)")}
+                        </button>
+                        {move || (open.get() == Some(id)).then(|| {
+                            let go = move |way| { act(Action::Ask { to: id, way }); open.set(None); };
+                            view! {
+                                <div class="player-menu" data-testid="player-menu">
+                                    <button disabled title="Coming soon">"Chat"</button>
+                                    <button data-testid="run" title="Ask to join, then run there at ten times your pace"
+                                        on:click=move |_| go(game::Way::Run)>"Run"</button>
+                                    <button data-testid="teleport" title="Ask to join, then appear beside them"
+                                        on:click=move |_| go(game::Way::Teleport)>"Teleport"</button>
+                                </div>
+                            }
+                        })}
+                    </div>
+                }
+            }).collect_view()))}
+        </section>
+    }
+}
+
 #[component]
 fn PartyPanel(sv: Sv, ui: Ui) -> impl IntoView {
     let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
@@ -959,21 +999,11 @@ fn PartyPanel(sv: Sv, ui: Ui) -> impl IntoView {
             {move || ui.hud.get().map(|h| {
                 let lead_is_me = h.party.first().is_some_and(|m| m.you);
                 view! {
-                    <h3>"Players in this room"</h3>
-                    <ul class="plain">{h.players.iter().map(|p| {
-                        let id = p.id;
-                        view! {
-                            <li class="row">
-                                <span>{p.label.clone()}</span>
-                                {p.joinable.then(|| view! { <button class="small" on:click=move |_| act(Action::Join(id))>"Join"</button> })}
-                            </li>
-                        }
-                    }).collect_view()}</ul>
                     <h3>"Your party"</h3>
                     <ul class="plain">
                         {h.party.iter().map(|m| {
                             let id = m.id;
-                            let kick = h.is_host && !m.you && !m.companion;
+                            let kick = h.is_leader && !m.you && !m.companion;
                             let dismiss = m.mine;
                             view! {
                                 <li class="row">
@@ -986,17 +1016,8 @@ fn PartyPanel(sv: Sv, ui: Ui) -> impl IntoView {
                             }
                         }).collect_view()}
                     </ul>
-                    {if h.is_host {
-                        view! { <p class="note">"You are the host. Players who ask to join appear here and at the top of the screen."</p> }.into_any()
-                    } else if h.in_host_party {
-                        view! { <button on:click=move |_| act(Action::LeaveParty)>"Leave the party"</button> }.into_any()
-                    } else {
-                        view! {
-                            <button data-testid="ask" on:click=move |_| act(Action::Ask)>
-                                {format!("Ask {} to join their party", h.host_name)}
-                            </button>
-                        }.into_any()
-                    }}
+                    {h.in_party.then(|| view! { <button on:click=move |_| act(Action::LeaveParty)>"Leave the party"</button> })}
+                    <p class="note">"Click a player in the corner list to run or teleport to them. Their party's leader lets you in."</p>
                     <p class="note">{if lead_is_me {
                         "Find heroes in towns and the wild and press F to ask them to join you."
                     } else { "" }}</p>

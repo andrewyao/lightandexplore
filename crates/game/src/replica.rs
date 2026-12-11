@@ -311,7 +311,8 @@ impl Replica {
         }
         .clamped();
         self.next_input += 1;
-        let up = self.me_state().is_some_and(|me| !me.downed());
+        // The room steers a running hero; there is nothing to predict.
+        let up = self.me_state().is_some_and(|me| !me.downed() && !me.rushing());
         if up {
             self.predicted = Some(physics::step(body, &input, self.motion(), &self.map).0);
         }
@@ -331,7 +332,7 @@ impl Replica {
             return;
         };
         let mut body = server.body;
-        if !server.downed() {
+        if !server.downed() && !server.rushing() {
             let motion = self.motion();
             for input in &self.pending {
                 body = physics::step(body, input, motion, &self.map).0;
@@ -359,8 +360,13 @@ impl Replica {
     pub fn view(&self, now_ms: f64) -> ViewState<'_> {
         let at = self.server_ticks(now_ms - INTERP_MS);
         let newest = self.snapshots.back();
+        // A running hero moves too fast to show tick by tick, so it is
+        // interpolated like everyone else.
         let me = self.me_state().map(|s| ActorState {
-            body: self.predicted.unwrap_or(s.body),
+            body: match s.rushing() {
+                false => self.predicted.unwrap_or(s.body),
+                true => self.interpolate(s, at),
+            },
             ..*s
         });
         let others = newest.map_or_else(Vec::new, |s| {

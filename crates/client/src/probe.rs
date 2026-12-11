@@ -88,7 +88,7 @@ pub fn probe(view: Option<&ViewState<'_>>, yaw: f32, gpu: &str) -> Probe {
         heroes: v.others.iter().filter(|a| a.is_hero()).count(),
         loot: v.loot.len(),
         party: v.party.map(|p| p.members.iter().map(|m| m.0).collect()).unwrap_or_default(),
-        requests: v.party.map(|p| p.requests.iter().map(|m| m.0).collect()).unwrap_or_default(),
+        requests: v.party.map(|p| p.requests.iter().map(|r| r.who.0).collect()).unwrap_or_default(),
         prompt: crate::ui::interaction(v).map(|i| i.prompt()),
         slain: v.map.slain.iter().copied().collect(),
         yaw,

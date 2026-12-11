@@ -101,6 +101,8 @@ pub mod flag {
     pub const COMPANION: u8 = 32;
     /// With `SWING`: the blow went to a beast behind.
     pub const BEHIND: u8 = 64;
+    /// Running to a party member, the room steering.
+    pub const RUSHING: u8 = 128;
 }
 
 /// One actor as a snapshot shows it.
@@ -120,6 +122,11 @@ pub struct ActorState {
 impl ActorState {
     pub fn downed(&self) -> bool {
         self.flags & flag::DOWNED != 0
+    }
+
+    /// Running to a party member, the room steering.
+    pub fn rushing(&self) -> bool {
+        self.flags & flag::RUSHING != 0
     }
 
     pub fn is_beast(&self) -> bool {
@@ -234,7 +241,15 @@ pub struct PartyView {
     /// Players and companions, leader first.
     pub members: Vec<ActorId>,
     /// Players asking the leader to join. Only the leader sees them.
-    pub requests: Vec<ActorId>,
+    pub requests: Vec<Request>,
+}
+
+/// A player asking a leader to go to `to`, one of its party, `way`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Request {
+    pub who: ActorId,
+    pub to: ActorId,
+    pub way: crate::wire::Way,
 }
 
 /// Your own hero in full, sent when it changes.
@@ -271,4 +286,6 @@ pub struct Vitals {
     pub leap: u16,
     /// Seconds left on a spider's poison.
     pub poisoned: u16,
+    /// The party member you are running to.
+    pub rush: Option<ActorId>,
 }

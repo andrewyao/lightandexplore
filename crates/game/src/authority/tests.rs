@@ -196,27 +196,41 @@ fn the_guardian_keeps_town_two_shut_until_it_falls() {
     assert_eq!(room.actors[&a].hero().expect("hero").saved_town, 1);
 }
 
+fn ask(to: ActorId) -> Action {
+    Action::Ask { to, way: Way::Teleport }
+}
+
 #[test]
-fn joining_the_hosts_party_needs_the_hosts_yes() {
+fn joining_a_party_needs_its_leaders_yes() {
     let mut room = Room::new(7);
     let host = join(&mut room, 1, "Ann", Class::Fighter);
     let b = join(&mut room, 2, "Bo", Class::Archer);
     let c = join(&mut room, 3, "Cy", Class::Mechanic);
+    let d = join(&mut room, 4, "Di", Class::Healer);
     assert_eq!(room.party_of(b), Some(b), "everyone starts alone");
-    act(&mut room, 2, Action::Ask);
-    act(&mut room, 3, Action::Ask);
-    // Only the host decides.
-    act(&mut room, 3, Action::Decide { who: b, accept: true });
-    assert_eq!(room.party_of(b), Some(b));
-    act(&mut room, 1, Action::Decide { who: b, accept: true });
-    assert_eq!(room.party_of(b), Some(host));
-    act(&mut room, 1, Action::Decide { who: c, accept: false });
-    assert_eq!(room.party_of(c), Some(c));
-    // A decision twice does nothing.
+    // Any player leads their own party; the host has no say in it.
+    act(&mut room, 3, ask(b));
     act(&mut room, 1, Action::Decide { who: c, accept: true });
     assert_eq!(room.party_of(c), Some(c));
-    act(&mut room, 1, Action::Kick(b));
-    assert_eq!(room.party_of(b), Some(b));
+    act(&mut room, 2, Action::Decide { who: c, accept: true });
+    assert_eq!(room.party_of(c), Some(b));
+    // Asking for a member asks its leader, and only the leader decides.
+    act(&mut room, 4, ask(c));
+    act(&mut room, 3, Action::Decide { who: d, accept: true });
+    assert_eq!(room.party_of(d), Some(d));
+    act(&mut room, 2, Action::Decide { who: d, accept: false });
+    assert_eq!(room.party_of(d), Some(d));
+    // A decision twice does nothing.
+    act(&mut room, 2, Action::Decide { who: d, accept: true });
+    assert_eq!(room.party_of(d), Some(d));
+    // A member can't kick; the leader can.
+    act(&mut room, 4, ask(b));
+    act(&mut room, 2, Action::Decide { who: d, accept: true });
+    act(&mut room, 3, Action::Kick(d));
+    assert_eq!(room.party_of(d), Some(b));
+    act(&mut room, 2, Action::Kick(c));
+    assert_eq!(room.party_of(c), Some(c));
+    assert_eq!(room.party_of(host), Some(host));
 }
 
 #[test]
@@ -224,7 +238,7 @@ fn the_host_leaving_hands_the_room_on_and_breaks_up_the_party() {
     let mut room = Room::new(8);
     let host = join(&mut room, 1, "Ann", Class::Fighter);
     let b = join(&mut room, 2, "Bo", Class::Archer);
-    act(&mut room, 2, Action::Ask);
+    act(&mut room, 2, ask(host));
     act(&mut room, 1, Action::Decide { who: b, accept: true });
     room.frame(ConnId(1), &wire::encode(&ClientMsg::Leave)).expect("leave");
     assert!(!room.actors.contains_key(&host));
@@ -930,50 +944,28 @@ fn a_town_on_a_chunk_corner_spawns_each_of_its_heroes_once() {
 }
 
 #[test]
-fn a_player_joins_another_player_far_away() {
-    let mut room = Room::new(8);
-    let a = join(&mut room, 1, "Ann", Class::Fighter);
-    let b = join(&mut room, 2, "Bo", Class::Archer);
-    room.tick();
-    let far = Vec2::new(300.0, -250.0);
-    room.place(a, far);
-    act(&mut room, 2, Action::Join(a));
-    assert!(room.actors[&b].body.pos.distance(far) < 3.0);
-    ticks(&mut room, 40);
-    assert!(room.actors[&b].body.pos.distance(room.actors[&a].body.pos) < 10.0, "stays there");
-}
-
-#[test]
-fn a_player_cannot_join_themselves_the_downed_or_the_away() {
+fn a_player_cannot_ask_for_themselves_the_downed_the_away_or_a_beast() {
     let mut room = Room::new(9);
     let a = join(&mut room, 1, "Ann", Class::Fighter);
     let b = join(&mut room, 2, "Bo", Class::Archer);
     room.tick();
-    room.place(a, Vec2::new(300.0, -250.0));
-    let home = room.actors[&b].body.pos;
+    let asked = |room: &Room| !room.parties[&a].requests.is_empty() || !room.parties[&b].requests.is_empty();
 
-    act(&mut room, 2, Action::Join(b));
-    assert_eq!(room.actors[&b].body.pos, home, "not yourself");
+    act(&mut room, 2, ask(b));
+    assert!(!asked(&room), "not yourself");
 
     room.actors.get_mut(&a).expect("hero").status = Status::Downed { until: u32::MAX };
-    act(&mut room, 2, Action::Join(a));
-    assert_eq!(room.actors[&b].body.pos, home, "not a downed player");
+    act(&mut room, 2, ask(a));
+    assert!(!asked(&room), "not a downed player");
 
     room.actors.get_mut(&a).expect("hero").status = Status::Alive;
-    room.leave(ConnId(1));
-    act(&mut room, 2, Action::Join(a));
-    assert_eq!(room.actors[&b].body.pos, home, "not an away player");
-}
-
-#[test]
-fn a_player_cannot_join_a_beast() {
-    let mut room = Room::new(10);
-    let b = join(&mut room, 2, "Bo", Class::Archer);
-    room.tick();
-    let home = room.actors[&b].body.pos;
     let wolf = put_beast(&mut room, Species::Wolf, 1, Vec2::new(150.0, 150.0));
-    act(&mut room, 2, Action::Join(wolf));
-    assert_eq!(room.actors[&b].body.pos, home);
+    act(&mut room, 2, ask(wolf));
+    assert!(!asked(&room), "not a beast");
+
+    room.leave(ConnId(1));
+    act(&mut room, 2, ask(a));
+    assert!(!asked(&room), "not an away player");
 }
 
 fn hello_from(name: &str, world: WorldSave) -> Vec<u8> {
@@ -1056,7 +1048,7 @@ fn a_hero_opens_the_towns_it_reached_in_another_room() {
 }
 
 #[test]
-fn an_accepted_player_travels_to_the_host() {
+fn an_accepted_player_teleports_to_whom_they_asked_for() {
     let mut room = Room::new(12);
     let host = join(&mut room, 1, "Ann", Class::Fighter);
     let b = join(&mut room, 2, "Bo", Class::Archer);
@@ -1065,16 +1057,140 @@ fn an_accepted_player_travels_to_the_host() {
     let far = Vec2::new(300.0, -250.0);
     room.place(host, far);
 
-    act(&mut room, 2, Action::Ask);
+    act(&mut room, 2, ask(host));
     act(&mut room, 1, Action::Decide { who: b, accept: true });
     assert!(room.actors[&b].body.pos.distance(far) < 3.0);
 
     let home = room.actors[&c].body.pos;
     room.actors.get_mut(&c).expect("hero").status = Status::Downed { until: u32::MAX };
-    act(&mut room, 3, Action::Ask);
+    act(&mut room, 3, ask(host));
     act(&mut room, 1, Action::Decide { who: c, accept: true });
     assert_eq!(room.party_of(c), Some(host));
     assert_eq!(room.actors[&c].body.pos, home, "a downed player stays put");
+}
+
+/// Ann leads, far off at `far` from Bo, who asks to run to her and is let
+/// in. Returns their ids.
+fn running(room: &mut Room, far: Vec2) -> (ActorId, ActorId) {
+    let a = join(room, 1, "Ann", Class::Fighter);
+    let b = join(room, 2, "Bo", Class::Archer);
+    room.tick();
+    let from = room.actors[&b].body.pos;
+    room.place(a, from + far);
+    act(room, 2, Action::Ask { to: a, way: Way::Run });
+    act(room, 1, Action::Decide { who: b, accept: true });
+    assert_eq!(room.party_of(b), Some(a));
+    (a, b)
+}
+
+#[test]
+fn an_accepted_runner_runs_at_ten_times_its_pace_and_walks_once_there() {
+    let mut room = Room::new(13);
+    let start = Vec2::new(300.0, -250.0);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    room.tick();
+    room.place(b, start);
+    room.place(a, start + Vec2::new(60.0, 0.0));
+    act(&mut room, 2, Action::Ask { to: a, way: Way::Run });
+    act(&mut room, 1, Action::Decide { who: b, accept: true });
+    let pace = crate::stats::BASE_SPEED * room.actors[&b].hero().expect("hero").derived.speed / TICK_HZ as f32;
+
+    let before = room.actors[&b].body.pos;
+    room.tick();
+    let ran = room.actors[&b].body.pos.distance(before);
+    assert!(room.actors[&b].state(room.now).rushing());
+    assert!(ran > 6.0 * pace && ran <= 10.0 * pace + 0.01, "ran {ran} at a pace of {pace}");
+
+    let mut said = Vec::new();
+    for _ in 0..40 {
+        said.extend(told(&mut room, 2));
+        if !room.actors[&b].state(room.now).rushing() {
+            break;
+        }
+    }
+    assert!(said.iter().any(|n| n == "You reach Ann."), "{said:?}");
+    assert!(room.actors[&b].body.pos.distance(room.actors[&a].body.pos) <= RUSH_ARRIVE);
+
+    // Back on its own feet, at its own pace.
+    let before = room.actors[&b].body.pos;
+    act_input(&mut room, 2, b);
+    room.tick();
+    let walked = room.actors[&b].body.pos.distance(before);
+    assert!(walked <= pace + 0.01, "walked {walked} at a pace of {pace}");
+}
+
+/// One input for conn's hero, walking straight on.
+fn act_input(room: &mut Room, conn: u64, id: ActorId) {
+    let tick = room.humans[&id].ack;
+    let input = Input {
+        tick: Tick(tick.0 + 1),
+        mv: Vec2::new(1.0, 0.0),
+        yaw: room.actors[&id].body.yaw,
+        ..Input::default()
+    };
+    room.frame(ConnId(conn), &wire::encode(&ClientMsg::Input(input))).expect("an input");
+}
+
+#[test]
+fn a_runner_that_is_blocked_goes_straight_there() {
+    let mut room = Room::new(14);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let b = join(&mut room, 2, "Bo", Class::Archer);
+    room.tick();
+    // The widest house in the first town, between them.
+    let town = room.map().route.towns[0];
+    let mut solids = Vec::new();
+    room.map().solids_near(town, 60.0, &mut solids);
+    let house = solids
+        .iter()
+        .filter_map(|s| match s {
+            crate::geom::Footprint::Aabb(b) => Some(*b),
+            _ => None,
+        })
+        .max_by(|x, y| (x.max.x - x.min.x).total_cmp(&(y.max.x - y.min.x)))
+        .expect("a house in town");
+    let mid = (house.min.y + house.max.y) / 2.0;
+    room.place(b, Vec2::new(house.min.x - 1.0, mid));
+    room.place(a, Vec2::new(house.max.x + 1.0, mid));
+    act(&mut room, 2, Action::Ask { to: a, way: Way::Run });
+    act(&mut room, 1, Action::Decide { who: b, accept: true });
+
+    let mut said = Vec::new();
+    for _ in 0..TICK_HZ * 3 {
+        said.extend(told(&mut room, 2));
+    }
+    assert!(said.iter().any(|n| n.starts_with("The way is blocked")), "{said:?}");
+    assert!(room.actors[&b].body.pos.distance(room.actors[&a].body.pos) < 3.0);
+    assert!(!room.actors[&b].state(room.now).rushing());
+}
+
+#[test]
+fn a_run_stops_when_the_one_it_runs_to_falls_or_leaves() {
+    let mut room = Room::new(15);
+    let (a, b) = running(&mut room, Vec2::new(200.0, 0.0));
+    room.tick();
+    room.actors.get_mut(&a).expect("hero").status = Status::Downed { until: u32::MAX };
+    assert!(told(&mut room, 2).iter().any(|n| n == "You stop running."));
+    assert!(!room.actors[&b].state(room.now).rushing());
+
+    let mut room = Room::new(16);
+    let (_, b) = running(&mut room, Vec2::new(200.0, 0.0));
+    room.tick();
+    room.frame(ConnId(1), &wire::encode(&ClientMsg::Leave)).expect("leave");
+    room.tick();
+    assert!(room.actors[&b].hero().expect("hero").rush.is_none());
+}
+
+#[test]
+fn a_party_member_runs_to_another_without_asking() {
+    let mut room = Room::new(17);
+    let (a, b) = running(&mut room, Vec2::new(2.0, 0.0));
+    ticks(&mut room, 2);
+    room.place(a, room.actors[&b].body.pos + Vec2::new(80.0, 0.0));
+    act(&mut room, 2, Action::Ask { to: a, way: Way::Run });
+    assert!(room.parties[&a].requests.is_empty());
+    assert!(room.actors[&b].hero().expect("hero").rush.is_some_and(|r| r.to == a));
 }
 
 fn undo_ready(room: &mut Room, gold: u32) -> ActorId {
@@ -1213,7 +1329,8 @@ fn a_player_never_arrives_inside_a_wall() {
     t.body.pos = stone + Vec2::new(0.0, 1.5);
     t.body.yaw = 0.0;
     assert!(facing(t.body.yaw).y > 0.9, "facing away from the stone");
-    act(&mut room, 2, Action::Join(a));
+    act(&mut room, 2, ask(a));
+    act(&mut room, 1, Action::Decide { who: b, accept: true });
     let at = room.actors[&b].body.pos;
     let clear = crate::physics::slide(at, at, crate::physics::BODY_RADIUS, room.map());
     assert!(at.distance(clear) < 1e-3, "inside a solid at {at:?}");

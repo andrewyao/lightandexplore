@@ -2,8 +2,9 @@
 //! as anyone has walked, every actor, and the tick.
 //!
 //! The first player to join is the host, and the host's saved world seeds
-//! the room. Everyone else arrives on their own, in a party of one with
-//! their companions, and may ask the host to join theirs.
+//! the room. Everyone arrives on their own, in a party of one with their
+//! companions, and may ask to go to another player: that player's leader
+//! lets them in, and they run or teleport there.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -12,13 +13,13 @@ use crate::geom::{Vec2, facing};
 use crate::item::{Base, Item, Potion, Slot};
 use crate::model::{
     ActorId, Body, ConnId, Event, FlightView, Input, LootKind, LootView, Member, PartyView,
-    Sheet, TICK_HZ, Tick, Vitals, flag,
+    Request, Sheet, TICK_HZ, Tick, Vitals, flag,
 };
 use crate::rng::Rng;
 use crate::rooms::{Stage, Summary};
 use crate::save::{CharacterSave, Companion, MAX_COMPANIONS, WorldSave, clean_name};
 use crate::stats::{Attr, Class, MAX_LEVEL, POINTS_PER_LEVEL, xp_to_next};
-use crate::wire::{self, Action, ClientMsg, Frame, ServerMsg, Ware, WireError};
+use crate::wire::{self, Action, ClientMsg, Frame, ServerMsg, Ware, Way, WireError};
 use crate::world::{ChunkKey, MAX_TOWNS, Map, PropKind};
 
 pub const MAX_PLAYERS: usize = 8;
@@ -40,6 +41,12 @@ const CHUNKS_PER_TICK: usize = 4;
 pub const VIEW: f32 = 70.0;
 /// How near another hero must stand to be handed an item.
 pub const GIVE_REACH: f32 = 4.0;
+/// A running hero takes this many steps a tick.
+pub const RUSH_STEPS: u32 = 10;
+/// A run ends this near the one it runs to.
+pub const RUSH_ARRIVE: f32 = 3.0;
+/// A run that comes no metre nearer in this long is stuck.
+const RUSH_STUCK: u32 = TICK_HZ;
 pub const DOWNED_TICKS: u32 = 20 * TICK_HZ;
 /// How long a leap draught lasts.
 pub const LEAP_TICKS: u32 = 30 * TICK_HZ;
@@ -97,7 +104,8 @@ struct Human {
 struct Party {
     /// Players, leader first. Companions go where their owners go.
     players: Vec<ActorId>,
-    requests: BTreeSet<ActorId>,
+    /// Players asking in, to whom in the party, and how they would get there.
+    requests: BTreeMap<ActorId, (ActorId, Way)>,
 }
 
 #[derive(Clone, Debug)]
@@ -323,7 +331,7 @@ impl Room {
             id,
             Party {
                 players: vec![id],
-                requests: BTreeSet::new(),
+                requests: BTreeMap::new(),
             },
         );
         if self.host.is_none() {
@@ -395,6 +403,7 @@ impl Room {
             poison: None,
             gliding: false,
             at_rack: false,
+            rush: None,
             saved_town: town,
             furthest: save.furthest.max(town),
             brain: Brain::default(),
@@ -517,6 +526,7 @@ impl Room {
         self.parties.remove(&id);
         for p in self.parties.values_mut() {
             p.requests.remove(&id);
+            p.requests.retain(|_, (to, _)| *to != id);
         }
         if self.host == Some(id) {
             self.host = self
@@ -590,7 +600,7 @@ impl Room {
                     o,
                     Party {
                         players: vec![o],
-                        requests: BTreeSet::new(),
+                        requests: BTreeMap::new(),
                     },
                 );
             }
@@ -600,7 +610,7 @@ impl Room {
                 player,
                 Party {
                     players: vec![player],
-                    requests: BTreeSet::new(),
+                    requests: BTreeMap::new(),
                 },
             );
         }
@@ -634,12 +644,13 @@ impl Room {
                     self.respawn(id);
                 }
             }
-            Action::Ask => self.ask(id),
+            Action::Ask { to, way } => self.ask(id, to, way),
             Action::Decide { who, accept } => self.decide(id, who, accept),
             Action::Kick(who) => {
-                if self.host == Some(id) && who != id && self.party_of(who) == Some(id) {
+                if who != id && self.party_of(who) == Some(id) {
                     self.leave_party(who);
-                    self.note(who, "The host sent you out of the party.");
+                    let name = self.name_of(id);
+                    self.note(who, format!("{name} sent you out of the party."));
                 }
             }
             Action::LeaveParty => {
@@ -708,25 +719,43 @@ impl Room {
                 timing,
             } => self.forge(id, base, material, timing),
             Action::Enhance(at) => self.enhance(id, at),
-            Action::Join(who) => self.join_player(id, who),
             Action::Undo => self.undo(id),
             Action::Travel(to) => self.travel(id, pos, to),
             Action::Retrain(class) => self.retrain(id, pos, class),
         }
     }
 
-    /// Two meters behind `who`, if `who` is another player online and standing.
-    fn join_player(&mut self, id: ActorId, who: ActorId) {
-        let online = self.humans.get(&who).is_some_and(|h| h.conn.is_some());
-        let standing = self.actors.get(&who).is_some_and(Actor::alive);
-        if !standing || !online || who == id {
-            return self.note(id, "You can't reach that player now.");
+    /// Whether `who` is another player, online and standing.
+    fn reachable(&self, id: ActorId, who: ActorId) -> bool {
+        who != id
+            && self.humans.get(&who).is_some_and(|h| h.conn.is_some())
+            && self.actors.get(&who).is_some_and(Actor::alive)
+    }
+
+    /// `id` sets off for `to`, `way`, if both stand and `to` is online.
+    fn go_to(&mut self, id: ActorId, to: ActorId, way: Way) {
+        let up = self.actors.get(&id).is_some_and(Actor::alive);
+        if !up || !self.reachable(id, to) {
+            return;
         }
-        let name = self.humans[&who].name.clone();
-        self.put_behind(id, who);
-        self.note(id, format!("You join {name}."));
-        let me = self.humans.get(&id).map(|h| h.name.clone()).unwrap_or_default();
-        self.note(who, format!("{me} joins you."));
+        let name = self.name_of(to);
+        match way {
+            Way::Teleport => {
+                self.put_behind(id, to);
+                self.end_rush(id);
+                self.note(id, format!("You go to {name}."));
+            }
+            Way::Run => {
+                let best = self.actors[&id].body.pos.distance(self.actors[&to].body.pos);
+                let since = self.now;
+                self.with_hero(id, |h| h.rush = Some(crate::actor::Rush { to, best, since }));
+                self.note(id, format!("You run to {name}."));
+            }
+        }
+    }
+
+    fn end_rush(&mut self, id: ActorId) {
+        self.with_hero(id, |h| h.rush = None);
     }
 
     /// `id` up to two meters behind `who`, short of anything solid.
@@ -1081,46 +1110,55 @@ impl Room {
         self.note(id, format!("{label} joins you for {fee} gold."));
     }
 
-    fn ask(&mut self, id: ActorId) {
-        let Some(host) = self.host else { return };
-        if host == id || self.party_of(id) == Some(host) {
+    /// `id` asks to go to `to`. Within one party it just goes; else
+    /// `to`'s leader decides.
+    fn ask(&mut self, id: ActorId, to: ActorId, way: Way) {
+        if !self.reachable(id, to) {
+            return self.note(id, "You can't reach that player now.");
+        }
+        let (Some(mine), Some(leader)) = (self.party_of(id), self.party_of(to)) else {
             return;
+        };
+        if mine == leader {
+            return self.go_to(id, to, way);
         }
-        if let Some(p) = self.parties.get_mut(&host) {
-            p.requests.insert(id);
+        if let Some(p) = self.parties.get_mut(&leader) {
+            p.requests.insert(id, (to, way));
         }
-        let name = self.humans.get(&id).map(|h| h.name.clone()).unwrap_or_default();
-        self.note(host, format!("{name} asks to join your party."));
-        self.note(id, "You asked the host to join their party.");
+        let (me, them, lead) = (self.name_of(id), self.name_of(to), self.name_of(leader));
+        let how = match way {
+            Way::Run => "run",
+            Way::Teleport => "teleport",
+        };
+        let whom = if to == leader { "you".to_string() } else { them };
+        self.note(leader, format!("{me} asks to join your party and {how} to {whom}."));
+        self.note(id, format!("You asked {lead} to let you into their party."));
     }
 
     fn decide(&mut self, id: ActorId, who: ActorId, accept: bool) {
-        if self.host != Some(id) {
+        let asked = self.parties.get_mut(&id).and_then(|p| p.requests.remove(&who));
+        let Some((to, way)) = asked else { return };
+        if !self.humans.contains_key(&who) {
             return;
         }
-        let asked = self.parties.get_mut(&id).is_some_and(|p| p.requests.remove(&who));
-        if !asked || !self.humans.contains_key(&who) {
-            return;
-        }
+        let lead = self.name_of(id);
         if !accept {
-            return self.note(who, "The host turned down your request.");
+            return self.note(who, format!("{lead} turned down your request."));
         }
         let joining = 1 + self.companions_of(who).len();
         if self.party_size(id) + joining > MAX_PARTY {
             self.note(id, format!("No room: a party holds {MAX_PARTY}."));
-            return self.note(who, "The host's party is full.");
+            return self.note(who, format!("{lead}'s party is full."));
         }
         self.leave_party(who);
         self.parties.remove(&who);
         if let Some(p) = self.parties.get_mut(&id) {
             p.players.push(who);
         }
-        if self.actors.get(&who).is_some_and(Actor::alive) {
-            self.put_behind(who, id);
-            self.note(who, "You joined the host's party and travel to them.");
-        } else {
-            self.note(who, "You joined the host's party.");
-        }
+        self.note(who, format!("You joined {lead}'s party."));
+        // `to` may have left the party since; then go to the leader.
+        let to = if self.party_of(to) == Some(id) { to } else { id };
+        self.go_to(who, to, way);
     }
 
     fn forge(&mut self, id: ActorId, base: Base, material: crate::item::Material, timing: [u8; 3]) {
@@ -1412,6 +1450,7 @@ impl Room {
         self.take_inputs();
         self.think_heroes();
         self.move_heroes();
+        self.rush_on();
         self.hero_attacks();
         self.think_beasts();
         self.run_turrets();
@@ -1474,10 +1513,16 @@ impl Room {
 
     /// Walks, climbs, and drops every hero; a long fall costs health, and
     /// so does wading in lava. Heroes passing a valley's rack take a robe.
+    /// A running hero heads for its party member, `RUSH_STEPS` steps a tick.
     fn move_heroes(&mut self) {
         use crate::physics::{FALL_HURT, LAVA_BURN, Motion, SAFE_FALL, standing_in, step};
         let map = self.map.as_ref().expect("checked in tick");
         let now = self.now;
+        let goals: BTreeMap<ActorId, Vec2> = self
+            .actors
+            .values()
+            .filter_map(|a| Some((a.id, self.actors.get(&a.hero()?.rush?.to)?.body.pos)))
+            .collect();
         let mut racks = Vec::new();
         for a in self.actors.values_mut() {
             let Some(h) = a.hero() else { continue };
@@ -1487,8 +1532,30 @@ impl Room {
                 yaw: a.body.yaw,
                 ..Input::default()
             };
-            let input = if a.alive() { &a.input } else { &still };
-            let (body, landed) = step(a.body, input, motion, map);
+            let goal = goals.get(&a.id).filter(|_| a.alive());
+            let run = goal.map(|g| Input {
+                yaw: crate::geom::yaw_toward(*g - a.body.pos),
+                mv: Vec2::new(1.0, 0.0),
+                ..still
+            });
+            let input = match (&run, a.alive()) {
+                (Some(run), _) => run,
+                (None, true) => &a.input,
+                (None, false) => &still,
+            };
+            let mut body = a.body;
+            let mut landed: Option<f32> = None;
+            for _ in 0..if run.is_some() { RUSH_STEPS } else { 1 } {
+                let (b, l) = step(body, input, motion, map);
+                body = b;
+                landed = match (landed, l) {
+                    (Some(x), Some(y)) => Some(x.max(y)),
+                    (x, y) => x.or(y),
+                };
+                if goal.is_some_and(|g| body.pos.distance(*g) <= RUSH_ARRIVE) {
+                    break;
+                }
+            }
             a.body = body;
             let rack = map.route.valleys.values().map(|v| v.rack()).find(|r| r.distance(body.pos) < crate::world::RACK_REACH);
             if let Kind::Hero(h) = &mut a.kind {
@@ -1528,6 +1595,37 @@ impl Room {
         }
         for (id, level, arrived) in racks {
             self.take_robe(id, level, arrived);
+        }
+    }
+
+    /// Ends each run that got there, cannot go on, or is stuck: a stuck
+    /// one is put behind the one it ran to.
+    fn rush_on(&mut self) {
+        let now = self.now;
+        let runs: Vec<(ActorId, crate::actor::Rush)> = self
+            .actors
+            .values()
+            .filter_map(|a| Some((a.id, a.hero()?.rush?)))
+            .collect();
+        for (id, r) in runs {
+            let one_party = self.party_of(id).is_some() && self.party_of(id) == self.party_of(r.to);
+            if !self.actors.get(&id).is_some_and(Actor::alive) || !self.reachable(id, r.to) || !one_party {
+                self.end_rush(id);
+                self.note(id, "You stop running.");
+                continue;
+            }
+            let name = self.name_of(r.to);
+            let d = self.actors[&id].body.pos.distance(self.actors[&r.to].body.pos);
+            if d <= RUSH_ARRIVE {
+                self.end_rush(id);
+                self.note(id, format!("You reach {name}."));
+            } else if d < r.best - 1.0 {
+                self.with_hero(id, |h| h.rush = Some(crate::actor::Rush { best: d, since: now, ..r }));
+            } else if now.saturating_sub(r.since) >= RUSH_STUCK {
+                self.put_behind(id, r.to);
+                self.end_rush(id);
+                self.note(id, format!("The way is blocked, so you go straight to {name}."));
+            }
         }
     }
 
@@ -1972,7 +2070,7 @@ impl Room {
             leader,
             members: self.party_heroes(leader),
             requests: if leader == id {
-                p.requests.iter().copied().collect()
+                p.requests.iter().map(|(&who, &(to, way))| Request { who, to, way }).collect()
             } else {
                 Vec::new()
             },
@@ -2022,6 +2120,7 @@ impl Room {
                 Status::Downed { until } => Some((until.saturating_sub(now) / TICK_HZ).min(255) as u8),
                 Status::Alive => None,
             },
+            rush: a.hero().and_then(|h| h.rush).map(|r| r.to),
         })
     }
 

@@ -100,8 +100,8 @@ pub struct MemberView {
 pub struct PlayerView {
     pub id: ActorId,
     pub label: String,
-    /// Another player you could go to now.
-    pub joinable: bool,
+    pub you: bool,
+    pub online: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,11 +125,15 @@ pub struct Hud {
     pub gliding: Option<bool>,
     pub place: String,
     pub next: Option<String>,
-    pub is_host: bool,
-    pub host_name: String,
-    pub in_host_party: bool,
+    /// You lead a party of more than yourself, or one someone asks into.
+    pub is_leader: bool,
+    /// You are in a party someone else leads.
+    pub in_party: bool,
     pub party: Vec<MemberView>,
+    /// Who asks into your party, and what they ask, in words.
     pub requests: Vec<(ActorId, String)>,
+    /// The name of the party member you are running to.
+    pub rushing_to: Option<String>,
     pub players: Vec<PlayerView>,
     pub in_town: bool,
     /// Heroes near enough to hand an item to, and their names.
@@ -616,11 +620,7 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
         let guarded = if view.map.gate_open(n) { "" } else { ", guarded" };
         format!("Town {} {arrow} {:.0} m{guarded}", n + 1, d)
     });
-    let host = view.host;
-    let host_name = host
-        .and_then(|h| view.roster.iter().find(|m| m.id == h))
-        .map_or_else(String::new, |m| m.name.clone());
-    let in_host_party = host.is_some_and(|h| view.party.is_some_and(|p| p.leader == h));
+    let named = |id: ActorId| view.roster.iter().find(|m| m.id == id).map(|m| m.name.clone());
     Some(Hud {
         hp: vit.hp,
         max_hp: vit.max_hp,
@@ -643,24 +643,27 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
             .then(|| sheet.pack.robe().is_some_and(|l| game::physics::armed(game::physics::grip(l)))),
         place,
         next,
-        is_host: view.is_host(),
-        host_name,
-        in_host_party,
+        is_leader: view.party.is_some_and(|p| p.leader == view.you),
+        in_party: view.party.is_some_and(|p| p.leader != view.you),
         party: party_view(view),
         requests: view
             .party
             .map(|p| {
                 p.requests
                     .iter()
-                    .filter_map(|id| {
-                        view.roster
-                            .iter()
-                            .find(|m| m.id == *id)
-                            .map(|m| (*id, format!("{} (lv {} {})", m.name, m.level, m.class.name())))
+                    .filter_map(|r| {
+                        let m = view.roster.iter().find(|m| m.id == r.who)?;
+                        let how = match r.way {
+                            game::Way::Run => "run",
+                            game::Way::Teleport => "teleport",
+                        };
+                        let to = if r.to == view.you { "you".to_string() } else { named(r.to)? };
+                        Some((r.who, format!("{} (lv {} {}) asks to join and {how} to {to}", m.name, m.level, m.class.name())))
                     })
                     .collect()
             })
             .unwrap_or_default(),
+        rushing_to: vit.rush.and_then(named),
         players: view
             .roster
             .iter()
@@ -672,7 +675,8 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
                 PlayerView {
                     id: m.id,
                     label: format!("{} · lv {} {}{host}{off}", m.name, m.level, m.class.name()),
-                    joinable: m.online && !you,
+                    you,
+                    online: m.online,
                 }
             })
             .collect(),

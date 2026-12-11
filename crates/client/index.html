@@ -159,6 +159,15 @@
       .mm-loot { fill: #f3d77a; }
       .mm-n { fill: var(--bronze-hi); font: 600 11px var(--serif); text-anchor: middle; }
 
+      .players { position: absolute; top: 202px; right: 12px; width: 200px; display: grid; gap: 4px; }
+      .player { display: grid; gap: 4px; }
+      .player-name { width: 100%; text-align: left; padding: 4px 10px; font-size: 12.5px; background: rgba(20,24,34,0.72); border: 1px solid var(--bronze-lo); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .player-name:disabled { cursor: default; opacity: 1; }
+      .player.you .player-name { color: var(--bronze-hi); }
+      .player.away .player-name { opacity: 0.5; }
+      .player-menu { display: flex; gap: 4px; justify-content: flex-end; }
+      .player-menu button { padding: 3px 10px; font-size: 12px; }
+
       .party-mini { position: absolute; top: 96px; left: 14px; display: grid; gap: 6px; width: 230px; }
       .pm { display: flex; align-items: center; gap: 8px; font-size: 12.5px; background: rgba(20,24,34,0.7); padding: 4px 10px 4px 4px; border-radius: 16px 4px 4px 16px; }
       .pm-name { width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

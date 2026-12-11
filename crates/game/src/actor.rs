@@ -70,6 +70,8 @@ pub(crate) struct Hero {
     pub gliding: bool,
     /// It stood within reach of a valley's rack last tick.
     pub at_rack: bool,
+    /// Running to a party member, the room steering.
+    pub rush: Option<Rush>,
     pub saved_town: u16,
     /// The furthest town it has reached in any room.
     pub furthest: u16,
@@ -89,6 +91,15 @@ pub(crate) struct Poison {
 
 /// How long a bite's poison lasts, in seconds.
 pub const POISON_SECONDS: u32 = 30;
+
+/// A run to `to`: `best` is the nearest it has come, `since` the tick it
+/// last came a metre nearer.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Rush {
+    pub to: ActorId,
+    pub best: f32,
+    pub since: u32,
+}
 
 impl Poison {
     /// Share of full health it drains each second.
@@ -355,6 +366,9 @@ impl Actor {
             }
             if h.owner.is_some() {
                 flags |= flag::COMPANION;
+            }
+            if h.rush.is_some() {
+                flags |= flag::RUSHING;
             }
         }
         let max = self.max_hp().max(1);

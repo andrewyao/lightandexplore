@@ -19,7 +19,7 @@ use crate::save::{CharacterSave, WorldSave};
 use crate::stats::{Attr, Class};
 use crate::world::{Chunk, ChunkKey};
 
-pub(crate) const VERSION: u8 = 7;
+pub(crate) const VERSION: u8 = 8;
 /// The largest frame a client may send. Saves are the biggest.
 pub const MAX_CLIENT_FRAME: usize = 64 * 1024;
 
@@ -83,13 +83,14 @@ pub enum Action {
     Recruit(ActorId),
     /// Send a companion home.
     Dismiss(ActorId),
-    /// Ask the host to let you into their party.
-    Ask,
-    /// The host lets a player in, or not.
+    /// Ask to go to the player `to`: its party's leader lets you in, and
+    /// you get there `way`. Within one party, you go without asking.
+    Ask { to: ActorId, way: Way },
+    /// A leader lets a player in, or not.
     Decide { who: ActorId, accept: bool },
-    /// The host sends a player out of the party.
+    /// A leader sends a player out of the party.
     Kick(ActorId),
-    /// Leave the host's party.
+    /// Leave the party you are in.
     LeaveParty,
     /// Forge at a town's anvil. Mechanics only. `timing` is how close each
     /// strike of heat, hammer, and quench landed, 0 to 100.
@@ -102,8 +103,6 @@ pub enum Action {
     Respawn,
     /// Raise a weapon one plus at a town's anvil. Mechanics only.
     Enhance(ItemAt),
-    /// Go to another player, wherever they are in the world.
-    Join(ActorId),
     /// Take back the last equip, unequip, discard, sale, purchase, spent
     /// point, or health or blood draught, if nothing has changed since.
     Undo,
@@ -112,6 +111,15 @@ pub enum Action {
     /// In an open town: become another class, every earned attribute point
     /// back to spend.
     Retrain(Class),
+}
+
+/// How a player who asked gets to the one it asked for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Way {
+    /// On foot, the room steering, at `RUSH_STEPS` times its pace.
+    Run,
+    /// At once, behind them.
+    Teleport,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -6,7 +6,7 @@
 //! - `skill(n)` uses skill 1 to 3 on the next tick.
 //! - `jump()` jumps on the next tick.
 //! - `act(json)` sends an `Action`, written as serde JSON, e.g.
-//!   `'"Ask"'` or `'{"Drink":"Health"}'`.
+//!   `'{"Ask":{"to":1,"way":"Run"}}'` or `'{"Drink":"Health"}'`.
 //! - `interact()` is F; `leave()` leaves for the home page.
 //! - `audio()` the music's mood, the last cues heard, and whether sound and
 //!   music are on, as JSON.
