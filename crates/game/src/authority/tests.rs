@@ -101,6 +101,10 @@ const CHUNK_STEP: f32 = crate::world::CHUNK;
 fn a_fighter_kills_a_wolf_for_experience_and_loot() {
     let mut room = Room::new(3);
     let a = join(&mut room, 1, "Ann", Class::Fighter);
+    // Away from town, so no one else steals the kill.
+    room.tick();
+    room.place(a, Vec2::new(200.0, 200.0));
+    room.tick();
     let pos = room.actors[&a].body.pos;
     let wolf = put_beast(&mut room, Species::Wolf, 1, pos + Vec2::new(0.0, 1.5));
     let yaw = crate::geom::yaw_toward(room.actors[&wolf].body.pos - pos);

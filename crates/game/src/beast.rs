@@ -86,8 +86,8 @@ impl Species {
     pub fn spec(self) -> Spec {
         match self {
             Species::Wolf => Spec {
-                hp: 34,
-                attack: 7,
+                hp: 51,
+                attack: 11,
                 defense: 2,
                 speed: 5.4,
                 aggro: 15.0,
@@ -100,8 +100,8 @@ impl Species {
                 radius: 0.5,
             },
             Species::Fox => Spec {
-                hp: 20,
-                attack: 5,
+                hp: 30,
+                attack: 8,
                 defense: 1,
                 speed: 6.2,
                 aggro: 10.0,
@@ -114,8 +114,8 @@ impl Species {
                 radius: 0.35,
             },
             Species::Stag => Spec {
-                hp: 70,
-                attack: 11,
+                hp: 105,
+                attack: 18,
                 defense: 5,
                 speed: 5.6,
                 aggro: 8.0,
@@ -142,8 +142,8 @@ impl Species {
                 radius: 0.6,
             },
             Species::DireWolf => Spec {
-                hp: 90,
-                attack: 12,
+                hp: 135,
+                attack: 19,
                 defense: 5,
                 speed: 5.6,
                 aggro: 18.0,
@@ -156,8 +156,8 @@ impl Species {
                 radius: 0.6,
             },
             Species::Guardian => Spec {
-                hp: 1000,
-                attack: 16,
+                hp: 1500,
+                attack: 29,
                 defense: 14,
                 speed: 5.2,
                 aggro: 16.0,
@@ -170,17 +170,17 @@ impl Species {
                 radius: 0.9,
             },
             //                                   hp atk def speed aggro reach every  xp  tall radius
-            Species::SnowLeopard => spec(40, 9, 2, 6.8, 16.0, 1.8, 0.9, 16, 1.0, 0.5, Gait::Walk),
-            Species::GreatLeopard => spec(950, 15, 11, 7.0, 18.0, 2.4, 0.9, 150, 1.6, 0.8, Gait::Walk),
-            Species::GiantSpider => spec(45, 8, 4, 5.0, 14.0, 1.9, 1.2, 15, 1.1, 0.8, Gait::Walk),
-            Species::Spiderling => spec(12, 4, 0, 6.0, 12.0, 1.2, 0.7, 4, 0.4, 0.3, Gait::Walk),
-            Species::BroodMother => spec(1050, 15, 12, 4.8, 16.0, 2.8, 1.2, 160, 2.2, 1.4, Gait::Walk),
-            Species::LavaGuardian => spec(80, 13, 8, 3.8, 12.0, 2.2, 1.6, 26, 2.4, 0.7, Gait::Lava),
-            Species::LavaTitan => spec(1300, 19, 16, 4.2, 16.0, 3.0, 1.5, 180, 3.6, 1.2, Gait::Lava),
-            Species::IceSoldier => spec(55, 10, 6, 4.8, 15.0, 2.0, 1.2, 18, 1.9, 0.45, Gait::Walk),
-            Species::IceKnight => spec(1100, 17, 15, 5.0, 16.0, 2.6, 1.2, 170, 2.6, 0.7, Gait::Walk),
-            Species::Crocodile => spec(60, 12, 5, 6.0, 12.0, 2.0, 1.4, 20, 0.7, 0.8, Gait::Swim),
-            Species::GreatCroc => spec(1150, 18, 14, 6.0, 16.0, 2.8, 1.3, 170, 1.1, 1.3, Gait::Swim),
+            Species::SnowLeopard => spec(60, 14, 2, 6.8, 16.0, 1.8, 0.9, 16, 1.0, 0.5, Gait::Walk),
+            Species::GreatLeopard => spec(1400, 27, 11, 7.0, 18.0, 2.4, 0.9, 150, 1.6, 0.8, Gait::Walk),
+            Species::GiantSpider => spec(68, 13, 4, 5.0, 14.0, 1.9, 1.2, 15, 1.1, 0.8, Gait::Walk),
+            Species::Spiderling => spec(18, 6, 0, 6.0, 12.0, 1.2, 0.7, 4, 0.4, 0.3, Gait::Walk),
+            Species::BroodMother => spec(1600, 27, 12, 4.8, 16.0, 2.8, 1.2, 160, 2.2, 1.4, Gait::Walk),
+            Species::LavaGuardian => spec(120, 21, 8, 3.8, 12.0, 2.2, 1.6, 26, 2.4, 0.7, Gait::Lava),
+            Species::LavaTitan => spec(1950, 34, 16, 4.2, 16.0, 3.0, 1.5, 180, 3.6, 1.2, Gait::Lava),
+            Species::IceSoldier => spec(82, 16, 6, 4.8, 15.0, 2.0, 1.2, 18, 1.9, 0.45, Gait::Walk),
+            Species::IceKnight => spec(1650, 31, 15, 5.0, 16.0, 2.6, 1.2, 170, 2.6, 0.7, Gait::Walk),
+            Species::Crocodile => spec(90, 19, 5, 6.0, 12.0, 2.0, 1.4, 20, 0.7, 0.8, Gait::Swim),
+            Species::GreatCroc => spec(1700, 32, 14, 6.0, 16.0, 2.8, 1.3, 170, 1.1, 1.3, Gait::Swim),
         }
     }
 
@@ -255,6 +255,6 @@ impl Species {
 
     /// Strength multiplier at `level`.
     pub fn scale(level: u8) -> f32 {
-        1.0 + 0.28 * f32::from(level.saturating_sub(1))
+        1.0 + 0.34 * f32::from(level.saturating_sub(1))
     }
 }
