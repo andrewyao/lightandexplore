@@ -983,9 +983,9 @@ impl Pack {
         true
     }
 
-    /// False when the backpack is full.
-    pub fn add_item(&mut self, item: Item) -> bool {
-        if self.items.len() >= BACKPACK {
+    /// False when the backpack already holds `slots` items.
+    pub fn add_item(&mut self, item: Item, slots: usize) -> bool {
+        if self.items.len() >= slots {
             return false;
         }
         self.items.push(item);

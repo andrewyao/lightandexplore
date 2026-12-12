@@ -94,8 +94,14 @@ impl CharacterSave {
         if !gear_ok(&self.gear, class, level) {
             return None;
         }
+        self.companions.truncate(MAX_COMPANIONS);
+        self.companions.retain(|c| {
+            c.level >= 1
+                && c.level <= level.saturating_add(2).min(MAX_LEVEL)
+                && gear_ok(&c.gear, c.class, c.level)
+        });
         self.pack.items.retain(|i| i.plausible() && i.level <= level.saturating_add(5));
-        self.pack.items.truncate(BACKPACK);
+        self.pack.items.truncate(BACKPACK * (1 + self.companions.len()));
         for n in self.pack.potions.values_mut() {
             *n = (*n).min(MAX_POTIONS);
         }
@@ -103,12 +109,6 @@ impl CharacterSave {
             *n = (*n).min(MAX_MATERIAL);
         }
         self.pack.gold = self.pack.gold.min(MAX_GOLD);
-        self.companions.truncate(MAX_COMPANIONS);
-        self.companions.retain(|c| {
-            c.level >= 1
-                && c.level <= level.saturating_add(2).min(MAX_LEVEL)
-                && gear_ok(&c.gear, c.class, c.level)
-        });
         self.town = self.town.min(MAX_TOWNS as u16 - 1);
         self.furthest = self.furthest.clamp(self.town, MAX_TOWNS as u16 - 1);
         Some(self)
@@ -161,6 +161,21 @@ mod tests {
         old.as_object_mut().expect("object").remove("errands");
         let s: CharacterSave = serde_json::from_value(old).expect("an old save loads");
         assert_eq!(s.errands, 0);
+    }
+
+    #[test]
+    fn a_save_keeps_a_backpack_share_for_each_companion() {
+        let mut s = CharacterSave::new(Class::Fighter, false);
+        s.pack.items = vec![Item::plain(Base::Cap, 1); 3 * BACKPACK];
+        assert_eq!(s.clone().sanitized().map(|s| s.pack.items.len()), Some(BACKPACK));
+        s.companions.push(Companion {
+            name: 0,
+            class: Class::Archer,
+            female: false,
+            level: 1,
+            gear: Equipment::default(),
+        });
+        assert_eq!(s.sanitized().map(|s| s.pack.items.len()), Some(2 * BACKPACK));
     }
 
     #[test]

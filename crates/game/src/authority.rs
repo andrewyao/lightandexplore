@@ -396,6 +396,7 @@ impl Room {
             name: 0,
             human,
             owner,
+            helpers: 0,
             ward_of: None,
             errands: save.errands,
             level: save.level,
@@ -679,7 +680,7 @@ impl Room {
             _ if !alive => {}
             Action::Equip(i) => self.equip(id, usize::from(i)),
             Action::Unequip(slot) => self.with_hero(id, |h| {
-                if h.pack.items.len() < crate::item::BACKPACK
+                if h.pack.items.len() < h.slots()
                     && let Some(item) = h.gear.take(slot)
                 {
                     h.pack.items.push(item);
@@ -928,10 +929,13 @@ impl Room {
         let Some(rh) = r.hero() else {
             return self.note(id, "Only a hero can take it.");
         };
+        if rh.owner == Some(id) {
+            return self.offer_companion(id, i, to);
+        }
         if from.body.pos.distance(r.body.pos) > GIVE_REACH {
             return self.note(id, "Stand closer to give it.");
         }
-        if rh.pack.items.len() >= crate::item::BACKPACK {
+        if rh.pack.items.len() >= rh.slots() {
             return self.note(id, "Their pack is full.");
         }
         let bot = !rh.human;
@@ -967,6 +971,48 @@ impl Room {
         self.note(to, format!("{giver} gave you {name}."));
     }
 
+    /// `id`'s companion `to`, wherever it stands, looks over item `i` of
+    /// the basket they share. It puts it on if it beats what it wears
+    /// there, and what it takes off goes in the gift's place; else the
+    /// item stays.
+    fn offer_companion(&mut self, id: ActorId, i: usize, to: ActorId) {
+        let Some(item) = self.actors.get(&id).and_then(Actor::hero).and_then(|h| h.pack.items.get(i)).cloned() else {
+            return;
+        };
+        let Some(c) = self.actors.get(&to).and_then(Actor::hero) else {
+            return;
+        };
+        let slot = match item.base.slot() {
+            // An empty finger first, else the weaker ring.
+            Some(Slot::Ring1) => [Slot::Ring1, Slot::Ring2]
+                .into_iter()
+                .min_by_key(|s| c.gear.get(*s).map(|r| (r.level, r.grade))),
+            s => s.filter(|s| *s != Slot::OffHand),
+        };
+        let wear = slot.filter(|s| {
+            item.base.usable_by(c.class)
+                && item.wearable_at(c.level)
+                && c.gear.get(*s).is_none_or(|old| item.level > old.level || item.grade > old.grade)
+        });
+        let (name, taker) = (item.name(), self.name_of(to));
+        let Some(slot) = wear else {
+            return self.note(id, format!("{taker} has no use for {name}."));
+        };
+        let mut off = None;
+        self.with_hero(to, |h| {
+            off = h.gear.put(slot, item);
+            h.refresh();
+        });
+        self.clamp_pools(to);
+        self.with_hero(id, |h| match off {
+            Some(old) => h.pack.items[i] = old,
+            None => {
+                h.pack.items.remove(i);
+            }
+        });
+        self.note(id, format!("{taker} put on {name}."));
+    }
+
     fn buy(&mut self, id: ActorId, ware: Ware) {
         let Some(pos) = self.actors.get(&id).map(|a| a.body.pos) else {
             return;
@@ -995,7 +1041,7 @@ impl Room {
             }
             let ok = match ware {
                 Ware::Potion(p) => h.pack.add_potion(p, 1),
-                Ware::Item(b) => h.pack.add_item(Item::plain(b, level)),
+                Ware::Item(b) => h.pack.add_item(Item::plain(b, level), h.slots()),
             };
             if ok {
                 h.pack.gold -= price;
@@ -1185,7 +1231,7 @@ impl Room {
         if let Some((m, n)) = cost.short(&h.pack) {
             return self.note(id, format!("Needs {n} {}.", m.name()));
         }
-        if h.pack.items.len() >= crate::item::BACKPACK {
+        if h.pack.items.len() >= h.slots() {
             return self.note(id, "Your backpack is full.");
         }
         let strikes = timing.iter().map(|t| f32::from((*t).min(100))).sum::<f32>() / 300.0;
@@ -1196,7 +1242,7 @@ impl Room {
         let name = item.name();
         self.with_hero(id, |h| {
             h.pack.pay(&cost);
-            h.pack.add_item(item);
+            h.pack.add_item(item, h.slots());
         });
         self.note(id, format!("You forged a {name}."));
     }
@@ -1316,7 +1362,7 @@ impl Room {
             }
             let unfit: Vec<Slot> =
                 h.gear.iter().filter(|(_, i)| !i.base.usable_by(class)).map(|(s, _)| *s).collect();
-            if h.pack.items.len() + unfit.len() > crate::item::BACKPACK {
+            if h.pack.items.len() + unfit.len() > h.slots() {
                 said = Some(format!("Make room in your pack for {} worn items first.", unfit.len()));
                 return;
             }
@@ -1452,6 +1498,7 @@ impl Room {
         for a in self.actors.values_mut() {
             a.pulse = 0;
         }
+        self.count_helpers();
         if self.map.is_none() {
             return Step::default();
         }
@@ -1648,7 +1695,7 @@ impl Room {
             if h.pack.robe().is_some_and(|l| l >= level) {
                 return;
             }
-            took = Some(h.pack.add_item(Item::plain(Base::FlyingRobe, level)));
+            took = Some(h.pack.add_item(Item::plain(Base::FlyingRobe, level), h.slots()));
         });
         match took {
             Some(true) => self.note(id, format!("You take a level {level} Flying Robe from the rack. Step off any high place and it opens.")),
@@ -1707,47 +1754,75 @@ impl Room {
         }
     }
 
+    /// A hero takes up loot at its feet: a player for itself, a companion
+    /// for its player's basket.
     fn pick_up(&mut self) {
         let mut taken = Vec::new();
         for (&lid, l) in &self.loot {
-            let picker = self
-                .humans
-                .keys()
-                .filter_map(|id| self.actors.get(id))
-                .filter(|a| a.alive() && a.body.pos.distance(l.pos) < 1.6)
-                .filter(|a| self.map().height(l.pos).is_none_or(|g| (a.body.z - g).abs() < 2.0))
-                .map(|a| a.id)
-                .next();
-            if let Some(p) = picker {
-                taken.push((lid, p));
+            let reaches = |a: &&Actor| {
+                a.alive()
+                    && a.body.pos.distance(l.pos) < 1.6
+                    && self.map().height(l.pos).is_none_or(|g| (a.body.z - g).abs() < 2.0)
+            };
+            let player = self.humans.keys().filter_map(|id| self.actors.get(id)).find(reaches).map(|a| (a.id, a.id));
+            let picker = player.or_else(|| {
+                self.actors.values().filter(reaches).find_map(|a| {
+                    let owner = a.hero()?.owner?;
+                    self.actors.contains_key(&owner).then_some((a.id, owner))
+                })
+            });
+            if let Some((finder, keeper)) = picker {
+                taken.push((lid, finder, keeper));
             }
         }
-        for (lid, who) in taken {
+        for (lid, finder, keeper) in taken {
             let Some(l) = self.loot.get(&lid) else { continue };
             let goods = l.goods.clone();
             let mut ok = true;
-            let mut text = String::new();
-            self.with_hero(who, |h| match &goods {
+            let mut what = String::new();
+            self.with_hero(keeper, |h| match &goods {
                 Goods::Gold(n) => {
                     h.pack.add_gold(*n);
-                    text = format!("+{n} gold");
+                    what = format!("{n} gold");
                 }
                 Goods::Potion(p) => {
                     ok = h.pack.add_potion(*p, 1);
-                    text = format!("+1 {}", p.name());
+                    what = format!("1 {}", p.name());
                 }
                 Goods::Material(m, n) => {
                     h.pack.add_material(*m, *n);
-                    text = format!("+{n} {}", m.name());
+                    what = format!("{n} {}", m.name());
                 }
                 Goods::Item(item) => {
-                    ok = h.pack.add_item(item.clone());
-                    text = format!("Found {} (lv {})", item.name(), item.level);
+                    ok = h.pack.add_item(item.clone(), h.slots());
+                    what = format!("{} (lv {})", item.name(), item.level);
                 }
             });
             if ok {
                 self.loot.remove(&lid);
-                self.note(who, text);
+                let text = if finder != keeper {
+                    format!("{} found {what}", self.name_of(finder))
+                } else if matches!(goods, Goods::Item(_)) {
+                    format!("Found {what}")
+                } else {
+                    format!("+{what}")
+                };
+                self.note(keeper, text);
+            }
+        }
+    }
+
+    /// Each player's `helpers`: its companions in the room.
+    fn count_helpers(&mut self) {
+        let mut helpers: BTreeMap<ActorId, u8> = BTreeMap::new();
+        for h in self.actors.values().filter_map(Actor::hero) {
+            if let Some(o) = h.owner {
+                *helpers.entry(o).or_default() += 1;
+            }
+        }
+        for a in self.actors.values_mut() {
+            if let Kind::Hero(h) = &mut a.kind {
+                h.helpers = helpers.get(&a.id).copied().unwrap_or(0);
             }
         }
     }
@@ -2102,6 +2177,7 @@ impl Room {
             pack: h.pack.clone(),
             saved_town: h.saved_town,
             undo: self.undo_label(id),
+            slots: h.slots() as u16,
         })
     }
 

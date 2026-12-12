@@ -57,6 +57,9 @@ pub(crate) struct Hero {
     pub human: bool,
     /// The player a companion follows.
     pub owner: Option<ActorId>,
+    /// Its companions in the room, each widening its backpack, as of
+    /// this tick.
+    pub helpers: u8,
     /// The player escorting it on an errand. Not a companion: it never
     /// fights, joins no party, and is never saved.
     pub ward_of: Option<ActorId>,
@@ -124,6 +127,12 @@ impl Poison {
 }
 
 impl Hero {
+    /// What its backpack holds: its own share and one for each companion,
+    /// whose finds it carries.
+    pub fn slots(&self) -> usize {
+        crate::item::BACKPACK * (1 + usize::from(self.helpers))
+    }
+
     pub fn refresh(&mut self) {
         let mut base = self.base;
         // Shares of the whole dexterity each takes, so they add, not compound.

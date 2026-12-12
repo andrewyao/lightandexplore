@@ -868,7 +868,7 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
         <Pane ui title="Hero".into()>
             {move || ui.sheet.get().map(|s| {
                 let in_town = ui.hud.get_untracked().is_some_and(|h| h.in_town);
-                let reach = ui.hud.get_untracked().map(|h| h.within_reach).unwrap_or_default();
+                let takers = ui.hud.get_untracked().map(|h| h.takers).unwrap_or_default();
                 let (level, class) = (s.level, s.class);
                 let picked = pick.get();
                 let chosen = match picked {
@@ -879,7 +879,7 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
                 view! {
                     <div class="hero">
                         <div class="bag">
-                            {(0..game::item::BACKPACK).map(|i| {
+                            {(0..usize::from(s.slots).max(s.pack.items.len())).map(|i| {
                                 let i8 = i as u8;
                                 match s.pack.items.get(i) {
                                     Some(item) => {
@@ -941,7 +941,7 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
                                                         {in_town.then(|| view! {
                                                             <button on:click=move |_| { act(Action::Sell(i)); pick.set(None); }>{format!("Sell for {value}")}</button>
                                                         })}
-                                                        {reach.iter().cloned().map(|(to, name)| view! {
+                                                        {takers.iter().cloned().map(|(to, name)| view! {
                                                             <button data-testid="give"
                                                                 on:click=move |_| { act(Action::Give { item: i, to }); pick.set(None); }>{format!("Give to {name}")}</button>
                                                         }).collect_view()}
@@ -996,7 +996,7 @@ fn Inventory(sv: Sv, ui: Ui) -> impl IntoView {
                             <div class="meter" title=format!("{} of {} experience to the next level", s.xp, s.xp_next)>
                                 <span style=format!("width:{:.1}%", pct(s.xp, s.xp_next))></span>
                             </div>
-                            <span>{format!("Backpack {} / {}", s.pack.items.len(), game::item::BACKPACK)}</span>
+                            <span>{format!("Backpack {} / {}", s.pack.items.len(), s.slots)}</span>
                         </footer>
                     </div>
                 }

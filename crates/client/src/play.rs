@@ -138,8 +138,9 @@ pub struct Hud {
     pub rushing_to: Option<String>,
     pub players: Vec<PlayerView>,
     pub in_town: bool,
-    /// Heroes near enough to hand an item to, and their names.
-    pub within_reach: Vec<(ActorId, String)>,
+    /// Heroes to hand an item to, and their names: your companions
+    /// wherever they are, and others near enough.
+    pub takers: Vec<(ActorId, String)>,
     /// A guardian near: its health in percent and its level.
     pub guardian: Option<(u8, u8)>,
     /// The errand under way, in a line.
@@ -690,13 +691,22 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
             })
             .collect(),
         in_town: town.is_some(),
-        within_reach: view
-            .others
-            .iter()
-            .filter(|a| matches!(a.look, Look::Hero { .. }) && !a.downed())
-            .filter(|a| a.body.pos.distance(me.body.pos) <= game::GIVE_REACH)
-            .map(|a| (a.id, view.name_of(a)))
-            .collect(),
+        takers: {
+            let mine = |id| view.roster.iter().any(|m| m.id == id && m.owner == Some(view.you));
+            let downed = |id| view.others.iter().any(|a| a.id == id && a.downed());
+            let near = view
+                .others
+                .iter()
+                .filter(|a| matches!(a.look, Look::Hero { .. }) && !a.downed() && !mine(a.id))
+                .filter(|a| a.body.pos.distance(me.body.pos) <= game::GIVE_REACH)
+                .map(|a| (a.id, view.name_of(a)));
+            view.roster
+                .iter()
+                .filter(|m| m.owner == Some(view.you) && !downed(m.id))
+                .map(|m| (m.id, m.name.clone()))
+                .chain(near)
+                .collect()
+        },
         guardian: ui::guardian(view),
     })
 }

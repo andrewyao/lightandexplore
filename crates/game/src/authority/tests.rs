@@ -1199,7 +1199,7 @@ fn undo_ready(room: &mut Room, gold: u32) -> ActorId {
     room.with_hero(a, |h| {
         h.pack.add_gold(gold);
         h.level = 2;
-        h.pack.add_item(Item::plain(Base::Sword, 2));
+        h.pack.add_item(Item::plain(Base::Sword, 2), h.slots());
         h.pack.add_potion(Potion::Health, 2);
         h.points = 2;
         h.refresh();
@@ -1215,8 +1215,8 @@ fn a_hero_wears_nothing_above_its_level() {
     room.with_hero(a, |h| {
         h.level = 3;
         h.pack.items.clear();
-        h.pack.add_item(Item::plain(Base::Sword, 4));
-        h.pack.add_item(Item::plain(Base::Sword, 3));
+        h.pack.add_item(Item::plain(Base::Sword, 4), h.slots());
+        h.pack.add_item(Item::plain(Base::Sword, 3), h.slots());
     });
     act(&mut room, 1, Action::Equip(0));
     let h = room.actors[&a].hero().expect("hero");
@@ -1737,7 +1737,7 @@ fn a_hero_hands_an_item_to_another_beside_it_but_not_across_the_field() {
     let at = room.actors[&a].body.pos;
     room.with_hero(a, |h| {
         h.pack.items.clear();
-        h.pack.add_item(Item::plain(Base::Bow, 1));
+        h.pack.add_item(Item::plain(Base::Bow, 1), h.slots());
     });
     room.with_hero(b, |h| h.pack.items.clear());
 
@@ -1768,11 +1768,116 @@ fn a_companion_puts_on_a_better_gift_at_once() {
     });
     room.with_hero(a, |h| {
         h.pack.items.clear();
-        h.pack.add_item(Item::plain(Base::Sword, 4));
+        h.pack.add_item(Item::plain(Base::Sword, 4), h.slots());
     });
     act(&mut room, 1, Action::Give { item: 0, to: bot });
     let h = room.actors[&bot].hero().expect("hero");
     assert_eq!(h.gear.get(Slot::MainHand).map(|i| i.level), Some(4), "it wields the gift");
+}
+
+fn with_companion(seed: u64, class: Class, level: u8, off: Vec2) -> (Room, ActorId, ActorId) {
+    let mut room = Room::new(seed);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    room.tick();
+    let at = room.actors[&a].body.pos;
+    let bot = room.spawn_bot(class, level, at + off, 0, false, None);
+    room.with_hero(bot, |h| h.owner = Some(a));
+    room.with_hero(a, |h| h.pack.items.clear());
+    room.tick();
+    (room, a, bot)
+}
+
+fn basket(room: &Room, who: ActorId) -> Vec<(Base, u8)> {
+    room.actors[&who].hero().expect("hero").pack.items.iter().map(|i| (i.base, i.level)).collect()
+}
+
+#[test]
+fn a_companion_widens_the_basket_and_its_leaving_keeps_what_overflows() {
+    let (mut room, a, _) = with_companion(13, Class::Fighter, 3, Vec2::new(2.0, 0.0));
+    assert_eq!(room.sheet(a).map(|s| s.slots), Some(60));
+    room.with_hero(a, |h| while h.pack.add_item(Item::plain(Base::Cap, 1), h.slots()) {});
+    assert_eq!(basket(&room, a).len(), 60);
+
+    let bot = room.companions_of(a)[0];
+    act(&mut room, 1, Action::Dismiss(bot));
+    room.tick();
+    assert_eq!(room.sheet(a).map(|s| s.slots), Some(30));
+    assert_eq!(basket(&room, a).len(), 60, "nothing over the cap is lost");
+    room.with_hero(a, |h| assert!(!h.pack.add_item(Item::plain(Base::Cap, 1), h.slots()), "but nothing more goes in"));
+}
+
+#[test]
+fn a_companion_picks_up_loot_into_its_players_basket() {
+    let (mut room, a, bot) = with_companion(13, Class::Fighter, 3, Vec2::new(30.0, 0.0));
+    let at = room.actors[&bot].body.pos;
+    room.with_hero(a, |h| while h.pack.add_item(Item::plain(Base::Cap, 1), h.slots()) {});
+    room.drop_loot(at, Goods::Item(Item::plain(Base::Bow, 3)));
+    for l in room.loot.values_mut() {
+        l.pos = at;
+    }
+    room.tick();
+    assert_eq!(room.loot.len(), 1, "a full basket takes nothing");
+
+    room.with_hero(a, |h| h.pack.items.clear());
+    for l in room.loot.values_mut() {
+        l.pos = room.actors[&bot].body.pos;
+    }
+    let said = told(&mut room, 1);
+    assert!(room.loot.is_empty());
+    assert_eq!(basket(&room, a), vec![(Base::Bow, 3)]);
+    assert!(basket(&room, bot).is_empty(), "the companion keeps none of it");
+    assert!(said.iter().any(|s| s.contains(" found ") && s.ends_with("Bow (lv 3)")), "{said:?}");
+}
+
+#[test]
+fn a_companion_far_off_puts_on_a_better_gift_and_its_old_one_goes_back_in_the_basket() {
+    let (mut room, a, bot) = with_companion(13, Class::Fighter, 4, Vec2::new(30.0, 0.0));
+    room.with_hero(bot, |h| {
+        h.gear.put(Slot::MainHand, Item::plain(Base::Sword, 1));
+    });
+    room.with_hero(a, |h| {
+        h.pack.add_item(Item::plain(Base::Sword, 4), h.slots());
+    });
+    act(&mut room, 1, Action::Give { item: 0, to: bot });
+    let h = room.actors[&bot].hero().expect("hero");
+    assert_eq!(h.gear.get(Slot::MainHand).map(|i| i.level), Some(4), "it wields the gift");
+    assert_eq!(basket(&room, a), vec![(Base::Sword, 1)], "its old sword is back in the basket");
+}
+
+#[test]
+fn a_companion_with_no_use_for_a_gift_leaves_it_in_the_basket() {
+    let (mut room, a, bot) = with_companion(13, Class::Fighter, 4, Vec2::new(30.0, 0.0));
+    room.with_hero(bot, |h| {
+        h.gear.put(Slot::MainHand, Item::plain(Base::Sword, 4));
+    });
+    room.with_hero(a, |h| {
+        h.pack.add_item(Item::plain(Base::Bow, 4), h.slots());
+        h.pack.add_item(Item::plain(Base::Sword, 2), h.slots());
+    });
+    act(&mut room, 1, Action::Give { item: 0, to: bot });
+    act(&mut room, 1, Action::Give { item: 1, to: bot });
+    let said = told(&mut room, 1);
+    assert_eq!(basket(&room, a), vec![(Base::Bow, 4), (Base::Sword, 2)]);
+    let h = room.actors[&bot].hero().expect("hero");
+    assert_eq!(h.gear.get(Slot::MainHand).map(|i| (i.base, i.level)), Some((Base::Sword, 4)));
+    assert!(said.iter().any(|s| s.contains("has no use for") && s.ends_with("Bow.")), "{said:?}");
+}
+
+#[test]
+fn a_companion_puts_a_ring_on_its_weaker_finger() {
+    let (mut room, a, bot) = with_companion(13, Class::Fighter, 6, Vec2::new(30.0, 0.0));
+    room.with_hero(bot, |h| {
+        h.gear.put(Slot::Ring1, Item::plain(Base::Ring, 5));
+        h.gear.put(Slot::Ring2, Item::plain(Base::Ring, 1));
+    });
+    room.with_hero(a, |h| {
+        h.pack.add_item(Item::plain(Base::Ring, 3), h.slots());
+    });
+    act(&mut room, 1, Action::Give { item: 0, to: bot });
+    let h = room.actors[&bot].hero().expect("hero");
+    let rings = [Slot::Ring1, Slot::Ring2].map(|s| h.gear.get(s).map(|i| i.level));
+    assert_eq!(rings, [Some(5), Some(3)]);
+    assert_eq!(basket(&room, a), vec![(Base::Ring, 1)]);
 }
 
 #[test]
@@ -1882,7 +1987,7 @@ fn a_spiders_bite_poisons_slowing_and_numbing_the_more_the_stronger_the_spider()
 
 fn give_robe(room: &mut Room, who: ActorId, level: u8) {
     room.with_hero(who, |h| {
-        assert!(h.pack.add_item(Item::plain(Base::FlyingRobe, level)));
+        assert!(h.pack.add_item(Item::plain(Base::FlyingRobe, level), h.slots()));
     });
 }
 
@@ -2041,7 +2146,7 @@ fn a_full_backpack_leaves_the_rack_empty_handed_and_says_so_once() {
     let a = join(&mut room, 1, "Ann", Class::Fighter);
     room.tick();
     room.with_hero(a, |h| {
-        while h.pack.add_item(Item::plain(Base::Cap, 1)) {}
+        while h.pack.add_item(Item::plain(Base::Cap, 1), h.slots()) {}
     });
     let v = *room.map().route.valleys.values().next().expect("a valley on the road");
     room.place(a, v.rack() - v.ahead * 3.0);

@@ -271,6 +271,8 @@ pub struct Sheet {
     pub saved_town: u16,
     /// What undo would take back, while it still can.
     pub undo: Option<String>,
+    /// What the backpack holds, companions' shares included.
+    pub slots: u16,
 }
 
 /// Your hero's pools and timers, every tick.

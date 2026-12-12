@@ -681,6 +681,7 @@ mod tests {
             pack: Default::default(),
             saved_town: 0,
             undo: None,
+            slots: 30,
         };
         sheet.pack.items.push(Item::plain(Base::Ring, 1));
         sheet.pack.items.push(Item::plain(Base::Railgun, 1));
@@ -748,6 +749,7 @@ mod tests {
             pack: Default::default(),
             saved_town: 0,
             undo: None,
+            slots: 30,
         }
     }
 
