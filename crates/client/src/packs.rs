@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use engine::figure::Character;
+use lightrender::figure::Character;
 use game::Vec2;
 use game::world::{Route, TOWN_RADIUS, Theme};
 

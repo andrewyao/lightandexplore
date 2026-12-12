@@ -1,7 +1,7 @@
 //! The models the baker makes itself rather than reads from a GLB, and the
 //! textures it paints for them.
 
-use engine::Material;
+use lightrender::Material;
 use glam::Vec3;
 
 use super::{Layers, Model, Result, Vertex, paint, snorm, tree};

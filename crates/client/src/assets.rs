@@ -4,7 +4,8 @@
 
 use std::cell::RefCell;
 
-use engine::assets::{self, Files, Installed, URLS};
+use art::{Files, URLS};
+use lightrender::assets::Installed;
 use js_sys::{ArrayBuffer, Promise, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, future_to_promise};
@@ -51,7 +52,7 @@ async fn install(pending: Files<Promise>) -> Result<Installed, String> {
     let beasts = bytes(&pending.beasts).await?;
     let props = bytes(&pending.props).await?;
     let weapons = bytes(&pending.weapons).await?;
-    assets::install(Files {
+    art::install(Files {
         figures: &figures[..],
         beasts: &beasts[..],
         props: &props[..],

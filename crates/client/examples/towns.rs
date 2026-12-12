@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use client::draw::Painter;
 use client::gait::Gaits;
-use engine::{Offscreen, View, write_png};
+use lightrender::{Offscreen, View, write_png};
 use game::stats::Class;
 use game::world::{ChunkKey, Map, Stage};
 use game::{ActorId, ActorState, Body, Look, ViewState};
@@ -23,8 +23,8 @@ const TOWNS: [usize; 4] = [0, 3, 7, 12];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = PathBuf::from(std::env::args().nth(1).ok_or("usage: towns <out.png>")?);
-    let mut off = Offscreen::new(SHOT)?;
-    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/assets/packs"))? {
+    let mut off = Offscreen::new(art::installed(), SHOT)?;
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../art/assets/packs"))? {
         off.load_pack(&std::fs::read(entry?.path())?).map_err(|e| format!("{e:?}"))?;
     }
     let width = 2 * SHOT[0];

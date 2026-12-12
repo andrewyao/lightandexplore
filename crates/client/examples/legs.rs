@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use client::draw::{Painter, follow};
 use client::gait::Gaits;
-use engine::{Offscreen, View, write_png};
+use lightrender::{Offscreen, View, write_png};
 use game::geom::yaw_toward;
 use game::stats::Class;
 use game::world::{ChunkKey, Map, Route, Theme};
@@ -42,9 +42,9 @@ fn find(theme: Theme) -> (u64, usize, f32) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = PathBuf::from(std::env::args().nth(1).ok_or("usage: legs <out.png>")?);
-    let mut off = Offscreen::new(SHOT)?;
+    let mut off = Offscreen::new(art::installed(), SHOT)?;
     // Every leg's pack, as the game would have fetched it on the way.
-    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/assets/packs"))? {
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../art/assets/packs"))? {
         off.load_pack(&std::fs::read(entry?.path())?).map_err(|e| format!("{e:?}"))?;
     }
     let rows = Theme::ALL.len() as u32;

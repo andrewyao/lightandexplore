@@ -226,13 +226,13 @@ pub struct Play {
     painter: Painter,
     /// Turn the controls to face your hero once it appears.
     align: bool,
-    pub gpu: Option<engine::Gpu>,
+    pub gpu: Option<lightrender::Gpu>,
     pub gpu_status: String,
     pub canvas: Option<HtmlCanvasElement>,
     size: [u32; 2],
     toasts: Vec<Toast>,
     floaters: Vec<Floater>,
-    camera: Option<engine::View>,
+    camera: Option<lightrender::View>,
     /// The camera's eased height, and when it was.
     eye: Option<(f32, f64)>,
     /// How far the camera has sunk to a swimmer's view, 0 to 1.
@@ -801,7 +801,7 @@ impl Play {
     fn floater_pass(
         floaters: &[Floater],
         view: &ViewState<'_>,
-        camera: Option<engine::View>,
+        camera: Option<lightrender::View>,
         canvas: &Option<HtmlCanvasElement>,
         size: [u32; 2],
         now: f64,

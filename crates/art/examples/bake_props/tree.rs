@@ -4,7 +4,7 @@
 //! normals point out from the crown, so the cards shade as one rounded
 //! mass rather than as flat planes.
 
-use engine::Material;
+use lightrender::Material;
 use glam::{Quat, Vec3};
 
 use super::grow::{Rng, tube};

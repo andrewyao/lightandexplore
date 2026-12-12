@@ -1,5 +1,5 @@
 [package]
-name = "engine"
+name = "art"
 version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -7,21 +7,13 @@ license.workspace = true
 publish = false
 
 [dependencies]
-wgpu = { version = "30", features = ["webgl"] }
+lightrender.workspace = true
 glam = "0.34"
-bytemuck = { version = "1", features = ["derive"] }
-png = "0.18"
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-pollster = "0.4"
 
 [dev-dependencies]
 gltf = { version = "1.4.1", default-features = false, features = ["names", "utils"] }
 meshopt = "0.7.0"
-naga = { version = "30", features = ["wgsl-in", "glsl-out"] }
+png = "0.18"
 
 [lints]
 workspace = true

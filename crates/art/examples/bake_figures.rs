@@ -1,9 +1,9 @@
 //! Bakes the player figures into the compact `assets/figures.bin` that
-//! `engine::figure` reads.
+//! `lightrender::figure` reads.
 //!
-//! cargo run -p engine --example bake_figures -- \
+//! cargo run -p art --example bake_figures -- \
 //!     UAL1_Standard.glb UAL1_Standard_RM.glb Outfits/ \
-//!     Elf_Male.glb Elf_Female.glb crates/engine/assets/elves.bin
+//!     Elf_Male.glb Elf_Female.glb crates/art/assets/elves.bin
 //!
 //! The Quaternius Universal Animation Library supplies the clips: the
 //! in-place file the poses, the root-motion (`_RM`) file how far each loop
@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use engine::figure::Outfit;
+use lightrender::figure::Outfit;
 use glam::{Mat4, Quat, Vec3};
 use gltf::animation::Interpolation;
 use gltf::animation::util::ReadOutputs;
@@ -69,7 +69,7 @@ fn main() -> Result<()> {
     let rig = Rig::read(&in_place)?;
     let mannequin = in_place.nodes().find(|n| n.mesh().is_some() && n.skin().is_some()).ok_or("no skinned mesh")?;
     let whole: Vec<_> = primitives(mannequin)?.into_iter().map(|p| (p, WHOLE)).collect();
-    let scale = engine::AVATAR_HEIGHT / height(&read_mesh(&in_place, &rig, &whole, None)?.0);
+    let scale = lightrender::AVATAR_HEIGHT / height(&read_mesh(&in_place, &rig, &whole, None)?.0);
     let mut clips = Vec::new();
     for name in CLIPS {
         let mut clip = rig.sample(&in_place, name)?;
@@ -125,7 +125,7 @@ fn main() -> Result<()> {
         }
         let mut image = atlas.clone();
         let bare = read_character(&doc, &own, &mut image)?;
-        let own_scale = engine::AVATAR_HEIGHT / height(&bare.0);
+        let own_scale = lightrender::AVATAR_HEIGHT / height(&bare.0);
         // Hips higher or lower than the clips' take longer or shorter strides.
         let stride = own.rest[pelvis].1.length() * own_scale / (rig.rest[pelvis].1.length() * scale);
         println!(
@@ -1220,7 +1220,7 @@ fn name(b: &mut Vec<u8>, s: &str) -> Result<()> {
     Ok(())
 }
 
-/// The clips a beast plays, in `engine::figure`'s order: idle, walk, the
+/// The clips a beast plays, in `lightrender::figure`'s order: idle, walk, the
 /// two faster gaits (one gallop serves both), and the airborne loop.
 const BEAST_CLIPS: [&str; 4] = ["Idle", "Walk", "Gallop", "Gallop_Jump"];
 /// How an animal's file names its parts: the joint it all hangs from, its
@@ -1305,7 +1305,7 @@ const BEAST_USAGE: &str = "usage: bake_figures --beasts <Animal.glb=metres tall>
 
 /// Bakes `--pack out.bin Spider=spider.glb=1.1@spider ...`: a pack the game
 /// loads when a leg needs it and drops after, each body named for the
-/// `engine::figure::Character` it is:
+/// `lightrender::figure::Character` it is:
 ///
 /// ```text
 /// "LSPK" u8 count, each: u8 name length, name, u32 length, an LSFG file

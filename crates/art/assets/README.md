@@ -1,7 +1,7 @@
 # Assets
 
 The build embeds `elves.bin` if it is here, else `figures.bin`
-(`crates/engine/build.rs` decides). `crates/engine/src/figure.rs` describes
+(`crates/art/build.rs` decides). lightrender's `src/figure.rs` describes
 the byte layout of both.
 
 ## elves.bin (not committed)
@@ -43,13 +43,13 @@ Standard tiers), checks them against pinned hashes, caches them in
 with the three Quaternius downloads unzipped:
 
 ```sh
-cargo run --release -p engine --example bake_figures -- \
+cargo run --release -p art --example bake_figures -- \
     "Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb" \
     "Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard_RM.glb" \
     "Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Outfits" \
     "Characters - Fantasy Races Kit[Standard]/Exports/GLB (Godot-Unreal)/Elf_Male.glb" \
     "Characters - Fantasy Races Kit[Standard]/Exports/GLB (Godot-Unreal)/Elf_Female.glb" \
-    crates/engine/assets/elves.bin
+    crates/art/assets/elves.bin
 ```
 
 The in-place library file supplies the poses: Idle_Loop, Walk_Loop,
@@ -64,7 +64,7 @@ back image of both elves standing, walking, sprinting, in the air, and
 drawing a bow:
 
 ```sh
-cargo run --release -p engine --example scene -- target/scene.png
+cargo run --release -p art --example scene -- target/scene.png
 ```
 
 ## figures.bin
@@ -108,8 +108,8 @@ Quaternius's Stylized Nature MegaKit
 under CC0 1.0 (public domain), so it is committed. Each model keeps its own
 mesh in metres; every base colour texture becomes one 512 x 512 layer of a
 shared texture array, its alpha cutting the leaves out. The models' grey
-vertex colours, baked shade, are kept per vertex. `crates/engine/src/model.rs`
-describes the byte layout.
+vertex colours, baked shade, are kept per vertex. lightrender's
+`src/model.rs` describes the byte layout.
 
 The trees, the clump of grass, the stump, and the fallen log are not from
 the kit: the bake grows them, and paints their layers itself (bark, birch
@@ -118,7 +118,7 @@ grain; `examples/bake_props/`), so they are ours, under the repository's
 licence. Each tree is three variants of a birch, a broadleaf, and a spruce,
 grown from a seed: wood as tapered tubes, and leaves as cards, three
 crossed through one another to a cluster or laid along a spruce's boughs.
-`cargo run --release -p engine --example trees -- out.png` shows them.
+`cargo run --release -p art --example trees -- out.png` shows them.
 
 Drawn by the hundred underfoot, the kit's models are dense for their size,
 so the bake simplifies the bushes, the mushroom, the fern, and the clover
@@ -138,7 +138,7 @@ packs, not in the build: the client fetches a leg's pack as the leg comes
 near and drops it again once the leg has been left behind a while
 (`crates/client/src/packs.rs`). Trunk copies this directory into `dist/packs`.
 
-A pack is "LSPK", a u8 count, then per body its `engine::figure::Character`
+A pack is "LSPK", a u8 count, then per body its `lightrender::figure::Character`
 name (u8 length, then the bytes), a u32 length, and an LSFG file of its own
 skeleton, clips, and body, as in `beasts.bin`.
 

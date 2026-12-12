@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use client::draw::Painter;
 use client::gait::Gaits;
-use engine::{Offscreen, View, write_png};
+use lightrender::{Offscreen, View, write_png};
 use game::geom::yaw_toward;
 use game::stats::Class;
 use game::world::{ChunkKey, Map, Route, Theme};
@@ -31,8 +31,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or_else(|| format!("no theme {name}"))?,
         None => Theme::Grassland,
     };
-    let mut off = Offscreen::new(SHOT)?;
-    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/assets/packs"))? {
+    let mut off = Offscreen::new(art::installed(), SHOT)?;
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../art/assets/packs"))? {
         off.load_pack(&std::fs::read(entry?.path())?).map_err(|e| format!("{e:?}"))?;
     }
     let (seed, n) = (0..)

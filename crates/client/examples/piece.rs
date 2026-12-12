@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use client::draw::Painter;
 use client::gait::Gaits;
-use engine::{Offscreen, View, write_png};
+use lightrender::{Offscreen, View, write_png};
 use game::content::{self, Content, Place};
 use game::geom::yaw_toward;
 use game::stats::Class;
@@ -86,8 +86,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (off, p.reach())
     };
 
-    let mut sheet_off = Offscreen::new(SHOT)?;
-    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/assets/packs"))? {
+    let mut sheet_off = Offscreen::new(art::installed(), SHOT)?;
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../art/assets/packs"))? {
         sheet_off.load_pack(&std::fs::read(entry?.path())?).map_err(|e| format!("{e:?}"))?;
     }
     let rows = Theme::ALL.len() as u32;

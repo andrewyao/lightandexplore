@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use client::draw::{ICON_FRAMES, ICON_PX, corners, icon_file, look, loot_parts, reach};
-use engine::{Environment, Instance, Offscreen, SceneDraw, View, write_png};
+use lightrender::{Environment, Instance, Offscreen, SceneDraw, View, write_png};
 use game::LootKind;
 use game::item::{Base, Grade};
 use glam::{Mat4, Vec3};
@@ -193,7 +193,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(args.next().ok_or("usage: icons <out-dir> [<sheet.png>]")?);
     let sheet = args.next().map(PathBuf::from);
     let mut stage = Stage {
-        off: Offscreen::new([ICON_PX * SUPER; 2])?,
+        off: Offscreen::new(art::installed(), [ICON_PX * SUPER; 2])?,
         env: Environment::default(),
     };
     let looks: BTreeSet<(Base, Grade)> = Base::ALL.into_iter().flat_map(|b| Grade::ALL.map(|g| (b, look(b, g)))).collect();

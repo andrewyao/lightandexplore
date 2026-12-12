@@ -3,13 +3,13 @@
 //! walking, sprinting, in the air, and drawing a bow, in a hider's blue
 //! and a seeker's red.
 //!
-//! cargo run -p engine --example scene -- [out.png] [--cinematic]
+//! cargo run -p art --example scene -- [out.png] [--cinematic]
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_6, PI};
 use std::path::{Path, PathBuf};
 
-use engine::figure::{Character, Figure, Hands, Outfit, Pose};
-use engine::{Environment, Grade, Instance, Offscreen, OrbitCamera, SceneDraw, Shape, Wedge, write_png};
+use lightrender::figure::{Character, Figure, Hands, Outfit, Paint, Pose};
+use lightrender::{Environment, Grade, Instance, Offscreen, OrbitCamera, SceneDraw, Shape, Wedge, write_png};
 use glam::Vec3;
 
 const SIZE: [u32; 2] = [960, 600];
@@ -18,7 +18,7 @@ const CLOSE_UP: [u32; 2] = [1920, 1200];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (flags, paths): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
-    let out = paths.first().map_or_else(|| PathBuf::from("target/engine-scene.png"), PathBuf::from);
+    let out = paths.first().map_or_else(|| PathBuf::from("target/art-scene.png"), PathBuf::from);
     let env = Environment {
         grade: if flags.iter().any(|f| f == "--cinematic") {
             Grade::CINEMATIC
@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             outfit: Outfit::Peasant,
             feet: seeker.0,
             yaw: seeker.1,
-            color: [0.9, 0.2, 0.18],
+            paint: Paint::suit([0.9, 0.2, 0.18]),
             pose: Pose::default(),
             scale: 1.0,
         },
@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             outfit: Outfit::Ranger,
             feet: Vec3::new(2.4, 0.0, 0.2),
             yaw: FRAC_PI_2,
-            color: [0.25, 0.45, 0.95],
+            paint: Paint::suit([0.25, 0.45, 0.95]),
             pose: moving(0.25, 4.0),
             scale: 1.0,
         },
@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             outfit: Outfit::Bare,
             feet: Vec3::new(-0.8, 0.0, 2.5),
             yaw: PI,
-            color: [0.95, 0.8, 0.2],
+            paint: Paint::suit([0.95, 0.8, 0.2]),
             pose: moving(0.6, 0.6),
             scale: 1.0,
         },
@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         color: [0.95, 0.05, 0.05, 0.8],
     }];
 
-    let mut off = Offscreen::new(SIZE)?;
+    let mut off = Offscreen::new(art::installed(), SIZE)?;
     let mut cam = OrbitCamera::new(Vec3::new(0.6, 0.4, 0.8));
     cam.yaw = PI + 0.35;
     cam.pitch = 0.42;
@@ -127,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     ];
     let rows = [(Character::Man, [0.25, 0.45, 0.95], 0.0), (Character::Woman, [0.9, 0.2, 0.18], -1.2)];
-    let mut near = Offscreen::new(CLOSE_UP)?;
+    let mut near = Offscreen::new(art::installed(), CLOSE_UP)?;
     let mut close = OrbitCamera::new(Vec3::new(0.0, 0.45, -0.6));
     close.yaw = PI;
     close.pitch = 0.2;
@@ -142,7 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         outfit,
                         feet: Vec3::new(2.0 - i as f32, 0.0, z),
                         yaw: -FRAC_PI_2 + 0.5 + turn,
-                        color,
+                        paint: Paint::suit(color),
                         pose,
                         scale: 1.0,
                     })
@@ -177,7 +177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 outfit: Outfit::Bare,
                 feet: Vec3::new(3.0 - 2.0 * i as f32, 0.0, 1.5 - 1.6 * row as f32),
                 yaw: -FRAC_PI_2 + 0.5,
-                color: [0.8, 0.8, 0.8],
+                paint: Paint::suit([0.8, 0.8, 0.8]),
                 pose,
                 scale: 1.0,
             })

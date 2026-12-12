@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads the three free Quaternius packs that crates/engine/assets/elves.bin
+# Downloads the three free Quaternius packs that crates/art/assets/elves.bin
 # is baked from, checks them against pinned hashes, and runs the bake.
 #
 # The packs are "name your own price" on itch.io; this takes the free
@@ -14,7 +14,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CACHE="$ROOT/target/quaternius"
-OUT="$ROOT/crates/engine/assets/elves.bin"
+OUT="$ROOT/crates/art/assets/elves.bin"
 UA="Mozilla/5.0 (lightandseek asset fetch)"
 
 # itch.io slug, file name, sha256 of the zip the current elves.bin was baked from.
@@ -94,7 +94,7 @@ unzip -q -d "$WORK" "$CACHE/Modular Character Outfits - Fantasy[Standard].zip" \
   '*/glTF (Godot-Unreal)/Outfits/T_Ranger_BaseColor.png'
 
 echo "==> Baking $OUT"
-(cd "$ROOT" && cargo run --release -p engine --example bake_figures -- \
+(cd "$ROOT" && cargo run --release -p art --example bake_figures -- \
   "$WORK/$UAL/UAL1_Standard.glb" \
   "$WORK/$UAL/UAL1_Standard_RM.glb" \
   "$WORK/$OUTFITS" \

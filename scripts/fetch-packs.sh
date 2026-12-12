@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads the models the legs' creature packs in crates/engine/assets/packs
+# Downloads the models the legs' creature packs in crates/art/assets/packs
 # are baked from, checks them against pinned hashes, and runs the bakes.
 #
 # The game fetches a leg's pack as the leg comes near and drops it after
@@ -17,7 +17,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CACHE="$ROOT/target/quaternius-packs"
-OUT="$ROOT/crates/engine/assets/packs"
+OUT="$ROOT/crates/art/assets/packs"
 
 # name, poly.pizza file, sha256.
 MODELS=(
@@ -46,5 +46,5 @@ done
 
 # Character=model=metres tall@rig profile, as bake_figures --pack takes them.
 echo "==> Baking $OUT/spider-cave.bin"
-(cd "$ROOT" && cargo run --release -p engine --example bake_figures -- --pack \
+(cd "$ROOT" && cargo run --release -p art --example bake_figures -- --pack \
   "$OUT/spider-cave.bin" "Spider=$CACHE/spider.glb=1.1@spider")

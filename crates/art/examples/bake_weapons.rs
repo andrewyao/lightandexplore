@@ -1,9 +1,9 @@
 //! Bakes the weapons heroes hold into the compact `assets/weapons.bin` that
-//! `engine::model` reads, in the same layout as `assets/props.bin`.
+//! `lightrender::model` reads, in the same layout as `assets/props.bin`.
 //!
-//! cargo run --release -p engine --example bake_weapons -- \
+//! cargo run --release -p art --example bake_weapons -- \
 //!     'Sword.glb=sword;fwd=+z;up=+x;grip=0.12,0.5;long=1.0;metal=Steel' ... \
-//!     @flamethrower crates/engine/assets/weapons.bin
+//!     @flamethrower crates/art/assets/weapons.bin
 //!
 //! Give them in `Weapon::ALL`'s order, `@flamethrower` included: the engine
 //! finds a weapon's model by its place in that list.

@@ -28,8 +28,8 @@ use std::path::PathBuf;
 
 use client::draw::{class_color, follow, held};
 use client::gait::{Arrow, Hold, shooting};
-use engine::figure::{Character, Figure, Hands, Outfit, Pose, Stroke};
-use engine::{Environment, Offscreen, SceneDraw, View, write_png};
+use lightrender::figure::{Character, Figure, Hands, Outfit, Paint, Pose, Stroke};
+use lightrender::{Environment, Offscreen, SceneDraw, View, write_png};
 use game::item::{Base, Grade};
 use game::stats::Class;
 use game::{Body, Vec2};
@@ -127,7 +127,7 @@ fn hero(i: usize, kit: Kit, pose: Pose) -> Figure {
         character: if i.is_multiple_of(2) { Character::Man } else { Character::Woman },
         feet: Vec3::ZERO,
         yaw: 0.0,
-        color: class_color(class),
+        paint: Paint::suit(class_color(class)),
         pose,
         outfit: Outfit::Peasant,
         scale: 1.0,
@@ -205,10 +205,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(dirs.first().ok_or("usage: armory <out-dir> [--cinematic] [--spirit]")?);
     let on = |flag: &str| flags.iter().any(|f| f == flag);
     let mut stage = Stage {
-        close: Offscreen::new(TILE)?,
-        window: Offscreen::new(WINDOW)?,
+        close: Offscreen::new(art::installed(), TILE)?,
+        window: Offscreen::new(art::installed(), WINDOW)?,
         env: Environment {
-            grade: if on("--cinematic") { engine::Grade::CINEMATIC } else { engine::Grade::NONE },
+            grade: if on("--cinematic") { lightrender::Grade::CINEMATIC } else { lightrender::Grade::NONE },
             ..Environment::default()
         },
         make: if on("--spirit") { Grade::Spirit } else { Grade::Mundane },

@@ -392,7 +392,7 @@ fn RoomView(room: String) -> impl IntoView {
             play::sync(&gpu_sh);
             let status = match crate::assets::ready().await {
                 Err(e) => format!("models unavailable: {e}"),
-                Ok(installed) => match engine::Gpu::from_canvas(el, installed).await {
+                Ok(installed) => match lightrender::Gpu::from_canvas(el, installed).await {
                     Ok(gpu) => {
                         gpu_sh.borrow_mut().gpu = Some(gpu);
                         "ready".to_string()

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use engine::figure::{BOW_READY, Character, Hands, Pose, Sling, Stroke, cycles_per_metre, strokes_per_metre};
+use lightrender::figure::{BOW_READY, Character, Hands, Pose, Sling, Stroke, cycles_per_metre, strokes_per_metre};
 use game::beast::Species;
 use game::item::{Base, Reach};
 use game::world::Map;
@@ -28,7 +28,7 @@ const AIR_FULL: f32 = 0.6;
 /// The body a figure wears, or `None` for what is drawn in shapes: a
 /// turret, and a beast whose body is not loaded or that no figure fits.
 pub fn character(look: Look) -> Option<Character> {
-    let packed = |c: Character| engine::figure::loaded(c).then_some(c);
+    let packed = |c: Character| lightrender::figure::loaded(c).then_some(c);
     Some(match look {
         Look::Beast(Species::GiantSpider | Species::Spiderling | Species::BroodMother) => {
             return packed(Character::Spider);
@@ -375,6 +375,7 @@ impl Gaits {
             fallen: g.fall * g.fall,
             swim: g.swim,
             glide: g.glide,
+            act: None,
         })
     }
 
@@ -440,6 +441,7 @@ mod tests {
     /// to its stride once ashore.
     #[test]
     fn a_hero_afloat_swims_rather_than_leaps() {
+        art::installed();
         let mut map = Map::new(7);
         let river = *map.route.rivers.values().next().expect("a river");
         let town = map.route.towns[0];
@@ -483,6 +485,7 @@ mod tests {
 
     #[test]
     fn a_weapon_stays_slung_until_a_beast_comes_within_its_reach() {
+        art::installed();
         assert!(!in_hand(Base::Sword, None), "nothing near");
         assert!(in_hand(Base::Sword, Some(5.0)), "a wolf at hand");
         assert!(!in_hand(Base::Sword, Some(20.0)), "a wolf far off");

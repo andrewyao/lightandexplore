@@ -1,17 +1,17 @@
 //! Renders every grown tree in a row, from eye level and from above, so a
 //! change to how trees grow can be judged by eye.
 //!
-//! cargo run --release -p engine --example trees -- <out.png>
+//! cargo run --release -p art --example trees -- <out.png>
 
-use engine::model::{Model, TreeKind};
-use engine::{Environment, Offscreen, Placed, SceneDraw, View, write_png};
+use art::{Model, TreeKind};
+use lightrender::{Environment, Offscreen, Placed, SceneDraw, View, write_png};
 use glam::Vec3;
 
 const SHOT: [u32; 2] = [1440, 480];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = std::env::args().nth(1).ok_or("usage: trees <out.png>")?;
-    let mut off = Offscreen::new(SHOT)?;
+    let mut off = Offscreen::new(art::installed(), SHOT)?;
     let tints = [[0.58, 0.72, 0.26], [0.92, 0.45, 0.1], [0.26, 0.42, 0.24]];
     let models: Vec<Placed> = TreeKind::ALL
         .into_iter()

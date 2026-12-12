@@ -16,8 +16,8 @@
 use std::path::PathBuf;
 
 use client::draw::{class_color, environment, follow, lying};
-use engine::figure::{Character, Figure, Outfit, Pose};
-use engine::{Environment, Instance, Offscreen, SceneDraw, View, Wedge, write_png};
+use lightrender::figure::{Character, Figure, Outfit, Paint, Pose};
+use lightrender::{Environment, Instance, Offscreen, SceneDraw, View, Wedge, write_png};
 use game::item::{Base, Grade, Material, Potion};
 use game::stats::Class;
 use game::world::{Biome, Theme};
@@ -85,7 +85,7 @@ fn hero() -> Figure {
         character: Character::Man,
         feet: Vec3::ZERO,
         yaw: 0.0,
-        color: class_color(Class::Fighter),
+        paint: Paint::suit(class_color(Class::Fighter)),
         pose: Pose::default(),
         outfit: Outfit::Peasant,
         scale: 1.0,
@@ -145,7 +145,7 @@ impl Stage {
     }
 
     fn follow(&mut self, kind: LootKind) -> Shot {
-        let at = engine::facing(0.0) * AHEAD;
+        let at = lightrender::facing(0.0) * AHEAD;
         let view = self.follow_view();
         let rgba = self.render(true, &view, &[(kind, at)], &[hero()]);
         let [x, y] = view.project(at, WINDOW).expect("loot ahead of the eye");
@@ -165,8 +165,8 @@ impl Stage {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(std::env::args().nth(1).ok_or("usage: loot <out-dir>")?);
     let mut stage = Stage {
-        close: Offscreen::new(TILE)?,
-        window: Offscreen::new(WINDOW)?,
+        close: Offscreen::new(art::installed(), TILE)?,
+        window: Offscreen::new(art::installed(), WINDOW)?,
         env: environment(Theme::Grassland, Biome::Meadow),
     };
     let goods: Vec<LootKind> = [LootKind::Gold]

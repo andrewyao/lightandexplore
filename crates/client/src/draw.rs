@@ -7,9 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use engine::figure::{self, Figure, Hands, Joint, Outfit, Pose, Sling, Stroke};
-use engine::model::{Model, TreeKind, Weapon};
-use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Terrain, Veil, Wedge};
+use lightrender::figure::{self, Figure, Hands, Joint, Outfit, Paint, Pose, Sling, Stroke};
+use art::{Model, TreeKind, Weapon};
+use lightrender::{Environment, FollowCamera, Instance, Material, Placed, PointLight, SceneDraw, Shape, Terrain, Veil, Wedge};
 use game::beast::Species;
 use game::item::{Base, Grade, Potion, ShotLook};
 use game::stats::Class;
@@ -84,7 +84,7 @@ pub const HOUR: Hour = Hour::Evening;
 
 /// The dusk grade: warm light, deeper contrast, blue in the shade, darker
 /// corners, and a hot rim where the sun catches a figure's edge.
-const DUSK: engine::Grade = engine::Grade {
+const DUSK: lightrender::Grade = lightrender::Grade {
     gain: [1.04, 0.9, 0.82],
     saturation: 1.12,
     contrast: 1.12,
@@ -175,7 +175,7 @@ fn ease_env(from: Environment, to: Environment, t: f32) -> Environment {
         sky: mix3(from.sky, to.sky, t),
         ground: mix3(from.ground, to.ground, t),
         fog: [from.fog[0] + (to.fog[0] - from.fog[0]) * t, from.fog[1] + (to.fog[1] - from.fog[1]) * t],
-        grade: engine::Grade::lerp(&from.grade, &to.grade, t),
+        grade: lightrender::Grade::lerp(&from.grade, &to.grade, t),
         ..to
     }
 }
@@ -225,7 +225,7 @@ const ROBE_HEM: [f32; 3] = [0.32, 0.58, 0.84];
 /// Two posts and a bar facing the road along `yaw`, three flying robes
 /// hung from it.
 fn robe_rack(art: &mut ChunkArt, at: Vec3, yaw: f32) {
-    let side = engine::facing(yaw + std::f32::consts::FRAC_PI_2);
+    let side = lightrender::facing(yaw + std::f32::consts::FRAC_PI_2);
     for k in [-1.1, 1.1] {
         art.instances
             .push(rod(at + side * k, at + side * k + Vec3::Y * 2.2, [0.14, 0.14], WOOD, Material::Wood));
@@ -522,7 +522,7 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                     .push(shape(Shape::Box, at + Vec3::Y * (s.y / 2.0), block, p.yaw, STONE, Material::Stone));
                 art.instances.push(shape(
                     Shape::Box,
-                    at + Vec3::Y * (s.y + 0.3) + engine::facing(p.yaw) * (s.x * 0.25),
+                    at + Vec3::Y * (s.y + 0.3) + lightrender::facing(p.yaw) * (s.x * 0.25),
                     Vec3::new(s.z * 0.5, 0.6, s.x * 0.5),
                     p.yaw,
                     STONE,
@@ -582,7 +582,7 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                     let a = i as f32 / 6.0 * std::f32::consts::TAU;
                     art.instances.push(shape(
                         Shape::Blob,
-                        at + engine::facing(a) * 0.55 + Vec3::Y * 0.1,
+                        at + lightrender::facing(a) * 0.55 + Vec3::Y * 0.1,
                         Vec3::splat(0.3),
                         a,
                         [0.5, 0.48, 0.45],
@@ -670,7 +670,7 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                     let a = p.yaw + i as f32 * 1.1;
                     art.instances.push(shape(
                         Shape::Capsule,
-                        at + engine::facing(a) * 0.3 + Vec3::Y * 0.06,
+                        at + lightrender::facing(a) * 0.3 + Vec3::Y * 0.06,
                         Vec3::new(0.08, 0.25, 0.08),
                         a,
                         [0.9, 0.88, 0.8],
@@ -695,8 +695,8 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                 for i in 0..shards {
                     let a = p.yaw + i as f32 * 2.4;
                     let h = s.y * (0.9 + 0.35 * ((i * 7 + usize::from(v)) % 4) as f32);
-                    let foot = at + engine::facing(a) * (0.25 * s.x) * (i.min(1) as f32);
-                    let lean = engine::facing(a) * (0.35 * h) * (i.min(1) as f32);
+                    let foot = at + lightrender::facing(a) * (0.25 * s.x) * (i.min(1) as f32);
+                    let lean = lightrender::facing(a) * (0.35 * h) * (i.min(1) as f32);
                     art.instances.push(along(foot, foot + lean + Vec3::Y * h, 0.28 * s.x, glow, Material::Glow));
                 }
                 art.lights.push(PointLight {
@@ -722,8 +722,8 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
             PropKind::Reed => {
                 for i in 0..5 {
                     let a = p.yaw + i as f32 * 1.3;
-                    let foot = at + engine::facing(a) * (0.2 + 0.08 * i as f32);
-                    let tip = foot + engine::facing(a) * 0.15 + Vec3::Y * (1.1 + 0.15 * i as f32) * s.y;
+                    let foot = at + lightrender::facing(a) * (0.2 + 0.08 * i as f32);
+                    let tip = foot + lightrender::facing(a) * 0.15 + Vec3::Y * (1.1 + 0.15 * i as f32) * s.y;
                     art.instances.push(along(foot, tip, 0.05, [0.42, 0.5, 0.22], Material::Foliage));
                 }
             }
@@ -792,7 +792,7 @@ fn live_props(map: &Map, c: &Chunk, opened: &std::collections::BTreeSet<(ChunkKe
                         let a = k as f32 * 2.1 + p.yaw;
                         out.push(shape(
                             Shape::Sphere,
-                            at + engine::facing(a) * 0.4 + Vec3::Y * 0.65,
+                            at + lightrender::facing(a) * 0.4 + Vec3::Y * 0.65,
                             Vec3::splat(0.18),
                             0.0,
                             tint,
@@ -805,7 +805,7 @@ fn live_props(map: &Map, c: &Chunk, opened: &std::collections::BTreeSet<(ChunkKe
                 if used {
                     continue;
                 }
-                let d = engine::facing(p.yaw) * 1.1;
+                let d = lightrender::facing(p.yaw) * 1.1;
                 out.push(along(at - d + Vec3::Y * 0.25, at + d + Vec3::Y * 0.25, 0.5, [0.42, 0.3, 0.18], Material::Bark));
             }
             PropKind::Shrine => {
@@ -1376,7 +1376,7 @@ fn fire_wheels(f: &Figure, now_s: f32, out: &mut Vec<Instance>) -> Option<PointL
     if f.pose.fallen > 0.5 || f.pose.swim > 0.5 {
         return None;
     }
-    let ahead = engine::facing(f.yaw);
+    let ahead = lightrender::facing(f.yaw);
     let right = ahead.cross(Vec3::Y);
     let mut mid = Vec3::ZERO;
     for foot in [Joint::LeftFoot, Joint::RightFoot] {
@@ -1470,7 +1470,7 @@ pub fn held(
         return None;
     }
     let (chest, turn) = torso(f, Joint::Chest);
-    let ahead = engine::facing(f.yaw);
+    let ahead = lightrender::facing(f.yaw);
     let right = ahead.cross(Vec3::Y);
     if shielded && hold.drawn {
         shield(joint_at(f, Joint::LeftHand) + Vec3::Y * 0.03, ahead - right * 0.35, models);
@@ -1530,7 +1530,7 @@ pub fn held(
 /// A bow in the left hand, its string bent to the string hand while an
 /// arrow is on it, and the arrow wherever `arrow` has it.
 fn bow_in_hand(f: &Figure, arrow_at: Arrow, out: &mut Vec<Instance>) {
-    let place = aimed(joint_at(f, Joint::LeftHand), engine::facing(f.yaw));
+    let place = aimed(joint_at(f, Joint::LeftHand), lightrender::facing(f.yaw));
     let string_hand = joint_at(f, Joint::RightHand);
     let pulled = place.inverse().transform_point3(string_hand);
     let nock = (arrow_at == Arrow::Nocked).then_some(pulled);
@@ -1717,7 +1717,7 @@ fn bar(a: &ActorState, ally: bool, cam_yaw: f32, out: &mut Vec<Instance>) {
 
 fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
     let at = Vec3::new(f.pos.x, f.z, f.pos.y);
-    let dir = (engine::facing(f.yaw) + Vec3::Y * f.rise).normalize();
+    let dir = (lightrender::facing(f.yaw) + Vec3::Y * f.rise).normalize();
     match f.look {
         ShotLook::Arrow => {
             out.push(rod(at - dir * 0.6, at, [0.03, 0.03], [0.8, 0.68, 0.48], Material::Wood));
@@ -1938,7 +1938,7 @@ impl Painter {
                         outfit,
                         feet: feet + Vec3::Y * (game::physics::WADE * pose.swim),
                         yaw: a.body.yaw,
-                        color,
+                        paint: Paint::suit(color),
                         pose,
                         scale: gait::scale(a.look),
                     };
@@ -1978,7 +1978,7 @@ impl Painter {
                         Material::Metal,
                     ));
                     self.instances.extend(placed(
-                        aimed(feet + Vec3::Y * 1.1, engine::facing(a.body.yaw)),
+                        aimed(feet + Vec3::Y * 1.1, lightrender::facing(a.body.yaw)),
                         weapon_parts(Base::Gun, Grade::Mundane),
                     ));
                     self.instances.push(shape(
@@ -2089,7 +2089,7 @@ impl Painter {
             veils: &self.veils,
             lights: &self.lights,
             env: Environment {
-                grade: engine::Grade::lerp(&env.grade, &engine::Grade::CINEMATIC, t),
+                grade: lightrender::Grade::lerp(&env.grade, &lightrender::Grade::CINEMATIC, t),
                 ..env
             },
             seconds,
@@ -2143,7 +2143,7 @@ pub fn underwater(env: Environment) -> Environment {
         haze: [MURK[0], MURK[1], MURK[2], 1.0],
         sun_color: env.sun_color.map(|c| c * 0.55),
         fog: [0.5, 16.0],
-        grade: engine::Grade {
+        grade: lightrender::Grade {
             gain: [0.75, 0.95, 1.0],
             ..env.grade
         },
@@ -2239,6 +2239,7 @@ mod tests {
 
     #[test]
     fn a_superior_blade_is_forged_with_embers_and_lights_the_hand_holding_it() {
+        art::installed();
         let embers = |b: Base, g: Grade| weapon_parts(b, g).iter().any(|i| i.material == Material::Ember);
         assert!(!embers(Base::Sword, Grade::Fine));
         assert!(embers(Base::Sword, Grade::Superior));
@@ -2249,7 +2250,7 @@ mod tests {
             outfit: Outfit::Peasant,
             feet: Vec3::ZERO,
             yaw: 0.0,
-            color: [1.0; 3],
+            paint: Paint::suit([1.0; 3]),
             pose: figure::Pose::default(),
             scale: 1.0,
         };
@@ -2272,13 +2273,14 @@ mod tests {
 
     #[test]
     fn a_slung_weapon_rides_on_the_back_and_a_drawn_one_in_the_hand() {
+        art::installed();
         for yaw in [0.0, 2.0] {
             let hero = Figure {
                 character: figure::Character::Woman,
                 outfit: Outfit::Peasant,
                 feet: Vec3::new(3.0, 1.0, -2.0),
                 yaw,
-                color: [1.0; 3],
+                paint: Paint::suit([1.0; 3]),
                 pose: figure::Pose::default(),
                 scale: 1.0,
             };
@@ -2303,7 +2305,7 @@ mod tests {
                 let to_hand = |at: &[Vec3]| at.iter().map(|p| p.distance(right)).fold(f32::INFINITY, f32::min);
                 let (slung, drawn) = (parts(Hold { drawn: false, ..Hold::READY }), parts(Hold::READY));
                 let middle = slung.iter().sum::<Vec3>() / slung.len() as f32;
-                let behind = (middle - chest).dot(engine::facing(yaw));
+                let behind = (middle - chest).dot(lightrender::facing(yaw));
                 assert!(behind < -0.05, "{b:?} slung {behind} ahead of the chest");
                 assert!(to_hand(&drawn) < 0.06, "{b:?} drawn, {} off the hand", to_hand(&drawn));
                 assert!(to_hand(&slung) > 0.15, "{b:?} slung, {} off the hand", to_hand(&slung));

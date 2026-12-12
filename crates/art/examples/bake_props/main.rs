@@ -1,8 +1,8 @@
 //! Bakes the scenery models into the compact `assets/props.bin` that
-//! `engine::model` reads.
+//! `lightrender::model` reads.
 //!
-//! cargo run --release -p engine --example bake_props -- \
-//!     Tree.glb Pine.glb Bush.glb=Bush!Flowers ... crates/engine/assets/props.bin
+//! cargo run --release -p art --example bake_props -- \
+//!     Tree.glb Pine.glb Bush.glb=Bush!Flowers ... crates/art/assets/props.bin
 //!
 //! `PATH=NAME` names a model other than by its file, and `!MATERIAL` after
 //! it leaves out the primitives with that material: one bush file becomes
@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
 
-use engine::Material;
+use lightrender::Material;
 use glam::{Mat4, Vec3};
 use gltf::Gltf;
 

@@ -9,7 +9,7 @@ clippy:
     cargo clippy -p client --target wasm32-unknown-unknown -- -D warnings
 
 wasm:
-    cargo check -p game -p engine -p client --target wasm32-unknown-unknown
+    cargo check -p game -p art -p client --target wasm32-unknown-unknown
 
 web:
     cd crates/client && trunk build

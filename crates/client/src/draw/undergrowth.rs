@@ -3,8 +3,8 @@
 //! chunk alone, so every client grows the same ones without a byte on the
 //! wire.
 
-use engine::Placed;
-use engine::model::Model;
+use lightrender::Placed;
+use art::Model;
 use game::Vec2;
 use game::world::{Biome, CHUNK, Chunk, PropKind, ROAD_WIDTH};
 use glam::Vec3;
@@ -199,7 +199,7 @@ pub fn grow(c: &Chunk, tint: [f32; 3]) -> Vec<Placed> {
                 let s = g.scale[0] + (g.scale[1] - g.scale[0]) * roll.unit();
                 let yaw = roll.unit() * std::f32::consts::TAU;
                 let tall = g.height * (0.8 + 0.4 * roll.unit());
-                let along = engine::facing(yaw + std::f32::consts::FRAC_PI_2) * g.lies * s;
+                let along = lightrender::facing(yaw + std::f32::consts::FRAC_PI_2) * g.lies * s;
                 let ground = [-1.0, 0.0, 1.0]
                     .map(|k| c.height(p + Vec2::new(along.x, along.z) * k))
                     .into_iter()
@@ -328,7 +328,7 @@ mod tests {
                 let p = Vec2::new(g.at.x, g.at.z);
                 assert!(c.roads.iter().all(|r| r.distance(p) >= ROAD_WIDTH / 2.0), "{p:?} is on the road");
                 assert!(c.pool_at(p).is_none(), "{p:?} is under water");
-                if g.model != Model::Log {
+                if g.model != Model::Log.into() {
                     assert_eq!(g.at.y, c.height(p));
                 }
                 roadside += usize::from(c.roads.iter().any(|r| r.distance(p) < ROAD_WIDTH));
@@ -356,9 +356,10 @@ mod tests {
             for g in grow(c, [1.0; 3]) {
                 let p = Vec2::new(g.at.x, g.at.z);
                 let tree = trees.iter().map(|t| t.distance(p)).fold(f32::INFINITY, f32::min);
-                *kept.entry(format!("{:?}", g.model)).or_default() += 1;
-                assert!(tree >= TRUNK_CLEAR, "{:?} at {p:?} grows in a trunk", g.model);
-                match g.model {
+                let model = Model::of(g.model).expect("undergrowth places only `Model`s");
+                *kept.entry(format!("{model:?}")).or_default() += 1;
+                assert!(tree >= TRUNK_CLEAR, "{model:?} at {p:?} grows in a trunk");
+                match model {
                     Model::Fern => assert!(tree <= 7.0, "a fern {tree} m from a tree"),
                     Model::Mushroom => assert!(tree <= 5.0, "a mushroom {tree} m from a tree"),
                     Model::Log => assert!(g.at.y <= c.height(p), "a log floats"),
