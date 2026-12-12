@@ -156,9 +156,9 @@ impl Species {
                 radius: 0.6,
             },
             Species::Guardian => Spec {
-                hp: 320,
+                hp: 1000,
                 attack: 16,
-                defense: 9,
+                defense: 14,
                 speed: 5.2,
                 aggro: 16.0,
                 reach: 2.6,
@@ -171,16 +171,16 @@ impl Species {
             },
             //                                   hp atk def speed aggro reach every  xp  tall radius
             Species::SnowLeopard => spec(40, 9, 2, 6.8, 16.0, 1.8, 0.9, 16, 1.0, 0.5, Gait::Walk),
-            Species::GreatLeopard => spec(300, 15, 7, 7.0, 18.0, 2.4, 0.9, 150, 1.6, 0.8, Gait::Walk),
+            Species::GreatLeopard => spec(950, 15, 11, 7.0, 18.0, 2.4, 0.9, 150, 1.6, 0.8, Gait::Walk),
             Species::GiantSpider => spec(45, 8, 4, 5.0, 14.0, 1.9, 1.2, 15, 1.1, 0.8, Gait::Walk),
             Species::Spiderling => spec(12, 4, 0, 6.0, 12.0, 1.2, 0.7, 4, 0.4, 0.3, Gait::Walk),
-            Species::BroodMother => spec(340, 15, 8, 4.8, 16.0, 2.8, 1.2, 160, 2.2, 1.4, Gait::Walk),
+            Species::BroodMother => spec(1050, 15, 12, 4.8, 16.0, 2.8, 1.2, 160, 2.2, 1.4, Gait::Walk),
             Species::LavaGuardian => spec(80, 13, 8, 3.8, 12.0, 2.2, 1.6, 26, 2.4, 0.7, Gait::Lava),
-            Species::LavaTitan => spec(420, 19, 11, 4.2, 16.0, 3.0, 1.5, 180, 3.6, 1.2, Gait::Lava),
+            Species::LavaTitan => spec(1300, 19, 16, 4.2, 16.0, 3.0, 1.5, 180, 3.6, 1.2, Gait::Lava),
             Species::IceSoldier => spec(55, 10, 6, 4.8, 15.0, 2.0, 1.2, 18, 1.9, 0.45, Gait::Walk),
-            Species::IceKnight => spec(360, 17, 10, 5.0, 16.0, 2.6, 1.2, 170, 2.6, 0.7, Gait::Walk),
+            Species::IceKnight => spec(1100, 17, 15, 5.0, 16.0, 2.6, 1.2, 170, 2.6, 0.7, Gait::Walk),
             Species::Crocodile => spec(60, 12, 5, 6.0, 12.0, 2.0, 1.4, 20, 0.7, 0.8, Gait::Swim),
-            Species::GreatCroc => spec(380, 18, 9, 6.0, 16.0, 2.8, 1.3, 170, 1.1, 1.3, Gait::Swim),
+            Species::GreatCroc => spec(1150, 18, 14, 6.0, 16.0, 2.8, 1.3, 170, 1.1, 1.3, Gait::Swim),
         }
     }
 
