@@ -28,11 +28,7 @@ fn non_finite<E: serde::de::Error>() -> E {
 /// `#[serde(deserialize_with = "finite")]` for a bare `f32` field.
 pub(crate) fn finite<'de, D: Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
     let v = f32::deserialize(d)?;
-    if v.is_finite() {
-        Ok(v)
-    } else {
-        Err(non_finite())
-    }
+    if v.is_finite() { Ok(v) } else { Err(non_finite()) }
 }
 
 #[derive(Deserialize)]
@@ -94,11 +90,7 @@ impl Vec2 {
     /// Zero stays zero.
     pub fn normalize_or_zero(self) -> Vec2 {
         let len = self.length();
-        if len > 0.0 {
-            self * (1.0 / len)
-        } else {
-            Vec2::ZERO
-        }
+        if len > 0.0 { self * (1.0 / len) } else { Vec2::ZERO }
     }
 
     pub fn lerp(self, o: Vec2, t: f32) -> Vec2 {
@@ -231,19 +223,13 @@ impl Footprint {
             Footprint::Aabb(b) => p.clamp(b.min, b.max),
             Footprint::Circle { center, radius } => {
                 let d = p - center;
-                if d.length() <= radius {
-                    p
-                } else {
-                    center + d.normalize_or_zero() * radius
-                }
+                if d.length() <= radius { p } else { center + d.normalize_or_zero() * radius }
             }
-            Footprint::Segment { a, b, radius } => {
-                Footprint::Circle {
-                    center: nearest_on(a, b, p),
-                    radius,
-                }
-                .closest(p)
+            Footprint::Segment { a, b, radius } => Footprint::Circle {
+                center: nearest_on(a, b, p),
+                radius,
             }
+            .closest(p),
         }
     }
 
@@ -292,11 +278,7 @@ impl Footprint {
             .map_or(p, |(_, out)| out),
             Footprint::Circle { center, radius } => {
                 let dir = (p - center).normalize_or_zero();
-                let dir = if dir == Vec2::ZERO {
-                    Vec2::new(1.0, 0.0)
-                } else {
-                    dir
-                };
+                let dir = if dir == Vec2::ZERO { Vec2::new(1.0, 0.0) } else { dir };
                 center + dir * (radius + by)
             }
             // Handled above, before `closest`.
@@ -307,9 +289,7 @@ impl Footprint {
     pub fn bounds(&self) -> Aabb2 {
         match *self {
             Footprint::Aabb(b) => b,
-            Footprint::Circle { center, radius } => {
-                Aabb2::centered(center, Vec2::new(radius, radius))
-            }
+            Footprint::Circle { center, radius } => Aabb2::centered(center, Vec2::new(radius, radius)),
             Footprint::Segment { a, b, radius } => Aabb2 {
                 min: Vec2::new(a.x.min(b.x) - radius, a.y.min(b.y) - radius),
                 max: Vec2::new(a.x.max(b.x) + radius, a.y.max(b.y) + radius),

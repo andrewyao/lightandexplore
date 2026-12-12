@@ -87,12 +87,7 @@ impl Character {
     /// The bodies on the people's shared skeleton.
     pub const HUMANS: [Character; 2] = [Character::Man, Character::Woman];
     /// The animals, in `assets/beasts.bin` order.
-    pub const BEASTS: [Character; 4] = [
-        Character::Deer,
-        Character::Stag,
-        Character::Fox,
-        Character::Wolf,
-    ];
+    pub const BEASTS: [Character; 4] = [Character::Deer, Character::Stag, Character::Fox, Character::Wolf];
 
     /// Whether it has hands to hold a weapon in.
     pub fn has_hands(self) -> bool {
@@ -122,13 +117,7 @@ pub enum Outfit {
 
 impl Outfit {
     /// In the order a version 3 asset numbers them.
-    pub const ALL: [Outfit; 5] = [
-        Outfit::Bare,
-        Outfit::Peasant,
-        Outfit::Ranger,
-        Outfit::Guard,
-        Outfit::Smith,
-    ];
+    pub const ALL: [Outfit; 5] = [Outfit::Bare, Outfit::Peasant, Outfit::Ranger, Outfit::Guard, Outfit::Smith];
 
     /// What a body is drawn in when its asset lacks this outfit.
     fn stand_in(self) -> Outfit {
@@ -282,12 +271,7 @@ const ON_HIP: Vec3 = Vec3::new(-0.25, -0.85, 0.1);
 const UP_ELBOW: Vec3 = Vec3::new(1.0, 0.8, 0.3);
 
 impl Stroke {
-    pub const ALL: [Stroke; 4] = [
-        Stroke::Forehand,
-        Stroke::Backhand,
-        Stroke::Thrust,
-        Stroke::Behind,
-    ];
+    pub const ALL: [Stroke; 4] = [Stroke::Forehand, Stroke::Backhand, Stroke::Thrust, Stroke::Behind];
     /// The stretch of `t` the blade cuts through. Before it the arm winds
     /// up from wherever the gait had it; after it, it goes back there.
     pub const CUT: [f32; 2] = [0.2, 0.8];
@@ -366,9 +350,7 @@ pub fn blade(figure: &Figure) -> Mat3 {
         }
         _ => (carried, rightward),
     };
-    let edge = edge
-        .reject_from_normalized(dir)
-        .normalize_or(dir.any_orthonormal_vector());
+    let edge = edge.reject_from_normalized(dir).normalize_or(dir.any_orthonormal_vector());
     let turn = Mat3::from(toppled(figure).matrix3) * Mat3::from_rotation_y(figure.yaw);
     turn * Mat3::from_cols(dir, edge.cross(dir), edge)
 }
@@ -458,11 +440,7 @@ pub fn cycles_per_metre(character: Character, speed: f32) -> f32 {
     let w = f.ground(body, speed);
     let moving: f32 = LOCOMOTION.iter().map(|&c| w[c as usize]).sum();
     let travel = if moving > 0.0 {
-        LOCOMOTION
-            .iter()
-            .map(|&c| w[c as usize] * f.clips[c as usize].travel)
-            .sum::<f32>()
-            / moving
+        LOCOMOTION.iter().map(|&c| w[c as usize] * f.clips[c as usize].travel).sum::<f32>() / moving
     } else {
         // Standing still is walking's stride, slowed to nothing.
         f.clips[Clip::Walk as usize].travel
@@ -488,13 +466,7 @@ enum Clip {
     Jump,
 }
 
-const CLIP_NAMES: [&str; 5] = [
-    "Idle_Loop",
-    "Walk_Loop",
-    "Jog_Fwd_Loop",
-    "Sprint_Loop",
-    "Jump_Loop",
-];
+const CLIP_NAMES: [&str; 5] = ["Idle_Loop", "Walk_Loop", "Jog_Fwd_Loop", "Sprint_Loop", "Jump_Loop"];
 /// An animal's clips for the same five: a gallop serves both faster gaits.
 const BEAST_CLIP_NAMES: [&str; 5] = ["Idle", "Walk", "Gallop", "Gallop", "Gallop_Jump"];
 /// Treading water, then swimming forward. Optional: a body baked without
@@ -564,18 +536,12 @@ impl Image {
         loop {
             let half = (size / 2).max(1);
             let next = (size > 1).then(|| {
-                let at =
-                    |x: u32, y: u32, c: u32| u32::from(pixels[((y * size + x) * 4 + c) as usize]);
+                let at = |x: u32, y: u32, c: u32| u32::from(pixels[((y * size + x) * 4 + c) as usize]);
                 (0..half * half * 4)
                     .map(|i| {
                         let (p, c) = (i / 4, i % 4);
                         let (x, y) = (p % half * 2, p / half * 2);
-                        ((at(x, y, c)
-                            + at(x + 1, y, c)
-                            + at(x, y + 1, c)
-                            + at(x + 1, y + 1, c)
-                            + 2)
-                            / 4) as u8
+                        ((at(x, y, c) + at(x + 1, y, c) + at(x, y + 1, c) + at(x + 1, y + 1, c) + 2) / 4) as u8
                     })
                     .collect::<Vec<u8>>()
             });
@@ -640,10 +606,7 @@ impl Body {
     /// Its mesh in `outfit`, or in the outfit drawn in its place.
     pub(crate) fn mesh(&self, outfit: Outfit) -> &Mesh {
         let drawn = self.drawn(outfit);
-        self.worn
-            .iter()
-            .find(|(o, _)| *o == drawn)
-            .map_or(&self.bare, |(_, m)| m)
+        self.worn.iter().find(|(o, _)| *o == drawn).map_or(&self.bare, |(_, m)| m)
     }
 }
 
@@ -822,12 +785,7 @@ impl<'a> Reader<'a> {
     }
 
     fn vec4(&mut self) -> Result<Vec4, BadAsset> {
-        Ok(Vec4::new(
-            self.f32()?,
-            self.f32()?,
-            self.f32()?,
-            self.f32()?,
-        ))
+        Ok(Vec4::new(self.f32()?, self.f32()?, self.f32()?, self.f32()?))
     }
 
     fn rest(&mut self) -> Result<(Quat, Vec3), BadAsset> {
@@ -869,12 +827,7 @@ impl Figures {
     /// An LSFG file of `characters`' bodies on one skeleton, playing
     /// `clip_names`. A `rigged` skeleton has the arms and chest a bow is
     /// drawn with, and exactly `JOINTS` joints.
-    fn parse_family(
-        bytes: &[u8],
-        clip_names: [&'static str; 5],
-        characters: &[Character],
-        rigged: bool,
-    ) -> Result<Figures, BadAsset> {
+    fn parse_family(bytes: &[u8], clip_names: [&'static str; 5], characters: &[Character], rigged: bool) -> Result<Figures, BadAsset> {
         let mut r = Reader { bytes, at: 0 };
         if r.take(4)? != b"LSFG" {
             return Err(BadAsset::Magic);
@@ -902,12 +855,7 @@ impl Figures {
             reference.push(r.rest()?);
         }
 
-        let find = |name: &'static str| {
-            names
-                .iter()
-                .position(|n| n == name)
-                .ok_or(BadAsset::MissingJoint(name))
-        };
+        let find = |name: &'static str| names.iter().position(|n| n == name).ok_or(BadAsset::MissingJoint(name));
         let limb = |[upper, lower, hand]: [&'static str; 3]| -> Result<Arm, BadAsset> {
             Ok(Arm {
                 upper: find(upper)?,
@@ -923,10 +871,7 @@ impl Figures {
                 head: find("Head")?,
                 left: limb(["upperarm_l", "lowerarm_l", "hand_l"])?,
                 right: limb(["upperarm_r", "lowerarm_r", "hand_r"])?,
-                legs: [
-                    limb(["thigh_l", "calf_l", "foot_l"])?,
-                    limb(["thigh_r", "calf_r", "foot_r"])?,
-                ],
+                legs: [limb(["thigh_l", "calf_l", "foot_l"])?, limb(["thigh_r", "calf_r", "foot_r"])?],
             })
         } else {
             None
@@ -947,8 +892,7 @@ impl Figures {
             let mut rotations = Vec::with_capacity(samples * joints);
             for _ in 0..samples * joints {
                 let q = r.array::<8>()?;
-                let c =
-                    |i: usize| f32::from(i16::from_le_bytes([q[2 * i], q[2 * i + 1]])) / 32767.0;
+                let c = |i: usize| f32::from(i16::from_le_bytes([q[2 * i], q[2 * i + 1]])) / 32767.0;
                 rotations.push(Quat::from_xyzw(c(0), c(1), c(2), c(3)).normalize());
             }
             let mut by_joint = Vec::with_capacity(joints);
@@ -960,9 +904,7 @@ impl Figures {
                 }
                 by_joint.push(t);
             }
-            let translations = (0..samples)
-                .flat_map(|s| by_joint.iter().map(move |t| t[s.min(t.len() - 1)]))
-                .collect();
+            let translations = (0..samples).flat_map(|s| by_joint.iter().map(move |t| t[s.min(t.len() - 1)])).collect();
             found.push((
                 name,
                 Track {
@@ -977,10 +919,7 @@ impl Figures {
         }
         let mut clips = Vec::with_capacity(clip_names.len());
         for want in clip_names {
-            let track = found
-                .iter()
-                .find(|(n, _)| n == want)
-                .ok_or(BadAsset::MissingClip(want))?;
+            let track = found.iter().find(|(n, _)| n == want).ok_or(BadAsset::MissingClip(want))?;
             clips.push(track.1.clone());
         }
         let swim = match SWIM_CLIP_NAMES.map(|want| found.iter().find(|(n, _)| n == want)) {
@@ -1021,22 +960,13 @@ impl Figures {
         Ok(f)
     }
 
-    fn parse_body(
-        r: &mut Reader<'_>,
-        reference: &[(Quat, Vec3)],
-        joints: usize,
-        dressed: bool,
-    ) -> Result<Body, BadAsset> {
+    fn parse_body(r: &mut Reader<'_>, reference: &[(Quat, Vec3)], joints: usize, dressed: bool) -> Result<Body, BadAsset> {
         let stride = r.f32()?;
         let mut retarget = Vec::with_capacity(joints);
         let mut inverse_bind = Vec::with_capacity(joints);
         for &(ref_r, ref_t) in reference {
             let (rot, t) = r.rest()?;
-            let ratio = if ref_t.length() > 1e-6 {
-                t.length() / ref_t.length()
-            } else {
-                1.0
-            };
+            let ratio = if ref_t.length() > 1e-6 { t.length() / ref_t.length() } else { 1.0 };
             retarget.push((ref_r.inverse() * rot, t, ratio));
             let rows = [r.vec4()?, r.vec4()?, r.vec4()?];
             inverse_bind.push(affine_from_rows(rows));
@@ -1044,9 +974,7 @@ impl Figures {
         let (bare, worn) = if dressed {
             let mut meshes: Vec<(Outfit, Mesh)> = Vec::new();
             for i in 0..usize::from(r.u8()?) {
-                let outfit = *Outfit::ALL
-                    .get(usize::from(r.u8()?))
-                    .ok_or(BadAsset::Outfit(i))?;
+                let outfit = *Outfit::ALL.get(usize::from(r.u8()?)).ok_or(BadAsset::Outfit(i))?;
                 if (outfit == Outfit::Bare) != (i == 0) || meshes.iter().any(|m| m.0 == outfit) {
                     return Err(BadAsset::Outfit(i));
                 }
@@ -1181,9 +1109,7 @@ impl Figures {
         if figure.character == Character::Spider {
             // A spider crumples where it stands, its legs splayed flat.
             let flat = Vec3::new(1.0, 1.0 - 0.7 * fallen, 1.0);
-            return Affine3A::from_translation(figure.feet)
-                * Affine3A::from_scale(flat)
-                * Affine3A::from_translation(-figure.feet);
+            return Affine3A::from_translation(figure.feet) * Affine3A::from_scale(flat) * Affine3A::from_translation(-figure.feet);
         }
         let angle = fallen * std::f32::consts::FRAC_PI_2;
         // +Z is ahead, +X its left: a person tips back, an animal rolls.
@@ -1235,18 +1161,25 @@ impl Figures {
     fn locals(&self, body: &Body, pose: Pose) -> [(Quat, Vec3); JOINTS] {
         // A flyer holds still: the gait gives way to standing at rest.
         let glide = if self.rig.is_some() { smooth(pose.glide) } else { 0.0 };
-        let swim = if self.swim.is_some() { pose.swim.clamp(0.0, 1.0) * (1.0 - glide) } else { 0.0 };
+        let swim = if self.swim.is_some() {
+            pose.swim.clamp(0.0, 1.0) * (1.0 - glide)
+        } else {
+            0.0
+        };
         let air = pose.air.clamp(0.0, 1.0) * (1.0 - swim) * (1.0 - glide);
-        let mut weights = self
-            .ground(body, pose.speed.max(0.0))
-            .map(|w| w * (1.0 - air) * (1.0 - swim) * (1.0 - glide));
+        let mut weights = self.ground(body, pose.speed.max(0.0)).map(|w| w * (1.0 - air) * (1.0 - swim) * (1.0 - glide));
         weights[Clip::Idle as usize] += glide;
         weights[Clip::Jump as usize] = air;
         let looped = |t: &Track| (pose.clock / t.seconds).rem_euclid(1.0);
         let phase = pose.phase.rem_euclid(1.0);
-        let at = [looped(&self.clips[Clip::Idle as usize]), phase, phase, phase, looped(&self.clips[Clip::Jump as usize])];
-        let mut parts: Vec<(&Track, f32, f32)> =
-            self.clips.iter().zip(weights).zip(at).map(|((t, w), u)| (t, w, u)).collect();
+        let at = [
+            looped(&self.clips[Clip::Idle as usize]),
+            phase,
+            phase,
+            phase,
+            looped(&self.clips[Clip::Jump as usize]),
+        ];
+        let mut parts: Vec<(&Track, f32, f32)> = self.clips.iter().zip(weights).zip(at).map(|((t, w), u)| (t, w, u)).collect();
         if let Some([idle, forward]) = &self.swim {
             let along = (pose.speed / STROKING).clamp(0.0, 1.0);
             parts.push((idle, swim * (1.0 - along), looped(idle)));
@@ -1266,10 +1199,7 @@ impl Figures {
                 t += p * w;
             }
             let (turn, rest, ratio) = body.retarget[j];
-            *o = (
-                Quat::from_vec4(q).normalize() * turn,
-                rest + (t - self.reference[j].1) * ratio,
-            );
+            *o = (Quat::from_vec4(q).normalize() * turn, rest + (t - self.reference[j].1) * ratio);
         }
         if let Some(rig) = self.rig {
             let unit = |x: f32| x.clamp(0.0, 1.0);
@@ -1304,9 +1234,7 @@ impl Figures {
     /// children along.
     fn turn(&self, locals: &mut [(Quat, Vec3); JOINTS], j: usize, turn: Quat) {
         let posed = self.posed(locals, Affine3A::IDENTITY);
-        let parent = self.parents[j].map_or(Quat::IDENTITY, |p| {
-            Quat::from_mat3a(&posed[p].matrix3).normalize()
-        });
+        let parent = self.parents[j].map_or(Quat::IDENTITY, |p| Quat::from_mat3a(&posed[p].matrix3).normalize());
         let r = &mut locals[j].0;
         *r = (parent.inverse() * turn * parent * *r).normalize();
     }
@@ -1314,31 +1242,18 @@ impl Figures {
     /// Bends `arm` so its wrist reaches `target`, the elbow toward `pole`,
     /// as near as the arm's length allows.
     fn reach(&self, locals: &mut [(Quat, Vec3); JOINTS], arm: Arm, target: Vec3, pole: Vec3) {
-        let at = |locals: &[(Quat, Vec3); JOINTS], j: usize| -> Vec3 {
-            self.posed(locals, Affine3A::IDENTITY)[j].translation.into()
-        };
-        let (shoulder, elbow, wrist) = (
-            at(locals, arm.upper),
-            at(locals, arm.lower),
-            at(locals, arm.hand),
-        );
+        let at = |locals: &[(Quat, Vec3); JOINTS], j: usize| -> Vec3 { self.posed(locals, Affine3A::IDENTITY)[j].translation.into() };
+        let (shoulder, elbow, wrist) = (at(locals, arm.upper), at(locals, arm.lower), at(locals, arm.hand));
         let (upper, lower) = (shoulder.distance(elbow), elbow.distance(wrist));
         let to = target - shoulder;
         let reach = to.length().clamp(1e-4, (upper + lower) * 0.999);
         let dir = to.normalize_or(Vec3::Z);
         let bend = pole.reject_from_normalized(dir).normalize_or(Vec3::Y);
-        let cos = ((upper * upper + reach * reach - lower * lower) / (2.0 * upper * reach))
-            .clamp(-1.0, 1.0);
+        let cos = ((upper * upper + reach * reach - lower * lower) / (2.0 * upper * reach)).clamp(-1.0, 1.0);
         let want_elbow = shoulder + (dir * cos + bend * (1.0 - cos * cos).sqrt()) * upper;
         let want_wrist = shoulder + dir * reach;
-        let arc = |from: Vec3, to: Vec3| {
-            Quat::from_rotation_arc(from.normalize_or(Vec3::Z), to.normalize_or(Vec3::Z))
-        };
-        self.turn(
-            locals,
-            arm.upper,
-            arc(elbow - shoulder, want_elbow - shoulder),
-        );
+        let arc = |from: Vec3, to: Vec3| Quat::from_rotation_arc(from.normalize_or(Vec3::Z), to.normalize_or(Vec3::Z));
+        self.turn(locals, arm.upper, arc(elbow - shoulder, want_elbow - shoulder));
         let elbow = at(locals, arm.lower);
         let wrist = at(locals, arm.hand);
         self.turn(locals, arm.lower, arc(wrist - elbow, want_wrist - elbow));
@@ -1487,11 +1402,7 @@ impl Figures {
 fn mask_suit(image: &mut Image) {
     let linear = |c: u8| {
         let c = f32::from(c) / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
     };
     let smoothstep = |a: f32, b: f32, x: f32| {
         let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -1521,11 +1432,7 @@ pub(crate) fn decode(png_bytes: &[u8]) -> Option<Image> {
     let texels = (w * h) as usize;
     let pixels = match info.color_type {
         png::ColorType::Rgba => buf.get(..texels * 4)?.to_vec(),
-        png::ColorType::Rgb => buf
-            .get(..texels * 3)?
-            .chunks_exact(3)
-            .flat_map(|c| [c[0], c[1], c[2], 255])
-            .collect(),
+        png::ColorType::Rgb => buf.get(..texels * 3)?.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         _ => return None,
     };
     Some(Image { size: w, pixels })
@@ -1574,26 +1481,18 @@ mod tests {
 
     /// The outfits the embedded asset dresses `c` in, `Bare` first.
     fn worn(c: Character) -> impl Iterator<Item = Outfit> {
-        Outfit::ALL
-            .into_iter()
-            .filter(move |&o| family(c).expect("embedded").body(c).wears(o))
+        Outfit::ALL.into_iter().filter(move |&o| family(c).expect("embedded").body(c).wears(o))
     }
 
     fn joint_index(name: &str) -> usize {
-        figures()
-            .names
-            .iter()
-            .position(|n| n == name)
-            .unwrap_or_else(|| panic!("no joint {name}"))
+        figures().names.iter().position(|n| n == name).unwrap_or_else(|| panic!("no joint {name}"))
     }
 
     /// Where joint `name` sits in the world for `f`.
     fn joint_at(f: &Figure, name: &str) -> Vec3 {
         let m = figures();
         let j = joint_index(name);
-        (m.palette(f)[j] * m.body(f.character).inverse_bind[j].inverse())
-            .translation
-            .into()
+        (m.palette(f)[j] * m.body(f.character).inverse_bind[j].inverse()).translation.into()
     }
 
     fn natural(character: Character, c: Clip) -> f32 {
@@ -1697,19 +1596,8 @@ mod tests {
             for outfit in Outfit::ALL.into_iter().filter(|&o| b.wears(o)) {
                 let mesh = b.mesh(outfit);
                 assert!(mesh.vertices.len() > 1000 && mesh.indices.len().is_multiple_of(3));
-                assert!(
-                    mesh.vertices.iter().all(|v| v
-                        .weights
-                        .iter()
-                        .map(|&w| u32::from(w))
-                        .sum::<u32>()
-                        == 255)
-                );
-                let bind: Vec<Vec3> = mesh
-                    .vertices
-                    .iter()
-                    .map(|v| Vec3::from_array(v.pos))
-                    .collect();
+                assert!(mesh.vertices.iter().all(|v| v.weights.iter().map(|&w| u32::from(w)).sum::<u32>() == 255));
+                let bind: Vec<Vec3> = mesh.vertices.iter().map(|v| Vec3::from_array(v.pos)).collect();
                 assert!(low(&bind).abs() < 0.01, "{c:?} {outfit:?} {}", low(&bind));
                 let top = high(&bind);
                 if outfit == Outfit::Bare {
@@ -1718,10 +1606,7 @@ mod tests {
                     assert!(top <= AVATAR_HEIGHT + 0.05, "{c:?} {outfit:?} {top}");
                 }
             }
-            assert_eq!(
-                b.albedo.pixels.len(),
-                (b.albedo.size * b.albedo.size * 4) as usize
-            );
+            assert_eq!(b.albedo.pixels.len(), (b.albedo.size * b.albedo.size * 4) as usize);
         }
         for c in LOCOMOTION {
             assert!(m.clips[c as usize].travel > 0.0, "{c:?} travels");
@@ -1731,14 +1616,8 @@ mod tests {
     #[test]
     fn truncated_or_foreign_bytes_are_refused() {
         let bytes = ASSET;
-        assert_eq!(
-            Figures::parse(&bytes[..bytes.len() - 1]).unwrap_err(),
-            BadAsset::Truncated
-        );
-        assert_eq!(
-            Figures::parse(b"GLTF\x01\0\0\0").unwrap_err(),
-            BadAsset::Magic
-        );
+        assert_eq!(Figures::parse(&bytes[..bytes.len() - 1]).unwrap_err(), BadAsset::Truncated);
+        assert_eq!(Figures::parse(b"GLTF\x01\0\0\0").unwrap_err(), BadAsset::Magic);
         assert_eq!(Figures::parse(&[]).unwrap_err(), BadAsset::Truncated);
     }
 
@@ -1782,8 +1661,7 @@ mod tests {
             r.take(8).unwrap();
             let samples = r.u16().unwrap();
             let moving = r.take(joints).unwrap().iter().filter(|&&m| m != 0).count();
-            r.take(samples * joints * 8 + (moving * samples + joints - moving) * 12)
-                .unwrap();
+            r.take(samples * joints * 8 + (moving * samples + joints - moving) * 12).unwrap();
         }
         let mut out = b"LSFG".to_vec();
         out.extend(3u32.to_le_bytes());
@@ -1863,11 +1741,7 @@ mod tests {
             (&[0, Outfit::ALL.len() as u8][..], 1),
             (&[][..], 0),
         ] {
-            assert_eq!(
-                Figures::parse(&dressed_as(outfits)).unwrap_err(),
-                BadAsset::Outfit(at),
-                "{outfits:?}"
-            );
+            assert_eq!(Figures::parse(&dressed_as(outfits)).unwrap_err(), BadAsset::Outfit(at), "{outfits:?}");
         }
     }
 
@@ -1906,7 +1780,10 @@ mod tests {
                 let f = figure(c, Vec3::ZERO, 0.0, pose);
                 (joint_at(&f, "Head"), joint_at(&f, "hand_l"))
             };
-            let swimming = |phase: f32, speed: f32| Pose { swim: 1.0, ..walking(phase, speed) };
+            let swimming = |phase: f32, speed: f32| Pose {
+                swim: 1.0,
+                ..walking(phase, speed)
+            };
             if figures().swim.is_none() {
                 assert_eq!(at(swimming(0.3, 2.5)), at(walking(0.3, 2.5)), "{c:?}");
                 continue;
@@ -1925,14 +1802,7 @@ mod tests {
         let mips = figures().body(Character::Man).albedo.mips();
         let side = figures().body(Character::Man).albedo.size;
         assert_eq!(mips.len(), side.trailing_zeros() as usize + 1);
-        let mean = |i: &Image| {
-            i.pixels
-                .iter()
-                .step_by(4)
-                .map(|&r| f32::from(r))
-                .sum::<f32>()
-                / (i.size * i.size) as f32
-        };
+        let mean = |i: &Image| i.pixels.iter().step_by(4).map(|&r| f32::from(r)).sum::<f32>() / (i.size * i.size) as f32;
         for (i, m) in mips.iter().enumerate() {
             assert_eq!(m.size, side >> i);
             assert!((mean(m) - mean(&mips[0])).abs() < 2.0, "mip {i}");
@@ -1944,16 +1814,9 @@ mod tests {
         for c in Character::HUMANS {
             let feet = Vec3::new(1.0, 2.0, -3.0);
             let points = skin(&figure(c, feet, 0.4, Pose::default()));
-            assert!(
-                (low(&points) - feet.y).abs() < 0.02,
-                "{c:?} {}",
-                low(&points)
-            );
+            assert!((low(&points) - feet.y).abs() < 0.02, "{c:?} {}", low(&points));
             let tall = high(&points) - feet.y;
-            assert!(
-                (0.9 * AVATAR_HEIGHT..=AVATAR_HEIGHT * 1.02).contains(&tall),
-                "{c:?} {tall}"
-            );
+            assert!((0.9 * AVATAR_HEIGHT..=AVATAR_HEIGHT * 1.02).contains(&tall), "{c:?} {tall}");
             let hips = joint_at(&figure(c, feet, 0.4, Pose::default()), "pelvis");
             assert!(Vec3::new(hips.x - feet.x, 0.0, hips.z - feet.z).length() < 0.05);
         }
@@ -1968,16 +1831,10 @@ mod tests {
                     // At rest one foot turns out, so take both together.
                     let toes: Vec3 = ["l", "r"]
                         .iter()
-                        .map(|side| {
-                            joint_at(&f, &format!("ball_{side}"))
-                                - joint_at(&f, &format!("foot_{side}"))
-                        })
+                        .map(|side| joint_at(&f, &format!("ball_{side}")) - joint_at(&f, &format!("foot_{side}")))
                         .sum();
                     let flat = Vec3::new(toes.x, 0.0, toes.z).normalize();
-                    assert!(
-                        flat.dot(facing(yaw)) > 0.85,
-                        "{c:?} yaw {yaw}: toes point {flat}"
-                    );
+                    assert!(flat.dot(facing(yaw)) > 0.85, "{c:?} yaw {yaw}: toes point {flat}");
                 }
             }
         }
@@ -1988,23 +1845,11 @@ mod tests {
         // Jogging and sprinting have a moment with both feet up, and blends
         // between clips push a toe a little through the floor.
         for c in Character::HUMANS {
-            for speed in [
-                0.3,
-                natural(c, Clip::Walk),
-                2.0,
-                natural(c, Clip::Jog),
-                4.0,
-                6.0,
-            ] {
-                let lows: Vec<f32> = phases()
-                    .map(|phase| low(&skin(&figure(c, Vec3::ZERO, 0.7, walking(phase, speed)))))
-                    .collect();
+            for speed in [0.3, natural(c, Clip::Walk), 2.0, natural(c, Clip::Jog), 4.0, 6.0] {
+                let lows: Vec<f32> = phases().map(|phase| low(&skin(&figure(c, Vec3::ZERO, 0.7, walking(phase, speed))))).collect();
                 let deepest = lows.iter().copied().fold(f32::INFINITY, f32::min);
                 let highest = lows.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                assert!(
-                    deepest > -0.07 && deepest < 0.01,
-                    "{c:?} speed {speed}: lowest {deepest}"
-                );
+                assert!(deepest > -0.07 && deepest < 0.01, "{c:?} speed {speed}: lowest {deepest}");
                 assert!(highest < 0.2, "{c:?} speed {speed}: floats {highest} up");
             }
         }
@@ -2013,23 +1858,14 @@ mod tests {
     #[test]
     fn at_phase_zero_the_left_foot_leads_at_every_gait() {
         for c in Character::HUMANS {
-            for speed in [
-                natural(c, Clip::Walk),
-                1.5,
-                natural(c, Clip::Jog),
-                natural(c, Clip::Sprint),
-            ] {
+            for speed in [natural(c, Clip::Walk), 1.5, natural(c, Clip::Jog), natural(c, Clip::Sprint)] {
                 for yaw in [0.0, 2.0] {
                     let f = figure(c, Vec3::ZERO, yaw, walking(0.0, speed));
                     let lead = (joint_at(&f, "foot_l") - joint_at(&f, "foot_r")).dot(facing(yaw));
                     assert!(lead > 0.1, "{c:?} speed {speed}: left foot {lead} ahead");
                     let half = figure(c, Vec3::ZERO, yaw, walking(0.5, speed));
-                    let lead =
-                        (joint_at(&half, "foot_l") - joint_at(&half, "foot_r")).dot(facing(yaw));
-                    assert!(
-                        lead < -0.1,
-                        "{c:?} speed {speed}: half a cycle on, the right leads"
-                    );
+                    let lead = (joint_at(&half, "foot_l") - joint_at(&half, "foot_r")).dot(facing(yaw));
+                    assert!(lead < -0.1, "{c:?} speed {speed}: half a cycle on, the right leads");
                 }
             }
         }
@@ -2039,21 +1875,8 @@ mod tests {
     fn a_moving_figure_strides_and_a_standing_one_does_not() {
         let c = Character::Woman;
         let stand = skin(&figure(c, Vec3::ZERO, 0.0, Pose::default()));
-        let later = skin(&figure(
-            c,
-            Vec3::ZERO,
-            0.0,
-            Pose {
-                phase: 0.5,
-                ..Pose::default()
-            },
-        ));
-        let apart = |a: &[Vec3], b: &[Vec3]| {
-            a.iter()
-                .zip(b)
-                .map(|(p, q)| p.distance(*q))
-                .fold(0.0, f32::max)
-        };
+        let later = skin(&figure(c, Vec3::ZERO, 0.0, Pose { phase: 0.5, ..Pose::default() }));
+        let apart = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(p, q)| p.distance(*q)).fold(0.0, f32::max);
         assert!(apart(&stand, &later) < 1e-5, "phase means nothing at rest");
         let run = skin(&figure(c, Vec3::ZERO, 0.0, walking(0.25, 4.0)));
         assert!(apart(&stand, &run) > 0.15, "{}", apart(&stand, &run));
@@ -2065,11 +1888,7 @@ mod tests {
         for speed in [natural(c, Clip::Walk), 2.0, 4.0] {
             let a = skin(&figure(c, Vec3::ZERO, 0.0, walking(0.0, speed)));
             let b = skin(&figure(c, Vec3::ZERO, 0.0, walking(0.9999, speed)));
-            let gap = a
-                .iter()
-                .zip(&b)
-                .map(|(p, q)| p.distance(*q))
-                .fold(0.0, f32::max);
+            let gap = a.iter().zip(&b).map(|(p, q)| p.distance(*q)).fold(0.0, f32::max);
             assert!(gap < 0.01, "speed {speed}: {gap}");
         }
     }
@@ -2080,24 +1899,12 @@ mod tests {
             let rest = figure(c, Vec3::ZERO, 0.0, Pose::default());
             for air in [0.2, 0.5, 1.0] {
                 for clock in [0.0, 0.6, 1.3, 2.2] {
-                    let f = figure(
-                        c,
-                        Vec3::ZERO,
-                        0.0,
-                        Pose {
-                            air,
-                            clock,
-                            ..Pose::default()
-                        },
-                    );
+                    let f = figure(c, Vec3::ZERO, 0.0, Pose { air, clock, ..Pose::default() });
                     let l = low(&skin(&f));
                     assert!(l > -0.02, "{c:?} air {air} at {clock}: {l}");
                     if air == 1.0 {
                         let knee = joint_at(&f, "calf_l").y;
-                        assert!(
-                            knee > joint_at(&rest, "calf_l").y + 0.05,
-                            "{c:?} at {clock}: knee at {knee}"
-                        );
+                        assert!(knee > joint_at(&rest, "calf_l").y + 0.05, "{c:?} at {clock}: knee at {knee}");
                     }
                 }
             }
@@ -2112,8 +1919,7 @@ mod tests {
         for c in Character::HUMANS {
             let bone = |f: &Figure, j: usize| {
                 let p = m.parents[j].expect("not a root");
-                let at =
-                    |k: usize| (m.palette(f)[k] * m.body(c).inverse_bind[k].inverse()).translation;
+                let at = |k: usize| (m.palette(f)[k] * m.body(c).inverse_bind[k].inverse()).translation;
                 at(j).distance(at(p))
             };
             let bind = |j: usize| {
@@ -2138,11 +1944,7 @@ mod tests {
                 // A root's children move freely: the pelvis bobs.
                 let held = |j: usize| m.parents[j].is_some_and(|p| m.parents[p].is_some());
                 for j in (0..JOINTS).filter(|&j| held(j)) {
-                    assert!(
-                        (bone(&f, j) - bind(j)).abs() < 0.01,
-                        "{c:?} {} in {pose:?}",
-                        m.names[j]
-                    );
+                    assert!((bone(&f, j) - bind(j)).abs() < 0.01, "{c:?} {} in {pose:?}", m.names[j]);
                 }
             }
         }
@@ -2183,12 +1985,7 @@ mod tests {
                 for gait in [Pose::default(), walking(0.3, 2.0)] {
                     let at = |h: Hands, j: Joint| own(c, yaw, gait, h, j);
                     let (rest, drawn) = (at(Hands::Free, Joint::LeftHand), at(bow(1.0, 1.0, 0.0), Joint::LeftHand));
-                    assert!(
-                        drawn.z > rest.z + 0.12 && drawn.z > 0.18,
-                        "{c:?} bow hand {} ahead, was {}",
-                        drawn.z,
-                        rest.z
-                    );
+                    assert!(drawn.z > rest.z + 0.12 && drawn.z > 0.18, "{c:?} bow hand {} ahead, was {}", drawn.z, rest.z);
                     let head = at(bow(1.0, 1.0, 0.0), Joint::Head).y;
                     assert!(
                         drawn.y > rest.y + 0.15 && drawn.y < head,
@@ -2300,7 +2097,12 @@ mod tests {
                 assert!((m.transpose() * m).abs_diff_eq(Mat3::IDENTITY, 1e-3), "{kind:?} at {t}: {m}");
             }
         }
-        let behind = blade(&figure(Character::Woman, Vec3::ZERO, 1.3, holding(Hands::Stroke { kind: Stroke::Behind, t: 0.7 }, Pose::default())));
+        let behind = blade(&figure(
+            Character::Woman,
+            Vec3::ZERO,
+            1.3,
+            holding(Hands::Stroke { kind: Stroke::Behind, t: 0.7 }, Pose::default()),
+        ));
         assert!(behind.x_axis.dot(facing(1.3)) < -0.3, "{behind}");
     }
 
@@ -2324,10 +2126,7 @@ mod tests {
         let beasts = Figures::parse_beasts(BEAST_ASSET).unwrap();
         assert_eq!(beasts.len(), Character::BEASTS.len());
         for (f, c) in beasts.iter().zip(Character::BEASTS) {
-            assert!(
-                f.joints < JOINTS && f.rig.is_none() && f.head.is_some(),
-                "{c:?}"
-            );
+            assert!(f.joints < JOINTS && f.rig.is_none() && f.head.is_some(), "{c:?}");
             assert_eq!(f.clips.len(), BEAST_CLIP_NAMES.len());
             assert!(!f.body(c).mesh(Outfit::Bare).vertices.is_empty());
         }
@@ -2353,7 +2152,12 @@ mod tests {
         for c in Character::HUMANS {
             for yaw in [0.0, 1.0, -2.5] {
                 let feet = Vec3::new(1.0, 2.0, -3.0);
-                let pose = Pose { glide: 1.0, air: 1.0, speed: 12.0, ..Pose::default() };
+                let pose = Pose {
+                    glide: 1.0,
+                    air: 1.0,
+                    speed: 12.0,
+                    ..Pose::default()
+                };
                 let f = figure(c, feet, yaw, pose);
                 let (ahead, left) = (facing(yaw), Vec3::Y.cross(facing(yaw)));
                 let at = |j| Vec3::from(joint(&f, j).unwrap().translation);
@@ -2365,8 +2169,12 @@ mod tests {
                 };
                 let (head, chest) = (rel(Joint::Head), rel(Joint::Chest));
                 let [lh, rh, ls, rs, lf, rf] = [
-                    Joint::LeftHand, Joint::RightHand, Joint::LeftShoulder,
-                    Joint::RightShoulder, Joint::LeftFoot, Joint::RightFoot,
+                    Joint::LeftHand,
+                    Joint::RightHand,
+                    Joint::LeftShoulder,
+                    Joint::RightShoulder,
+                    Joint::LeftFoot,
+                    Joint::RightFoot,
                 ]
                 .map(rel);
                 let say = format!("{c:?} yaw {yaw}: head {head} hands {lh} {rh} feet {lf} {rf}");
@@ -2406,11 +2214,7 @@ mod tests {
                 let (lo, hi) = (low(&points), high(&points));
                 assert!((lo - feet.y).abs() < 0.02, "{c:?} yaw {yaw}: rests at {lo}");
                 let tall = high(&beast_skin(&standing)) - feet.y;
-                assert!(
-                    hi - feet.y < 0.6 * tall,
-                    "{c:?} yaw {yaw}: {} of {tall} up",
-                    hi - feet.y
-                );
+                assert!(hi - feet.y < 0.6 * tall, "{c:?} yaw {yaw}: {} of {tall} up", hi - feet.y);
                 let head = Vec3::from(joint(&lying, Joint::Head).unwrap().translation) - feet;
                 let flat = Vec3::new(head.x, 0.0, head.z);
                 let back = flat.dot(facing(yaw));
@@ -2418,15 +2222,9 @@ mod tests {
                 if c == Character::Spider {
                     assert!(flat.length() < 0.3, "{c:?} yaw {yaw}: crumples where it stood, not {flat}");
                 } else if c.has_hands() {
-                    assert!(
-                        back < -0.5 * tall,
-                        "{c:?} yaw {yaw}: head {back} ahead, on its back"
-                    );
+                    assert!(back < -0.5 * tall, "{c:?} yaw {yaw}: head {back} ahead, on its back");
                 } else {
-                    assert!(
-                        side < -0.3 * tall,
-                        "{c:?} yaw {yaw}: head {side} left, on its side"
-                    );
+                    assert!(side < -0.3 * tall, "{c:?} yaw {yaw}: head {side} left, on its side");
                 }
             }
         }
@@ -2440,10 +2238,7 @@ mod tests {
             let (lo, hi) = (low(&points), high(&points));
             assert!((lo - feet.y).abs() < 0.06, "{c:?} feet at {lo}");
             let tall = hi - feet.y;
-            assert!(
-                (0.85 * beast_height(c)..1.1 * beast_height(c)).contains(&tall),
-                "{c:?} {tall}"
-            );
+            assert!((0.85 * beast_height(c)..1.1 * beast_height(c)).contains(&tall), "{c:?} {tall}");
             for yaw in [0.0, 1.0, -2.5] {
                 let f = figure(c, feet, yaw, Pose::default());
                 let head = joint(&f, Joint::Head).unwrap().translation;
@@ -2461,37 +2256,17 @@ mod tests {
             let f = family(c).expect("embedded");
             for (clip, speed) in [(Clip::Walk, 1.0), (Clip::Sprint, 4.0)] {
                 let lows: Vec<f32> = phases()
-                    .map(|phase| {
-                        low(&beast_skin(&figure(
-                            c,
-                            Vec3::ZERO,
-                            0.7,
-                            walking(phase, speed),
-                        )))
-                    })
+                    .map(|phase| low(&beast_skin(&figure(c, Vec3::ZERO, 0.7, walking(phase, speed)))))
                     .collect();
                 let deepest = lows.iter().copied().fold(f32::INFINITY, f32::min);
-                assert!(
-                    deepest > -0.1 && deepest < 0.06,
-                    "{c:?} {clip:?}: lowest {deepest}"
-                );
+                assert!(deepest > -0.1 && deepest < 0.06, "{c:?} {clip:?}: lowest {deepest}");
                 let natural = f.clips[clip as usize].natural_speed(f.body(c).stride);
-                assert!(
-                    (0.3..6.0).contains(&natural),
-                    "{c:?} {clip:?} goes {natural} m/s"
-                );
+                assert!((0.3..6.0).contains(&natural), "{c:?} {clip:?} goes {natural} m/s");
             }
             let still = beast_skin(&figure(c, Vec3::ZERO, 0.0, Pose::default()));
             let striding = beast_skin(&figure(c, Vec3::ZERO, 0.0, walking(0.25, 2.0)));
-            let moved = still
-                .iter()
-                .zip(&striding)
-                .map(|(a, b)| a.distance(*b))
-                .fold(0.0, f32::max);
-            assert!(
-                moved > 0.05 * beast_height(c),
-                "{c:?} barely moves: {moved}"
-            );
+            let moved = still.iter().zip(&striding).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            assert!(moved > 0.05 * beast_height(c), "{c:?} barely moves: {moved}");
         }
     }
 }

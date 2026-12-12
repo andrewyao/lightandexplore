@@ -16,8 +16,7 @@ use game::{ConnId, Step, To};
 use crate::directory;
 use worker::js_sys::{Date, Math, Reflect};
 use worker::{
-    Delay, DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketPair,
-    WebsocketEvent, durable_object, wasm_bindgen_futures, web_sys,
+    Delay, DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketPair, WebsocketEvent, durable_object, wasm_bindgen_futures, web_sys,
 };
 
 const TICK_MS: f64 = 50.0;
@@ -32,10 +31,7 @@ const LINGER_MS: f64 = 15_000.0;
 const BUFFERED_CAP: u32 = 256 * 1024;
 
 pub fn valid(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 #[durable_object(fetch)]
@@ -67,11 +63,7 @@ impl DurableObject for Room {
         pair.server.accept()?;
         // Recent compatibility dates deliver binary frames as `Blob`, which
         // Rust cannot read synchronously.
-        Reflect::set(
-            pair.server.as_ref(),
-            &"binaryType".into(),
-            &"arraybuffer".into(),
-        )?;
+        Reflect::set(pair.server.as_ref(), &"binaryType".into(), &"arraybuffer".into())?;
         wasm_bindgen_futures::spawn_local(serve(self.shared.clone(), pair.server));
         Response::from_websocket(pair.client)
     }
@@ -266,18 +258,13 @@ impl Live {
         for (to, frame) in step.send {
             let bytes = frame.as_bytes();
             let mut send = |(conn, ws): (&ConnId, &WebSocket)| {
-                let behind =
-                    AsRef::<web_sys::WebSocket>::as_ref(ws).buffered_amount() > BUFFERED_CAP;
+                let behind = AsRef::<web_sys::WebSocket>::as_ref(ws).buffered_amount() > BUFFERED_CAP;
                 if behind || ws.send_with_bytes(bytes).is_err() {
                     failed.push(*conn);
                 }
             };
             match to {
-                To::One(c) => self
-                    .sockets
-                    .get_key_value(&c)
-                    .into_iter()
-                    .for_each(&mut send),
+                To::One(c) => self.sockets.get_key_value(&c).into_iter().for_each(&mut send),
                 To::All => self.sockets.iter().for_each(&mut send),
             }
         }

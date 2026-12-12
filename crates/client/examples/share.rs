@@ -54,14 +54,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let actor = |id: u32, look: Look, pos: Vec2, yaw: f32| ActorState {
         id: ActorId(id),
         look,
-        body: Body { pos, yaw, z: map.height(pos).unwrap_or(0.0), ..Body::default() },
+        body: Body {
+            pos,
+            yaw,
+            z: map.height(pos).unwrap_or(0.0),
+            ..Body::default()
+        },
         hp: 100,
         level: 1,
         flags: 0,
         name: 0,
     };
     let hero = |id, class, female, ahead: f32, across: f32| {
-        let look = Look::Hero { class, female, weapon: None, shield: false, weapon_glow: 0, wheels: false };
+        let look = Look::Hero {
+            class,
+            female,
+            weapon: None,
+            shield: false,
+            weapon_glow: 0,
+            wheels: false,
+        };
         actor(id, look, at + dir * ahead + side * across, yaw)
     };
     let (guardian, kin) = game::beast::Species::guardian_of(theme);

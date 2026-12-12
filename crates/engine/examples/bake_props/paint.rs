@@ -21,16 +21,9 @@ impl Canvas {
     /// One stroke along `path` (texels, y down), `width(t)` across at `t`
     /// of the way along, coloured `color(t, across)` where `across` runs
     /// from 0 on its spine to 1 at its edge.
-    fn stroke(
-        &mut self,
-        path: impl Fn(f32) -> Vec2,
-        width: impl Fn(f32) -> f32,
-        color: impl Fn(f32, f32) -> [f32; 3],
-    ) {
+    fn stroke(&mut self, path: impl Fn(f32) -> Vec2, width: impl Fn(f32) -> f32, color: impl Fn(f32, f32) -> [f32; 3]) {
         let side = LAYER as i32;
-        let length = (0..16)
-            .map(|i| path(i as f32 / 16.0).distance(path((i + 1) as f32 / 16.0)))
-            .sum::<f32>();
+        let length = (0..16).map(|i| path(i as f32 / 16.0).distance(path((i + 1) as f32 / 16.0))).sum::<f32>();
         let steps = (length * 2.0).ceil().max(2.0) as usize;
         // Each texel takes the stamp that covers it most, so the stroke's
         // own overlapping stamps don't build up.
@@ -108,17 +101,12 @@ pub(crate) fn blades() -> Rgba {
             |t| wide * (1.0 - t).powf(0.8),
             |_, across| {
                 let v = value * (1.0 - 0.15 * across);
-                if dry {
-                    [v, v * 0.92, v * 0.65]
-                } else {
-                    [v * 0.92, v, v * 0.88]
-                }
+                if dry { [v, v * 0.92, v * 0.65] } else { [v * 0.92, v, v * 0.88] }
             },
         );
     }
     canvas.image()
 }
-
 
 /// A layer painted texel by texel: `texel(at)` gives linear colour and
 /// coverage at `at`, from 0 to 1 across the layer.

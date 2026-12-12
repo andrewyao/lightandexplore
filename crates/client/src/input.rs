@@ -117,9 +117,7 @@ impl Controls {
 
     /// Turns by held arrow keys for the time since the last call.
     pub fn spin(&mut self, now_ms: f64) {
-        let dt_ms = self
-            .spun_ms
-            .map_or(0.0, |last| (now_ms - last).clamp(0.0, MAX_SPIN_MS));
+        let dt_ms = self.spun_ms.map_or(0.0, |last| (now_ms - last).clamp(0.0, MAX_SPIN_MS));
         self.spun_ms = Some(now_ms);
         if self.script.is_some() {
             return;
@@ -137,8 +135,7 @@ impl Controls {
     /// Mouse travel to the right turns right, and up looks up.
     pub fn turn(&mut self, dx_px: f64, dy_px: f64) {
         self.set_yaw(self.yaw - dx_px as f32 * TURN_PER_PX);
-        self.look = (self.look - dy_px as f32 * TURN_PER_PX)
-            .clamp(engine::camera::LOOK_DOWN, engine::camera::LOOK_UP);
+        self.look = (self.look - dy_px as f32 * TURN_PER_PX).clamp(engine::camera::LOOK_DOWN, engine::camera::LOOK_UP);
     }
 
     pub fn look(&self) -> f32 {
@@ -150,11 +147,7 @@ impl Controls {
     }
 
     pub fn set_yaw(&mut self, yaw: f32) {
-        self.yaw = if (-PI..=PI).contains(&yaw) {
-            yaw
-        } else {
-            (yaw + PI).rem_euclid(TAU) - PI
-        };
+        self.yaw = if (-PI..=PI).contains(&yaw) { yaw } else { (yaw + PI).rem_euclid(TAU) - PI };
     }
 
     pub fn script(&mut self, script: Option<Script>) {
@@ -181,10 +174,7 @@ impl Controls {
         if let Some(mv) = self.stick {
             return (mv, self.yaw);
         }
-        let mv = Vec2::new(
-            self.axis(Key::Forward, Key::Back),
-            self.axis(Key::Right, Key::Left),
-        );
+        let mv = Vec2::new(self.axis(Key::Forward, Key::Back), self.axis(Key::Right, Key::Left));
         let len = mv.length();
         (if len > 1.0 { mv * (1.0 / len) } else { mv }, self.yaw)
     }

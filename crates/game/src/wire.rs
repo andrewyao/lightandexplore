@@ -12,14 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::geom::Vec2;
 use crate::item::{Base, ItemAt, Material, Potion, Slot};
-use crate::model::{
-    ActorId, ActorState, Event, FlightView, Input, LootView, Member, PartyView, Sheet, Tick, Vitals,
-};
+use crate::model::{ActorId, ActorState, Event, FlightView, Input, LootView, Member, PartyView, Sheet, Tick, Vitals};
 use crate::save::{CharacterSave, WorldSave};
 use crate::stats::{Attr, Class};
 use crate::world::{Chunk, ChunkKey};
 
-pub(crate) const VERSION: u8 = 10;
+pub(crate) const VERSION: u8 = 11;
 /// The largest frame a client may send. Saves are the biggest.
 pub const MAX_CLIENT_FRAME: usize = 64 * 1024;
 
@@ -69,7 +67,10 @@ pub enum Action {
     Sell(u8),
     /// Hand the backpack item at index `item` to the hero `to`, within
     /// `GIVE_REACH`.
-    Give { item: u8, to: ActorId },
+    Give {
+        item: u8,
+        to: ActorId,
+    },
     /// Buy from the merchant. In town.
     Buy(Ware),
     /// Spend a point on an attribute.
@@ -78,16 +79,25 @@ pub enum Action {
     /// else to yourself.
     Drink(Potion),
     /// Use a chest, ore, log, or shrine.
-    Use { chunk: ChunkKey, prop: u16 },
+    Use {
+        chunk: ChunkKey,
+        prop: u16,
+    },
     /// Ask a bot hero to join you.
     Recruit(ActorId),
     /// Send a companion home.
     Dismiss(ActorId),
     /// Ask to go to the player `to`: its party's leader lets you in, and
     /// you get there `way`. Within one party, you go without asking.
-    Ask { to: ActorId, way: Way },
+    Ask {
+        to: ActorId,
+        way: Way,
+    },
     /// A leader lets a player in, or not.
-    Decide { who: ActorId, accept: bool },
+    Decide {
+        who: ActorId,
+        accept: bool,
+    },
     /// A leader sends a player out of the party.
     Kick(ActorId),
     /// Leave the party you are in.
@@ -300,7 +310,14 @@ mod tests {
 
     #[test]
     fn a_bundle_of_inputs_round_trips() {
-        let ticks = [Input::default(), Input { tick: Tick(2), jump: true, ..Input::default() }];
+        let ticks = [
+            Input::default(),
+            Input {
+                tick: Tick(2),
+                jump: true,
+                ..Input::default()
+            },
+        ];
         match decode_client(&encode(&ClientMsg::Inputs(ticks.to_vec()))) {
             Ok(ClientMsg::Inputs(got)) => assert_eq!(got, ticks),
             other => panic!("{other:?}"),
@@ -316,10 +333,7 @@ mod tests {
         assert_eq!(decode_client(&bytes).err(), Some(WireError::Malformed));
         let mut wrong = encode(&input);
         wrong[0] = 99;
-        assert_eq!(
-            decode_client(&wrong).err(),
-            Some(WireError::Version { got: 99 })
-        );
+        assert_eq!(decode_client(&wrong).err(), Some(WireError::Version { got: 99 }));
         assert_eq!(decode_client(&[]).err(), Some(WireError::Malformed));
         let nan = encode(&ClientMsg::Input(Input {
             yaw: f32::NAN,

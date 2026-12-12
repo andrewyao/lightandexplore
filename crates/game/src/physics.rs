@@ -105,9 +105,7 @@ pub fn swimming(map: &Map, body: Body) -> bool {
 
 /// What `body` stands in, under its surface.
 pub fn standing_in(map: &Map, body: Body) -> Option<Pool> {
-    map.pool_at(body.pos)
-        .filter(|(_, level)| body.z < *level)
-        .map(|(pool, _)| pool)
+    map.pool_at(body.pos).filter(|(_, level)| body.z < *level).map(|(pool, _)| pool)
 }
 
 /// Which way, and how steeply, the land falls away at `p`.
@@ -247,7 +245,17 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
     if let Gait::Fly { cruise } = m.gait {
         let pos = slide(body.pos, body.pos + dir * (m.speed * DT), BODY_RADIUS, map);
         let z = hover(body.z, ground(pos, body.z), cruise);
-        return (Body { pos, yaw, z, vz: 0.0, glide: Vec2::ZERO, gliding: false }, None);
+        return (
+            Body {
+                pos,
+                yaw,
+                z,
+                vz: 0.0,
+                glide: Vec2::ZERO,
+                gliding: false,
+            },
+            None,
+        );
     }
     if body.gliding
         && let Some(w) = m.wings
@@ -265,7 +273,17 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
             Some(f) => f,
             None => ground(pos, z),
         };
-        return (Body { pos, yaw, z, vz: 0.0, glide: Vec2::ZERO, gliding: false }, None);
+        return (
+            Body {
+                pos,
+                yaw,
+                z,
+                vz: 0.0,
+                glide: Vec2::ZERO,
+                gliding: false,
+            },
+            None,
+        );
     }
 
     let standing = vz <= 0.0 && z <= here + ON_GROUND;
@@ -296,7 +314,17 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
         if input.jump {
             vz = JUMP_SPEED * m.jump;
         } else if g >= z - STEP_DOWN {
-            return (Body { pos, yaw, z: g, vz: 0.0, glide, gliding: false }, None);
+            return (
+                Body {
+                    pos,
+                    yaw,
+                    z: g,
+                    vz: 0.0,
+                    glide,
+                    gliding: false,
+                },
+                None,
+            );
         }
     }
     vz -= GRAVITY * DT;
@@ -317,9 +345,29 @@ pub fn step(body: Body, input: &Input, m: Motion, map: &Map) -> (Body, Option<f3
             let way = (pos - body.pos) * (1.0 / DT);
             let heading = if way.length() > 0.1 { way.normalize_or_zero() } else { facing(yaw) };
             let glide = capped(way + heading * (w.airspeed - way.dot(heading)).max(0.0));
-            (Body { pos, yaw, z, vz, glide, gliding: true }, None)
+            (
+                Body {
+                    pos,
+                    yaw,
+                    z,
+                    vz,
+                    glide,
+                    gliding: true,
+                },
+                None,
+            )
         }
-        _ => (Body { pos, yaw, z, vz, glide, gliding: false }, None),
+        _ => (
+            Body {
+                pos,
+                yaw,
+                z,
+                vz,
+                glide,
+                gliding: false,
+            },
+            None,
+        ),
     }
 }
 
@@ -330,9 +378,31 @@ fn alight(pos: Vec2, yaw: f32, z: f32, vz: f32, glide: Vec2, g: f32, map: &Map) 
     if let Some(f) = float_at(map, pos)
         && z <= f
     {
-        return Some((Body { pos, yaw, z: f, vz: 0.0, glide: Vec2::ZERO, gliding: false }, Some(0.0)));
+        return Some((
+            Body {
+                pos,
+                yaw,
+                z: f,
+                vz: 0.0,
+                glide: Vec2::ZERO,
+                gliding: false,
+            },
+            Some(0.0),
+        ));
     }
-    (z <= g).then(|| (Body { pos, yaw, z: g, vz: 0.0, glide, gliding: false }, Some(fallen(vz))))
+    (z <= g).then(|| {
+        (
+            Body {
+                pos,
+                yaw,
+                z: g,
+                vz: 0.0,
+                glide,
+                gliding: false,
+            },
+            Some(fallen(vz)),
+        )
+    })
 }
 
 /// One tick borne on `w`: the fall eases to its sink, the way holds, and
@@ -355,7 +425,17 @@ fn soar(body: Body, dir: Vec2, yaw: f32, w: Wings, map: &Map) -> (Body, Option<f
     }
     // What a wall took off the slide, it takes off the way on.
     let glide = (pos - body.pos) * (1.0 / DT);
-    alight(pos, yaw, z, vz, glide, g, map).unwrap_or((Body { pos, yaw, z, vz, glide, gliding: true }, None))
+    alight(pos, yaw, z, vz, glide, g, map).unwrap_or((
+        Body {
+            pos,
+            yaw,
+            z,
+            vz,
+            glide,
+            gliding: true,
+        },
+        None,
+    ))
 }
 
 /// Moves a beast of `radius` toward `to`. A walker turns back from any rise
@@ -378,7 +458,12 @@ pub fn prowl(body: Body, to: Vec2, radius: f32, gait: Gait, map: &Map) -> Body {
             if shy || (float.is_none() && g - here > WALK_SLOPE * pos.distance(body.pos)) {
                 return body;
             }
-            Body { pos, z: float.unwrap_or(g), vz: 0.0, ..body }
+            Body {
+                pos,
+                z: float.unwrap_or(g),
+                vz: 0.0,
+                ..body
+            }
         }
         Gait::Fly { cruise } => Body {
             pos,
@@ -693,9 +778,7 @@ mod tests {
     /// One chunk at the origin whose ground at each `x` is `rise(x)`.
     fn land(rise: impl Fn(f32) -> f32) -> Map {
         let mut map = Map::new(1);
-        let heights = (0..HEIGHT_SIDE * HEIGHT_SIDE)
-            .map(|i| rise((i % HEIGHT_SIDE) as f32 * HEIGHT_STEP))
-            .collect();
+        let heights = (0..HEIGHT_SIDE * HEIGHT_SIDE).map(|i| rise((i % HEIGHT_SIDE) as f32 * HEIGHT_STEP)).collect();
         map.insert(Chunk {
             key: ChunkKey::new(0, 0),
             theme: Theme::Grassland,
@@ -853,7 +936,10 @@ mod tests {
             gait: Gait::Fly { cruise: 4.0 },
             ..Motion::walk(5.0)
         };
-        let mut b = Body { z: 16.0, ..standing(&map, 12.0) };
+        let mut b = Body {
+            z: 16.0,
+            ..standing(&map, 12.0)
+        };
         let mut lowest_over = f32::INFINITY;
         for _ in 0..70 {
             let (next, landed) = step(b, &east(1.0, false), fly, &map);
@@ -981,10 +1067,17 @@ mod tests {
     fn wings_that_do_not_sink_hold_their_height() {
         let map = strip(12, |_| 0.0);
         let m = Motion {
-            wings: Some(Wings { sink: 0.0, steer: 0.0, airspeed: 6.0 }),
+            wings: Some(Wings {
+                sink: 0.0,
+                steer: 0.0,
+                airspeed: 6.0,
+            }),
             ..Motion::walk(5.0)
         };
-        let mut b = Body { z: 30.0, ..standing(&map, 12.0) };
+        let mut b = Body {
+            z: 30.0,
+            ..standing(&map, 12.0)
+        };
         for _ in 0..10 * TICK_HZ {
             b = step(b, &still(FRAC_PI_2), m, &map).0;
         }

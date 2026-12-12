@@ -33,10 +33,7 @@ pub fn create_blocked(listing: &Listing, name: &str) -> Option<String> {
     if listing.rooms.iter().any(|r| r.name == name) {
         Some(format!("#{name} already exists. Join it below."))
     } else if listing.full {
-        Some(format!(
-            "The server is running its limit of {} rooms. Join one below.",
-            listing.max
-        ))
+        Some(format!("The server is running its limit of {} rooms. Join one below.", listing.max))
     } else {
         None
     }
@@ -96,8 +93,7 @@ mod tests {
         let one = Listing::new(vec![listed("a", 1, None, Stage::Lobby)]);
         assert!(create_blocked(&one, "b").is_none());
         assert!(create_blocked(&one, "a").is_some_and(|w| w.contains("#a")));
-        let full =
-            Listing::new((0..MAX_ROOMS).map(|i| listed(&format!("r{i}"), 1, None, Stage::Lobby)));
+        let full = Listing::new((0..MAX_ROOMS).map(|i| listed(&format!("r{i}"), 1, None, Stage::Lobby)));
         assert!(create_blocked(&full, "new").is_some_and(|w| w.contains("20 rooms")));
     }
 
@@ -108,10 +104,7 @@ mod tests {
             {"name":"b","players":1,"host":null,"stage":"Lobby"}]}"#;
         let listing: Listing = serde_json::from_str(json).unwrap();
         let lines: Vec<String> = listing.rooms.iter().map(room_line).collect();
-        assert_eq!(
-            lines,
-            ["2 players, playing, host Ann", "1 player, in the lobby"]
-        );
+        assert_eq!(lines, ["2 players, playing, host Ann", "1 player, in the lobby"]);
         assert_eq!(count_line(&listing), "Rooms (2/20)");
     }
 }

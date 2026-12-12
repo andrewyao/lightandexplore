@@ -119,11 +119,7 @@ impl Packs {
 
     /// The packs loaded now.
     pub fn loaded(&self) -> BTreeSet<Theme> {
-        self.packs
-            .iter()
-            .filter(|(_, s)| matches!(s, State::Loaded { .. }))
-            .map(|(t, _)| *t)
-            .collect()
+        self.packs.iter().filter(|(_, s)| matches!(s, State::Loaded { .. })).map(|(t, _)| *t).collect()
     }
 }
 

@@ -6,9 +6,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use client::draw::{ICON_FRAMES, class_color, grade_color, icon_file};
+use client::icons;
 use client::input::Key;
 use client::rooms;
-use client::icons;
 use client::ui::{self, BlipKind, FORGE_STEPS};
 use game::item::{Base, Grade, Material, Potion, Slot};
 use game::rooms::Listing;
@@ -31,12 +31,7 @@ use crate::store;
 type Sv = StoredValue<Shared, LocalStorage>;
 
 fn css(c: [f32; 3]) -> String {
-    format!(
-        "rgb({}, {}, {})",
-        (c[0] * 255.0) as u8,
-        (c[1] * 255.0) as u8,
-        (c[2] * 255.0) as u8
-    )
+    format!("rgb({}, {}, {})", (c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8)
 }
 
 fn typing_into(e: &KeyboardEvent) -> bool {
@@ -58,10 +53,7 @@ fn coarse_pointer() -> bool {
 }
 
 fn pointer_locked() -> bool {
-    web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.pointer_lock_element())
-        .is_some()
+    web_sys::window().and_then(|w| w.document()).and_then(|d| d.pointer_lock_element()).is_some()
 }
 
 fn unlock() {
@@ -71,11 +63,7 @@ fn unlock() {
 }
 
 fn toggle(ui: Ui, panel: Panel) {
-    let next = if ui.panel.get_untracked() == panel {
-        Panel::None
-    } else {
-        panel
-    };
+    let next = if ui.panel.get_untracked() == panel { Panel::None } else { panel };
     if next != Panel::None {
         unlock();
     }
@@ -178,9 +166,7 @@ fn on_mouse(sv: Sv, e: &MouseEvent) {
 
 #[component]
 pub fn App() -> impl IntoView {
-    let hash = web_sys::window()
-        .and_then(|w| w.location().hash().ok())
-        .unwrap_or_default();
+    let hash = web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default();
     let hash_change = window_event_listener(ev::hashchange, move |_| {
         if let Some(w) = web_sys::window() {
             let _ = w.location().reload();
@@ -387,10 +373,7 @@ fn RoomView(room: String) -> impl IntoView {
     let name = store::name();
     let (class, female) = store::pick();
     let ui = Ui::new();
-    let sh: Shared = Rc::new(RefCell::new(Play::new(
-        ui,
-        Session::new(room.clone(), name, NewHero { class, female }),
-    )));
+    let sh: Shared = Rc::new(RefCell::new(Play::new(ui, Session::new(room.clone(), name, NewHero { class, female }))));
     let sv: Sv = StoredValue::new_local(sh);
     let canvas = NodeRef::<html::Canvas>::new();
     let started = StoredValue::new(false);
@@ -725,24 +708,32 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
 /// The stamp that marks a level, a town, or a fallen guardian.
 #[component]
 fn BannerView(ui: Ui) -> impl IntoView {
-    move || ui.banner.get().map(|(n, b)| view! {
-        <section class=format!("banner {}", b.tone) data-n=n data-testid="banner">
-            <h1>{b.title}</h1>
-            {(!b.sub.is_empty()).then(|| view! { <p>{b.sub}</p> })}
-        </section>
-    })
+    move || {
+        ui.banner.get().map(|(n, b)| {
+            view! {
+                <section class=format!("banner {}", b.tone) data-n=n data-testid="banner">
+                    <h1>{b.title}</h1>
+                    {(!b.sub.is_empty()).then(|| view! { <p>{b.sub}</p> })}
+                </section>
+            }
+        })
+    }
 }
 
 /// The game system speaking, on a holographic panel beside your hero.
 #[component]
 fn SystemView(ui: Ui) -> impl IntoView {
-    move || ui.system.get().map(|(n, s)| view! {
-        <section class="system" data-n=n data-testid="system" role="status">
-            <span class="system-label">"系统 · SYSTEM"</span>
-            <h2>{s.title}</h2>
-            <p>{s.body}</p>
-        </section>
-    })
+    move || {
+        ui.system.get().map(|(n, s)| {
+            view! {
+                <section class="system" data-n=n data-testid="system" role="status">
+                    <span class="system-label">"系统 · SYSTEM"</span>
+                    <h2>{s.title}</h2>
+                    <p>{s.body}</p>
+                </section>
+            }
+        })
+    }
 }
 
 /// A red edge that flashes as you are hit.
@@ -1121,13 +1112,7 @@ fn Waystone(sv: Sv, ui: Ui) -> impl IntoView {
     };
     let retrain = move |c: Class| sv.with_value(|sh| sh.borrow().act(Action::Retrain(c)));
     let take = move || sv.with_value(|sh| sh.borrow().act(Action::Errand));
-    let stops = sv.with_value(|sh| {
-        sh.borrow()
-            .session
-            .replica()
-            .map(|r| ui::destinations(&r.view(now_ms())))
-            .unwrap_or_default()
-    });
+    let stops = sv.with_value(|sh| sh.borrow().session.replica().map(|r| ui::destinations(&r.view(now_ms()))).unwrap_or_default());
     view! {
         <Pane ui title="Waystone".into()>
             {stops.is_empty().then(|| view! { <p class="note">"No other town's gate stands open yet."</p> })}
@@ -1170,7 +1155,9 @@ fn Forge(sv: Sv, ui: Ui) -> impl IntoView {
         started.set(Some(now_ms()));
     };
     let strike = move || {
-        let Some(t0) = started.get_untracked() else { return };
+        let Some(t0) = started.get_untracked() else {
+            return;
+        };
         let step = strikes.with_untracked(Vec::len);
         let score = ui::strike_score(ui::strike_pos(step, now_ms() - t0));
         strikes.update(|s| s.push(score));
@@ -1319,13 +1306,7 @@ fn Help(ui: Ui) -> impl IntoView {
 
 /// One labelled on/off switch.
 #[component]
-fn Switch(
-    label: &'static str,
-    note: &'static str,
-    testid: &'static str,
-    on: Signal<bool>,
-    set: impl Fn(bool) + 'static,
-) -> impl IntoView {
+fn Switch(label: &'static str, note: &'static str, testid: &'static str, on: Signal<bool>, set: impl Fn(bool) + 'static) -> impl IntoView {
     view! {
         <label class="switch" data-testid=testid>
             <span class="switch-text">
@@ -1343,16 +1324,14 @@ fn Switch(
 fn Options(sv: Sv, ui: Ui) -> impl IntoView {
     let doc = web_sys::window().and_then(|w| w.document());
     let can_fill = doc.as_ref().is_some_and(|d| d.fullscreen_enabled());
-    let full_now = move || {
-        web_sys::window()
-            .and_then(|w| w.document())
-            .is_some_and(|d| d.fullscreen_element().is_some())
-    };
+    let full_now = move || web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.fullscreen_element().is_some());
     let full = RwSignal::new(full_now());
     let change = window_event_listener(ev::fullscreenchange, move |_| full.set(full_now()));
     on_cleanup(move || change.remove());
     let fill = move |on: bool| {
-        let Some(d) = web_sys::window().and_then(|w| w.document()) else { return };
+        let Some(d) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
         if on {
             if let Some(root) = d.document_element() {
                 let _ = root.request_fullscreen();

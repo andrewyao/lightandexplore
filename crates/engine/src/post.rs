@@ -134,13 +134,7 @@ impl Post {
             label: Some("bloom source"),
             entries: &[texture(0, true), sampler_entry(1)],
         });
-        let fullscreen = |label,
-                          module: &wgpu::ShaderModule,
-                          layout: &wgpu::BindGroupLayout,
-                          vs,
-                          fs,
-                          format,
-                          blend| {
+        let fullscreen = |label, module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, vs, fs, format, blend| {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[Some(layout)],
@@ -177,11 +171,7 @@ impl Post {
             &shader,
             &layout,
             "vs_post",
-            if output.is_srgb() {
-                "fs_post"
-            } else {
-                "fs_post_encode"
-            },
+            if output.is_srgb() { "fs_post" } else { "fs_post_encode" },
             output,
             None,
         );
@@ -190,27 +180,10 @@ impl Post {
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
         };
-        let bloom_pass = |label, fs, blend| {
-            fullscreen(
-                label,
-                &bloom,
-                &source_layout,
-                "vs_bloom",
-                fs,
-                HDR_FORMAT,
-                blend,
-            )
-        };
+        let bloom_pass = |label, fs, blend| fullscreen(label, &bloom, &source_layout, "vs_bloom", fs, HDR_FORMAT, blend);
         let down_first = bloom_pass("bloom down first", "fs_down_first", None);
         let down = bloom_pass("bloom down", "fs_down", None);
-        let up = bloom_pass(
-            "bloom up",
-            "fs_up",
-            Some(wgpu::BlendState {
-                color: add,
-                alpha: add,
-            }),
-        );
+        let up = bloom_pass("bloom up", "fs_up", Some(wgpu::BlendState { color: add, alpha: add }));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("bloom"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -240,14 +213,7 @@ impl Post {
     /// Readies a frame for an output of `size`: the targets, made anew
     /// when that changes, the bloom settings, the `grade`, and the clock
     /// its grain moves by.
-    pub(crate) fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        size: [u32; 2],
-        grade: &Grade,
-        seconds: f32,
-    ) {
+    pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2], grade: &Grade, seconds: f32) {
         self.fit(device, size);
         let Some(target) = &self.target else { return };
         let strength = if self.bloom && !target.bloom.is_empty() {
@@ -278,18 +244,14 @@ impl Post {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                 })
                 .create_view(&Default::default())
         };
         let hdr = texture("hdr", HDR_FORMAT, size);
         let overlay = texture("overlay", OVERLAY_FORMAT, size);
-        let bloom: Vec<_> = bloom_sizes(size)
-            .into_iter()
-            .map(|s| texture("bloom", HDR_FORMAT, s))
-            .collect();
+        let bloom: Vec<_> = bloom_sizes(size).into_iter().map(|s| texture("bloom", HDR_FORMAT, s)).collect();
         let source = |view: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("bloom source"),
@@ -351,12 +313,7 @@ impl Post {
         let Some(target) = &self.target else {
             return;
         };
-        let pass = |encoder: &mut wgpu::CommandEncoder,
-                    label,
-                    view,
-                    load,
-                    pipeline,
-                    group: &wgpu::BindGroup| {
+        let pass = |encoder: &mut wgpu::CommandEncoder, label, view, load, pipeline, group: &wgpu::BindGroup| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -385,14 +342,7 @@ impl Post {
             let Some(below) = target.sources.get(i + 2) else {
                 continue;
             };
-            pass(
-                encoder,
-                "bloom up",
-                level,
-                wgpu::LoadOp::Load,
-                &self.up,
-                below,
-            );
+            pass(encoder, "bloom up", level, wgpu::LoadOp::Load, &self.up, below);
         }
         pass(encoder, "post", out, clear, &self.pipeline, &target.group);
     }
@@ -406,14 +356,7 @@ mod tests {
     fn the_bloom_chain_halves_down_to_a_few_pixels_and_no_further() {
         assert_eq!(
             bloom_sizes([3840, 1988]),
-            [
-                [1920, 994],
-                [960, 497],
-                [480, 249],
-                [240, 125],
-                [120, 63],
-                [60, 32]
-            ]
+            [[1920, 994], [960, 497], [480, 249], [240, 125], [120, 63], [60, 32]]
         );
         assert_eq!(bloom_sizes([100, 40]), [[50, 20], [25, 10]]);
         assert!(bloom_sizes([10, 10]).is_empty());

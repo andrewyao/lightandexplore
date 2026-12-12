@@ -14,11 +14,9 @@ const LEARNED: &str = "lightandexplore.learned";
 /// current keys, in both storages. Run once at start, before anything reads.
 pub fn migrate() {
     let window = web_sys::window();
-    let storages = window.iter().flat_map(|w| {
-        [w.local_storage(), w.session_storage()]
-            .into_iter()
-            .filter_map(|s| s.ok().flatten())
-    });
+    let storages = window
+        .iter()
+        .flat_map(|w| [w.local_storage(), w.session_storage()].into_iter().filter_map(|s| s.ok().flatten()));
     for s in storages {
         let len = s.length().unwrap_or(0);
         let old: Vec<String> = (0..len)
@@ -85,10 +83,7 @@ pub fn set_music_on(on: bool) {
 /// The controls this browser has used, whose lessons no longer show.
 pub fn learned() -> Vec<client::ui::Lesson> {
     let raw = get(LEARNED).unwrap_or_default();
-    client::ui::Lesson::ALL
-        .into_iter()
-        .filter(|l| raw.split(',').any(|n| n == l.name()))
-        .collect()
+    client::ui::Lesson::ALL.into_iter().filter(|l| raw.split(',').any(|n| n == l.name())).collect()
 }
 
 pub fn set_learned(learned: &[client::ui::Lesson]) {
@@ -108,18 +103,12 @@ pub fn set_name(name: &str) {
 pub fn pick() -> (Class, bool) {
     let raw = get(CLASS).unwrap_or_default();
     let female = raw.ends_with(":f");
-    let class = Class::ALL
-        .into_iter()
-        .find(|c| raw.starts_with(c.name()))
-        .unwrap_or(Class::Fighter);
+    let class = Class::ALL.into_iter().find(|c| raw.starts_with(c.name())).unwrap_or(Class::Fighter);
     (class, female)
 }
 
 pub fn set_pick(class: Class, female: bool) {
-    put(
-        CLASS,
-        &format!("{}:{}", class.name(), if female { "f" } else { "m" }),
-    );
+    put(CLASS, &format!("{}:{}", class.name(), if female { "f" } else { "m" }));
 }
 
 fn hero_key(name: &str) -> String {

@@ -33,8 +33,7 @@ impl Offscreen {
     /// adapter that cannot render to an HDR target.
     pub fn with_hdr(size: [u32; 2], hdr: bool) -> Result<Offscreen, InitError> {
         let (device, queue, hdr) = pollster::block_on(async {
-            let instance =
-                wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
             let adapter = instance
                 .request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: wgpu::PowerPreference::HighPerformance,
@@ -125,17 +124,8 @@ impl Offscreen {
     pub fn render(&mut self, view: &View, scene: &SceneDraw<'_>) -> Vec<u8> {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let size = self.size();
-        self.renderer.render(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            Output {
-                view: &self.view,
-                size,
-            },
-            view,
-            scene,
-        );
+        self.renderer
+            .render(&self.device, &self.queue, &mut encoder, Output { view: &self.view, size }, view, scene);
         self.queue.submit([encoder.finish()]);
         self.read()
     }
@@ -143,8 +133,7 @@ impl Offscreen {
     fn read(&self) -> Vec<u8> {
         let [w, h] = self.size();
         let row = w * 4;
-        let padded =
-            row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
             size: u64::from(padded) * u64::from(h),
@@ -168,9 +157,7 @@ impl Offscreen {
         buffer.map_async(wgpu::MapMode::Read, .., |r| {
             r.expect("readback map failed");
         });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("device lost while waiting");
+        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("device lost while waiting");
         let mapped = buffer.get_mapped_range(..).expect("mapped above");
         let mut out = Vec::with_capacity((row * h) as usize);
         for y in 0..h as usize {
@@ -189,7 +176,5 @@ pub fn write_png(path: &Path, size: [u32; 2], rgba: &[u8]) -> std::io::Result<()
     let mut enc = png::Encoder::new(file, size[0], size[1]);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()
-        .and_then(|mut w| w.write_image_data(rgba))
-        .map_err(std::io::Error::other)
+    enc.write_header().and_then(|mut w| w.write_image_data(rgba)).map_err(std::io::Error::other)
 }

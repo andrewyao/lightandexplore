@@ -222,12 +222,7 @@ impl Species {
     pub fn is_guardian(self) -> bool {
         matches!(
             self,
-            Species::Guardian
-                | Species::GreatLeopard
-                | Species::BroodMother
-                | Species::LavaTitan
-                | Species::IceKnight
-                | Species::GreatCroc
+            Species::Guardian | Species::GreatLeopard | Species::BroodMother | Species::LavaTitan | Species::IceKnight | Species::GreatCroc
         )
     }
 

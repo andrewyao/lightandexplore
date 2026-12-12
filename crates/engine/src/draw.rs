@@ -419,25 +419,15 @@ mod tests {
     #[test]
     fn fog_hides_only_what_lies_wholly_past_its_end() {
         let eye = Vec3::new(0.0, 2.0, 0.0);
-        let at = |z: f32, size: Vec3, yaw: f32| {
-            Instance::new(Shape::Box, Vec3::new(0.0, 2.0, z), size, yaw, [1.0; 3])
-        };
-        let cut = |end: f32| FogCut {
-            eye,
-            end,
-            lean: 0.0,
-        };
+        let at = |z: f32, size: Vec3, yaw: f32| Instance::new(Shape::Box, Vec3::new(0.0, 2.0, z), size, yaw, [1.0; 3]);
+        let cut = |end: f32| FogCut { eye, end, lean: 0.0 };
         assert!(at(110.0, Vec3::ONE, 0.0).hidden_by_fog(&cut(100.0)));
         assert!(!at(50.0, Vec3::ONE, 0.0).hidden_by_fog(&cut(100.0)));
         // Centred past the end, its near face 95 off.
         let wall = at(110.0, Vec3::new(4.0, 4.0, 30.0), 0.0);
         assert!(!wall.hidden_by_fog(&cut(100.0)));
         // The same wall turned end on still reaches in.
-        let turned = at(
-            110.0,
-            Vec3::new(30.0, 4.0, 4.0),
-            std::f32::consts::FRAC_PI_2,
-        );
+        let turned = at(110.0, Vec3::new(30.0, 4.0, 4.0), std::f32::consts::FRAC_PI_2);
         assert!(!turned.hidden_by_fog(&cut(100.0)));
         // Lying along Z, its tip 99.6 off.
         let capsule = Instance {
@@ -461,9 +451,6 @@ mod tests {
         // of height, reaches back in.
         let tall = at(125.0, Vec3::new(1.0, 10.0, 1.0), 0.0);
         assert!(tall.hidden_by_fog(&cut(100.0)));
-        assert!(!tall.hidden_by_fog(&FogCut {
-            lean: 2.0,
-            ..cut(100.0)
-        }));
+        assert!(!tall.hidden_by_fog(&FogCut { lean: 2.0, ..cut(100.0) }));
     }
 }

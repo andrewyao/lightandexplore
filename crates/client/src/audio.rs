@@ -9,10 +9,7 @@ use std::collections::VecDeque;
 use client::music::{self, Conductor, Mood};
 use client::sound::{Cue, Tone, Wave};
 use wasm_bindgen::JsValue;
-use web_sys::{
-    AudioBuffer, AudioContext, AudioContextState, AudioNode, AudioScheduledSourceNode,
-    BiquadFilterType, GainNode, OscillatorType,
-};
+use web_sys::{AudioBuffer, AudioContext, AudioContextState, AudioNode, AudioScheduledSourceNode, BiquadFilterType, GainNode, OscillatorType};
 
 use crate::store;
 
@@ -70,18 +67,11 @@ impl Out {
         let sfx = bus(&ctx, level(sound, SFX), &master)?;
         let music = bus(&ctx, level(music, MUSIC), &master)?;
         let noise = noise(&ctx)?;
-        Ok(Out {
-            ctx,
-            sfx,
-            music,
-            noise,
-        })
+        Ok(Out { ctx, sfx, music, noise })
     }
 
     fn fade(&self, bus: &GainNode, to: f32) {
-        let _ = bus
-            .gain()
-            .set_target_at_time(to, self.ctx.current_time(), FADE_S);
+        let _ = bus.gain().set_target_at_time(to, self.ctx.current_time(), FADE_S);
     }
 
     fn play(&self, t: &Tone, start: f64, level: f32, to: &GainNode) -> Result<(), JsValue> {
@@ -174,9 +164,7 @@ impl Audio {
     /// still, so what is scheduled on it would all sound at once when it
     /// resumes.
     fn live(&self) -> Option<&Out> {
-        self.out
-            .as_ref()
-            .filter(|o| o.ctx.state() == AudioContextState::Running)
+        self.out.as_ref().filter(|o| o.ctx.state() == AudioContextState::Running)
     }
 
     pub fn sound_on(&self) -> bool {
@@ -224,9 +212,7 @@ impl Audio {
     /// tails.
     pub fn music(&mut self, mood: Mood) {
         self.mood = Some(mood);
-        let Some(o) = self.out.as_ref().filter(|o| {
-            self.music && o.ctx.state() == AudioContextState::Running
-        }) else {
+        let Some(o) = self.out.as_ref().filter(|o| self.music && o.ctx.state() == AudioContextState::Running) else {
             return;
         };
         let Some(due) = self.conductor.tick(mood, o.ctx.current_time(), LOOKAHEAD_S) else {

@@ -7,7 +7,7 @@ use game::errand::{Errand, ErrandView, HERD};
 use game::item::{Base, Grade, Item, ItemAt, Slot};
 use game::stats::{Class, Derived};
 use game::world::{ChunkKey, PropKind, TOWN_SAFE};
-use game::{ActorId, ActorState, Look, Sheet, ViewState, Vec2, flag};
+use game::{ActorId, ActorState, Look, Sheet, Vec2, ViewState, flag};
 
 /// How close a hero must stand to use or talk to something.
 pub const REACH: f32 = 3.2;
@@ -15,16 +15,8 @@ pub const REACH: f32 = 3.2;
 /// What F would do right now.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Interact {
-    Recruit {
-        id: ActorId,
-        label: String,
-        fee: u32,
-    },
-    Use {
-        chunk: ChunkKey,
-        prop: u16,
-        label: String,
-    },
+    Recruit { id: ActorId, label: String, fee: u32 },
+    Use { chunk: ChunkKey, prop: u16, label: String },
     Shop,
     Forge,
     Waystone,
@@ -58,12 +50,7 @@ pub fn interaction(view: &ViewState<'_>) -> Option<Interact> {
     for a in &view.others {
         let bot = a.flags & flag::BOT != 0 && a.flags & (flag::COMPANION | flag::WARD) == 0;
         if let (true, Look::Hero { class, .. }) = (bot && !a.downed(), a.look) {
-            let label = format!(
-                "{} the {} (lv {})",
-                game::world::hero_name(a.name),
-                class.name(),
-                a.level
-            );
+            let label = format!("{} the {} (lv {})", game::world::hero_name(a.name), class.name(), a.level);
             let fee = game::recruit_fee(a.level, me.level);
             offer(a.body.pos.distance(pos), Interact::Recruit { id: a.id, label, fee });
         }
@@ -156,12 +143,7 @@ pub fn objective(view: &ViewState<'_>) -> Option<String> {
     let (n, _, _) = next_town(view)?;
     let town = n + 1;
     let robe = view.sheet.is_some_and(|s| s.pack.items.iter().any(|i| i.base == Base::FlyingRobe));
-    let short_of_cliff = view
-        .map
-        .route
-        .valleys
-        .get(&usize::from(n))
-        .is_some_and(|v| v.place(me.body.pos).0 < v.rims().0);
+    let short_of_cliff = view.map.route.valleys.get(&usize::from(n)).is_some_and(|v| v.place(me.body.pos).0 < v.rims().0);
     Some(if short_of_cliff && !robe {
         format!("The road to town {town} runs off a cliff. Take a flying robe from the rack at its edge.")
     } else if view.map.gate_open(n) {
@@ -237,9 +219,10 @@ pub fn lesson(view: &ViewState<'_>, learned: &[Lesson]) -> Option<Lesson> {
         return None;
     }
     let low = view.vitals.is_some_and(|v| v.hp * 5 < v.max_hp * 2);
-    let beast_near = view.others.iter().any(|a| {
-        matches!(a.look, Look::Beast(_)) && !a.downed() && a.body.pos.distance(me.body.pos) <= FIGHT_NEAR
-    });
+    let beast_near = view
+        .others
+        .iter()
+        .any(|a| matches!(a.look, Look::Beast(_)) && !a.downed() && a.body.pos.distance(me.body.pos) <= FIGHT_NEAR);
     let due = |l: Lesson| match l {
         Lesson::Move => true,
         Lesson::Heal => low && sheet.pack.potions(game::item::Potion::Health) > 0,
@@ -277,10 +260,7 @@ pub fn recipe_label(b: Base) -> String {
 pub fn weapons(sheet: &game::Sheet) -> Vec<(ItemAt, Item)> {
     let worn = sheet.gear.get(Slot::MainHand).map(|i| (ItemAt::Worn(Slot::MainHand), i.clone()));
     let carried = sheet.pack.items.iter().enumerate().map(|(i, item)| (ItemAt::Pack(i as u8), item.clone()));
-    worn.into_iter()
-        .chain(carried)
-        .filter(|(_, item)| item.base.is_weapon())
-        .collect()
+    worn.into_iter().chain(carried).filter(|(_, item)| item.base.is_weapon()).collect()
 }
 
 /// What one more plus does to its own stats: "Attack 34 → 38".
@@ -391,20 +371,32 @@ pub fn minimap(view: &ViewState<'_>) -> Option<Minimap> {
         for s in &ch.sites {
             let p = to(s.pos);
             if inside(p) {
-                m.blips.push(Blip { x: p.0, y: p.1, kind: BlipKind::Site });
+                m.blips.push(Blip {
+                    x: p.0,
+                    y: p.1,
+                    kind: BlipKind::Site,
+                });
             }
         }
     }
     for t in view.towns {
         let p = to(*t);
         if inside(p) {
-            m.blips.push(Blip { x: p.0, y: p.1, kind: BlipKind::Town });
+            m.blips.push(Blip {
+                x: p.0,
+                y: p.1,
+                kind: BlipKind::Town,
+            });
         }
     }
     for l in view.loot {
         let p = to(l.pos);
         if inside(p) {
-            m.blips.push(Blip { x: p.0, y: p.1, kind: BlipKind::Loot });
+            m.blips.push(Blip {
+                x: p.0,
+                y: p.1,
+                kind: BlipKind::Loot,
+            });
         }
     }
     let party = view.party.map(|p| p.members.as_slice()).unwrap_or(&[]);
@@ -423,7 +415,11 @@ pub fn minimap(view: &ViewState<'_>) -> Option<Minimap> {
         }
         m.blips.push(Blip { x: p.0, y: p.1, kind });
     }
-    m.blips.push(Blip { x: 0.0, y: 0.0, kind: BlipKind::Me });
+    m.blips.push(Blip {
+        x: 0.0,
+        y: 0.0,
+        kind: BlipKind::Me,
+    });
     Some(m)
 }
 
@@ -462,7 +458,13 @@ pub fn floaters(view: &ViewState<'_>, events: &[game::Event], now_ms: f64) -> Ve
             game::Event::Skill { who, skill } if !mine(who) => (who, skill.name().into(), "skill"),
             _ => continue,
         };
-        out.push(Floater { actor, text, class, born_ms: now_ms, dx });
+        out.push(Floater {
+            actor,
+            text,
+            class,
+            born_ms: now_ms,
+            dx,
+        });
     }
     out
 }
@@ -506,9 +508,9 @@ pub fn banner(view: &ViewState<'_>, events: &[game::Event]) -> Option<Banner> {
 
 /// Whether this tick's events hurt you.
 pub fn hurt(view: &ViewState<'_>, events: &[game::Event]) -> bool {
-    events.iter().any(|e| {
-        matches!(*e, game::Event::Hit { target, .. } if view.me.is_some_and(|m| m.id == target))
-    })
+    events
+        .iter()
+        .any(|e| matches!(*e, game::Event::Hit { target, .. } if view.me.is_some_and(|m| m.id == target)))
 }
 
 /// The nearest guardian in view: its health in percent and its level.
@@ -565,10 +567,7 @@ impl SystemVoice {
         if let Some(sheet) = view.sheet {
             let now = specials(sheet);
             for item in self.held.as_deref().map_or_else(Vec::new, |before| found(before, &now)) {
-                self.say(
-                    "检测到特殊信物".into(),
-                    format!("Special item detected: {}, level {}", item.name(), item.level),
-                );
+                self.say("检测到特殊信物".into(), format!("Special item detected: {}, level {}", item.name(), item.level));
             }
             self.held = Some(now);
         }
@@ -707,12 +706,7 @@ mod tests {
     fn a_waystone_reaches_every_other_open_town() {
         let mut map = game::world::Map::new(1);
         map.slain.extend([1, 3]);
-        let towns = [
-            Vec2::new(0.0, 0.0),
-            Vec2::new(100.0, 0.0),
-            Vec2::new(200.0, 0.0),
-            Vec2::new(300.0, 0.0),
-        ];
+        let towns = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(200.0, 0.0), Vec2::new(300.0, 0.0)];
         let opened = BTreeSet::new();
         let at = |x: f32| {
             let view = ViewState {
@@ -790,14 +784,24 @@ mod tests {
     fn the_objective_follows_the_road_to_the_guardian_then_the_gate() {
         let s = sheet(0);
         let say = |x: f32, others: Vec<ActorState>, slain: bool| {
-            on_road(x, others, &s, None, |m| {
-                if slain {
-                    m.slain.insert(1);
-                }
-            }, objective)
+            on_road(
+                x,
+                others,
+                &s,
+                None,
+                |m| {
+                    if slain {
+                        m.slain.insert(1);
+                    }
+                },
+                objective,
+            )
         };
         let guardian = crate::sound::tests::beast(2, game::beast::Species::Guardian, 70.0);
-        assert_eq!(say(10.0, vec![], false).as_deref(), Some("Follow the road to town 2 and defeat the guardian at its gate."));
+        assert_eq!(
+            say(10.0, vec![], false).as_deref(),
+            Some("Follow the road to town 2 and defeat the guardian at its gate.")
+        );
         assert_eq!(say(60.0, vec![guardian], false).as_deref(), Some("Defeat the road guardian to open the gate."));
         assert_eq!(say(60.0, vec![], true).as_deref(), Some("Follow the road to town 2."));
     }
@@ -805,7 +809,15 @@ mod tests {
     #[test]
     fn the_objective_sends_you_for_a_robe_only_short_of_the_cliff_and_without_one() {
         let valley = |m: &mut game::world::Map| {
-            m.route.valleys.insert(1, game::world::Valley { center: Vec2::new(50.0, 0.0), ahead: Vec2::new(1.0, 0.0), from: -50.0, to: 50.0 });
+            m.route.valleys.insert(
+                1,
+                game::world::Valley {
+                    center: Vec2::new(50.0, 0.0),
+                    ahead: Vec2::new(1.0, 0.0),
+                    from: -50.0,
+                    to: 50.0,
+                },
+            );
         };
         let bare = sheet(0);
         let mut robed = sheet(0);
@@ -819,11 +831,13 @@ mod tests {
     #[test]
     fn lessons_show_one_at_a_time_until_learned() {
         let s = sheet(5);
-        let hurt = game::Vitals { hp: 30, max_hp: 100, ..Default::default() };
-        let wolf = crate::sound::tests::beast(2, game::beast::Species::Wolf, 10.0);
-        let show = |learned: &[Lesson], others: Vec<ActorState>, vitals| {
-            on_road(0.0, others, &s, vitals, |_| {}, |v| lesson(v, learned))
+        let hurt = game::Vitals {
+            hp: 30,
+            max_hp: 100,
+            ..Default::default()
         };
+        let wolf = crate::sound::tests::beast(2, game::beast::Species::Wolf, 10.0);
+        let show = |learned: &[Lesson], others: Vec<ActorState>, vitals| on_road(0.0, others, &s, vitals, |_| {}, |v| lesson(v, learned));
         assert_eq!(show(&[], vec![], None), Some(Lesson::Move));
         let moved = [Lesson::Move];
         assert_eq!(show(&moved, vec![wolf], Some(hurt)), Some(Lesson::Heal));

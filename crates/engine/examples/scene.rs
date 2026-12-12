@@ -18,17 +18,17 @@ const CLOSE_UP: [u32; 2] = [1920, 1200];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (flags, paths): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
-    let out = paths
-        .first()
-        .map_or_else(|| PathBuf::from("target/engine-scene.png"), PathBuf::from);
+    let out = paths.first().map_or_else(|| PathBuf::from("target/engine-scene.png"), PathBuf::from);
     let env = Environment {
-        grade: if flags.iter().any(|f| f == "--cinematic") { Grade::CINEMATIC } else { Grade::NONE },
+        grade: if flags.iter().any(|f| f == "--cinematic") {
+            Grade::CINEMATIC
+        } else {
+            Grade::NONE
+        },
         ..Environment::default()
     };
 
-    let block = |x, z, size: Vec3, color| {
-        Instance::new(Shape::Box, Vec3::new(x, size.y / 2.0, z), size, 0.0, color)
-    };
+    let block = |x, z, size: Vec3, color| Instance::new(Shape::Box, Vec3::new(x, size.y / 2.0, z), size, 0.0, color);
     let mut instances = vec![
         block(-6.5, -5.0, Vec3::new(4.0, 3.0, 3.0), [0.82, 0.72, 0.58]),
         block(5.5, -7.0, Vec3::new(3.0, 4.5, 3.0), [0.55, 0.6, 0.7]),
@@ -43,13 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             0.0,
             [0.45, 0.3, 0.18],
         ));
-        instances.push(Instance::new(
-            Shape::Sphere,
-            Vec3::new(x, 2.1, z),
-            Vec3::splat(1.8),
-            0.0,
-            [0.3, 0.55, 0.25],
-        ));
+        instances.push(Instance::new(Shape::Sphere, Vec3::new(x, 2.1, z), Vec3::splat(1.8), 0.0, [0.3, 0.55, 0.25]));
     }
     // The seeker stands facing the camera, one hider runs side-on, and one
     // walks away with the counter hiding its lower half.
@@ -102,7 +96,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             instances: &instances,
             models: &[],
             figures: &figures,
-            wedges: &wedges, veils: &[],
+            wedges: &wedges,
+            veils: &[],
             lights: &[],
             env,
             seconds: 0.0,
@@ -131,10 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..moving(0.6, 1.2)
         },
     ];
-    let rows = [
-        (Character::Man, [0.25, 0.45, 0.95], 0.0),
-        (Character::Woman, [0.9, 0.2, 0.18], -1.2),
-    ];
+    let rows = [(Character::Man, [0.25, 0.45, 0.95], 0.0), (Character::Woman, [0.9, 0.2, 0.18], -1.2)];
     let mut near = Offscreen::new(CLOSE_UP)?;
     let mut close = OrbitCamera::new(Vec3::new(0.0, 0.45, -0.6));
     close.yaw = PI;
@@ -162,7 +154,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     instances: &[],
                     models: &[],
                     figures: &lineup,
-                    wedges: &[], veils: &[],
+                    wedges: &[],
+                    veils: &[],
                     lights: &[],
                     env,
                     seconds: 0.0,
@@ -200,7 +193,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             instances: &[],
             models: &[],
             figures: &herd,
-            wedges: &[], veils: &[],
+            wedges: &[],
+            veils: &[],
             lights: &[],
             env,
             seconds: 0.0,
@@ -214,10 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// `out` with `-suffix` added to its name.
 fn beside(out: &Path, suffix: &str) -> PathBuf {
-    out.with_file_name(format!(
-        "{}-{suffix}.png",
-        out.file_stem().and_then(|s| s.to_str()).unwrap_or("scene")
-    ))
+    out.with_file_name(format!("{}-{suffix}.png", out.file_stem().and_then(|s| s.to_str()).unwrap_or("scene")))
 }
 
 fn moving(phase: f32, speed: f32) -> Pose {

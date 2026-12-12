@@ -2,10 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_6, PI};
 
-use engine::{
-    Environment, Grade, Instance, Material, Model, Offscreen, OrbitCamera, Placed, SceneDraw,
-    Shape, Terrain, Veil, View, Wedge,
-};
+use engine::{Environment, Grade, Instance, Material, Model, Offscreen, OrbitCamera, Placed, SceneDraw, Shape, Terrain, Veil, View, Wedge};
 use glam::Vec3;
 
 const SIZE: [u32; 2] = [160, 120];
@@ -91,7 +88,12 @@ fn a_veil_tints_what_lies_behind_it_from_either_side_without_hiding_it() {
         let ground = Vec3::new(0.0, 0.0, 2.0 * side);
         let [r, g, _] = pixel(&with, &view, ground);
         let [r0, g0, _] = pixel(&without, &view, ground);
-        assert!(r > r0 && g > 0 && g < g0 + 1, "grass tinted red, still showing: {:?} from {:?}", [r, g], [r0, g0]);
+        assert!(
+            r > r0 && g > 0 && g < g0 + 1,
+            "grass tinted red, still showing: {:?} from {:?}",
+            [r, g],
+            [r0, g0]
+        );
         let aside = Vec3::new(4.0, 0.0, 2.0 * side);
         assert_eq!(pixel(&with, &view, aside), pixel(&without, &view, aside));
     }
@@ -106,13 +108,7 @@ fn a_tall_box_shades_the_ground_away_from_the_sun_and_only_there() {
     cam.pitch = 1.2;
     cam.distance = 9.0;
     let view = cam.view(off.aspect());
-    let tower = Instance::new(
-        Shape::Box,
-        Vec3::new(0.0, 1.5, 0.0),
-        Vec3::new(1.0, 3.0, 1.0),
-        0.0,
-        RED,
-    );
+    let tower = Instance::new(Shape::Box, Vec3::new(0.0, 1.5, 0.0), Vec3::new(1.0, 3.0, 1.0), 0.0, RED);
     // The default sun is (0.45, 1, 0.3): the tower's shadow falls toward
     // -x, -z, reaching (-1.35, 0, -0.9) from its top.
     let shaded = Vec3::new(-0.9, 0.0, -0.6);
@@ -124,10 +120,7 @@ fn a_tall_box_shades_the_ground_away_from_the_sun_and_only_there() {
     let dark = pixel(&with, &view, shaded);
     let bare = pixel(&without, &view, shaded);
     let sum = |c: [u8; 3]| c.iter().map(|&v| u32::from(v)).sum::<u32>();
-    assert!(
-        sum(dark) * 10 < sum(bare) * 8,
-        "the shadow darkens the ground: {dark:?} vs {bare:?}"
-    );
+    assert!(sum(dark) * 10 < sum(bare) * 8, "the shadow darkens the ground: {dark:?} vs {bare:?}");
     assert_eq!(pixel(&with, &view, sunlit), pixel(&without, &view, sunlit));
 }
 
@@ -140,13 +133,7 @@ fn a_brick_wall_varies_across_its_face_where_a_plain_one_does_not() {
     // Near enough that a mortar joint spans about a pixel.
     cam.distance = 1.2;
     let view = cam.view(off.aspect());
-    let wall = Instance::new(
-        Shape::Box,
-        Vec3::new(0.0, 1.0, 0.0),
-        Vec3::new(3.0, 2.0, 0.2),
-        0.0,
-        [0.6, 0.3, 0.2],
-    );
+    let wall = Instance::new(Shape::Box, Vec3::new(0.0, 1.0, 0.0), Vec3::new(3.0, 2.0, 0.2), 0.0, [0.6, 0.3, 0.2]);
     // A band across the middle of the face the camera sees.
     let spread = |rgba: &[u8]| {
         let lum: Vec<f32> = (0..40)
@@ -161,12 +148,7 @@ fn a_brick_wall_varies_across_its_face_where_a_plain_one_does_not() {
     };
 
     let plain = spread(&render(&mut off, &view, &[wall], &[]));
-    let brick = spread(&render(
-        &mut off,
-        &view,
-        &[wall.with_material(Material::Brick)],
-        &[],
-    ));
+    let brick = spread(&render(&mut off, &view, &[wall.with_material(Material::Brick)], &[]));
     assert!(plain < 2.0, "a plain face is flat: {plain}");
     assert!(brick > 10.0, "bricks and mortar vary: {brick}");
 }
@@ -196,7 +178,8 @@ fn a_figure_wears_its_colour_keeps_its_skin_and_shades_the_ground_behind_it() {
                 instances: &[],
                 models: &[],
                 figures,
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: &[],
                 env: Environment::default(),
                 seconds: 0.0,
@@ -206,54 +189,31 @@ fn a_figure_wears_its_colour_keeps_its_skin_and_shades_the_ground_behind_it() {
     let with = draw(&mut off, &[figure]);
     let without = draw(&mut off, &[]);
     let [r, g, b] = pixel(&with, &view, Vec3::new(0.0, 0.5, 0.0));
-    assert!(
-        b > 100 && b > r + 40 && b > g + 30,
-        "blue shorts: {:?}",
-        [r, g, b]
-    );
+    assert!(b > 100 && b > r + 40 && b > g + 30, "blue shorts: {:?}", [r, g, b]);
     let [r, g, b] = pixel(&with, &view, Vec3::new(0.0, 0.72, 0.0));
     assert!(r > b + 30 && r > g, "a bare chest: {:?}", [r, g, b]);
     // The default sun is (0.45, 1, 0.3): the body's shadow falls toward -x, -z.
     let shaded = Vec3::new(-0.27, 0.0, -0.18);
     let sum = |c: [u8; 3]| c.iter().map(|&v| u32::from(v)).sum::<u32>();
     let (dark, bare) = (pixel(&with, &view, shaded), pixel(&without, &view, shaded));
-    assert!(
-        sum(dark) * 10 < sum(bare) * 9,
-        "shadowed: {dark:?} vs {bare:?}"
-    );
+    assert!(sum(dark) * 10 < sum(bare) * 9, "shadowed: {dark:?} vs {bare:?}");
 }
 
 #[test]
 fn what_lies_wholly_past_the_fog_is_left_out_and_what_reaches_in_is_drawn() {
     let mut off = Offscreen::new(SIZE).unwrap();
-    let view = View::look(
-        Vec3::new(0.0, 2.0, 0.0),
-        Vec3::new(0.0, 12.0, 100.0),
-        off.aspect(),
-    );
+    let view = View::look(Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, 12.0, 100.0), off.aspect());
     let end = Environment::default().fog_end();
     let empty = render(&mut off, &view, &[], &[]);
     let tower = |center: Vec3, size: Vec3| Instance::new(Shape::Box, center, size, 0.0, RED);
     // Wholly past the fog's end, so nothing of it is drawn.
-    let past = tower(
-        Vec3::new(0.0, 20.0, end + 40.0),
-        Vec3::new(10.0, 40.0, 10.0),
-    );
-    assert!(
-        render(&mut off, &view, &[past], &[]) == empty,
-        "drawn past the fog"
-    );
+    let past = tower(Vec3::new(0.0, 20.0, end + 40.0), Vec3::new(10.0, 40.0, 10.0));
+    assert!(render(&mut off, &view, &[past], &[]) == empty, "drawn past the fog");
     // Centred past the end, but its near face is inside the fog.
     let near_face = Vec3::new(0.0, 10.0, end - 15.0);
-    let deep = tower(
-        Vec3::new(0.0, 20.0, end + 40.0),
-        Vec3::new(10.0, 40.0, 110.0),
-    );
+    let deep = tower(Vec3::new(0.0, 20.0, end + 40.0), Vec3::new(10.0, 40.0, 110.0));
     let drawn = render(&mut off, &view, &[deep], &[]);
-    assert_ne!(
-        pixel(&drawn, &view, near_face),
-        pixel(&empty, &view, near_face)
-    );
+    assert_ne!(pixel(&drawn, &view, near_face), pixel(&empty, &view, near_face));
 }
 
 #[test]
@@ -288,7 +248,8 @@ fn figures_wholly_past_the_fog_are_left_out() {
                 instances: &[],
                 models: &[],
                 figures,
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: &[],
                 env: Environment::default(),
                 seconds: 0.0,
@@ -296,55 +257,30 @@ fn figures_wholly_past_the_fog_are_left_out() {
         )
     };
     let empty = draw(&mut off, &[]);
-    assert!(
-        draw(&mut off, &crowd(end + FIGURE_REACH - 0.5)) != empty,
-        "a crowd reaching into the fog shows"
-    );
-    assert!(
-        draw(&mut off, &crowd(end + FIGURE_REACH + 0.5)) == empty,
-        "a crowd past the fog is left out"
-    );
+    assert!(draw(&mut off, &crowd(end + FIGURE_REACH - 0.5)) != empty, "a crowd reaching into the fog shows");
+    assert!(draw(&mut off, &crowd(end + FIGURE_REACH + 0.5)) == empty, "a crowd past the fog is left out");
 }
 
 #[test]
 fn a_face_deep_in_the_fog_is_the_sky_behind_it_so_leaving_it_out_shows_no_pop() {
     let mut off = Offscreen::new(SIZE).unwrap();
-    let view = View::look(
-        Vec3::new(0.0, 2.0, 0.0),
-        Vec3::new(0.0, 12.0, 100.0),
-        off.aspect(),
-    );
+    let view = View::look(Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, 12.0, 100.0), off.aspect());
     let end = Environment::default().fog_end();
     let empty = render(&mut off, &view, &[], &[]);
     // Its foot is inside the fog, so it is drawn; high on its face, the fog
     // is total and the sky behind is well above the horizon.
-    let tower = Instance::new(
-        Shape::Box,
-        Vec3::new(0.0, 30.0, end + 4.0),
-        Vec3::new(10.0, 60.0, 10.0),
-        0.0,
-        RED,
-    );
+    let tower = Instance::new(Shape::Box, Vec3::new(0.0, 30.0, end + 4.0), Vec3::new(10.0, 60.0, 10.0), 0.0, RED);
     let drawn = render(&mut off, &view, &[tower], &[]);
     let high = Vec3::new(0.0, 50.0, end - 1.0);
     let [a, b] = [pixel(&drawn, &view, high), pixel(&empty, &view, high)];
-    let off_by = a
-        .iter()
-        .zip(b)
-        .map(|(x, y)| x.abs_diff(y))
-        .max()
-        .unwrap_or(0);
+    let off_by = a.iter().zip(b).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0);
     assert!(off_by <= 3, "fogged face {a:?} vs sky {b:?}");
 }
 
 #[test]
 fn a_tower_past_the_fog_still_throws_its_shadow_back_into_view() {
     let mut off = Offscreen::new(SIZE).unwrap();
-    let view = View::look(
-        Vec3::new(0.0, 8.0, 0.0),
-        Vec3::new(0.0, 0.0, 60.0),
-        off.aspect(),
-    );
+    let view = View::look(Vec3::new(0.0, 8.0, 0.0), Vec3::new(0.0, 0.0, 60.0), off.aspect());
     // A low sun beyond the tower: its shadow stretches twice its height
     // back toward the eye.
     let env = Environment {
@@ -352,13 +288,7 @@ fn a_tower_past_the_fog_still_throws_its_shadow_back_into_view() {
         ..Environment::default()
     };
     let end = env.fog_end();
-    let tower = Instance::new(
-        Shape::Box,
-        Vec3::new(0.0, 20.0, end + 42.0),
-        Vec3::new(6.0, 40.0, 6.0),
-        0.0,
-        RED,
-    );
+    let tower = Instance::new(Shape::Box, Vec3::new(0.0, 20.0, end + 42.0), Vec3::new(6.0, 40.0, 6.0), 0.0, RED);
     let draw = |off: &mut Offscreen, instances: &[Instance]| {
         off.render(
             &view,
@@ -366,7 +296,8 @@ fn a_tower_past_the_fog_still_throws_its_shadow_back_into_view() {
                 instances,
                 models: &[],
                 figures: &[],
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: &[],
                 env,
                 seconds: 0.0,
@@ -377,10 +308,7 @@ fn a_tower_past_the_fog_still_throws_its_shadow_back_into_view() {
     let drawn = draw(&mut off, &[tower]);
     let ground = Vec3::new(0.0, 0.0, 60.0);
     let [lit, shaded] = [pixel(&empty, &view, ground), pixel(&drawn, &view, ground)];
-    assert!(
-        shaded.iter().zip(lit).all(|(s, l)| s < &l),
-        "its shadow on the ground: {shaded:?} vs {lit:?}"
-    );
+    assert!(shaded.iter().zip(lit).all(|(s, l)| s < &l), "its shadow on the ground: {shaded:?} vs {lit:?}");
 }
 
 #[test]
@@ -393,13 +321,7 @@ fn the_hdr_target_and_the_direct_fallback_draw_the_same_scene() {
     cam.pitch = 0.6;
     cam.distance = 9.0;
     let view = cam.view(hdr.aspect());
-    let tower = Instance::new(
-        Shape::Box,
-        Vec3::new(0.0, 1.5, 0.0),
-        Vec3::new(1.0, 3.0, 1.0),
-        0.0,
-        BLUE,
-    );
+    let tower = Instance::new(Shape::Box, Vec3::new(0.0, 1.5, 0.0), Vec3::new(1.0, 3.0, 1.0), 0.0, BLUE);
     let wedge = Wedge {
         center: Vec3::new(0.0, 0.0, 1.0),
         yaw: 0.0,
@@ -410,11 +332,7 @@ fn the_hdr_target_and_the_direct_fallback_draw_the_same_scene() {
     let a = render(&mut hdr, &view, &[tower], &[wedge]);
     let b = render(&mut direct, &view, &[tower], &[wedge]);
 
-    let diffs: Vec<u32> = a
-        .iter()
-        .zip(&b)
-        .map(|(&x, &y)| u32::from(x.abs_diff(y)))
-        .collect();
+    let diffs: Vec<u32> = a.iter().zip(&b).map(|(&x, &y)| u32::from(x.abs_diff(y))).collect();
     let mean = diffs.iter().sum::<u32>() as f32 / diffs.len() as f32;
     let worst = diffs.iter().max().copied().unwrap_or(0);
     // Only the post pass's dither tells them apart: a level either way.
@@ -432,14 +350,7 @@ fn bloom_spreads_a_glow_onto_what_is_around_it_and_not_far() {
     cam.pitch = 1.2;
     cam.distance = 9.0;
     let view = cam.view(off.aspect());
-    let lamp = Instance::new(
-        Shape::Box,
-        Vec3::new(0.0, 0.5, 0.0),
-        Vec3::new(1.0, 1.0, 1.0),
-        0.0,
-        [1.0, 0.1, 0.05],
-    )
-    .with_material(Material::Glow);
+    let lamp = Instance::new(Shape::Box, Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, 1.0, 1.0), 0.0, [1.0, 0.1, 0.05]).with_material(Material::Glow);
     // Ground a tenth of a metre off the lamp's side.
     let beside = Vec3::new(-0.6, 0.0, 0.0);
     let far = Vec3::new(3.5, 0.0, -2.5);
@@ -466,11 +377,7 @@ fn a_shadow_lands_a_hundred_metres_out_on_a_large_map() {
     let mut off = Offscreen::new(SIZE).unwrap();
     off.set_bloom(false);
     // High up, looking at ground 100 m out.
-    let view = View::look(
-        Vec3::new(0.0, 30.0, 0.0),
-        Vec3::new(0.0, 0.0, 100.0),
-        off.aspect(),
-    );
+    let view = View::look(Vec3::new(0.0, 30.0, 0.0), Vec3::new(0.0, 0.0, 100.0), off.aspect());
     // A high sun from the side: a low one would stretch the maps' reach
     // along its light. Late fog leaves the ground out there in view.
     let env = Environment {
@@ -479,13 +386,7 @@ fn a_shadow_lands_a_hundred_metres_out_on_a_large_map() {
         ..Environment::default()
     };
     // Its shadow falls 10 m toward -x, across the ground straight ahead.
-    let tower = Instance::new(
-        Shape::Box,
-        Vec3::new(8.0, 15.0, 100.0),
-        Vec3::new(4.0, 30.0, 8.0),
-        0.0,
-        RED,
-    );
+    let tower = Instance::new(Shape::Box, Vec3::new(8.0, 15.0, 100.0), Vec3::new(4.0, 30.0, 8.0), 0.0, RED);
     let draw = |off: &mut Offscreen, instances: &[Instance]| {
         off.render(
             &view,
@@ -493,7 +394,8 @@ fn a_shadow_lands_a_hundred_metres_out_on_a_large_map() {
                 instances,
                 models: &[],
                 figures: &[],
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: &[],
                 env,
                 seconds: 0.0,
@@ -505,10 +407,7 @@ fn a_shadow_lands_a_hundred_metres_out_on_a_large_map() {
     let ground = Vec3::new(0.0, 0.0, 100.0);
     let [lit, shaded] = [pixel(&empty, &view, ground), pixel(&drawn, &view, ground)];
     let sum = |c: [u8; 3]| c.iter().map(|&v| u32::from(v)).sum::<u32>();
-    assert!(
-        sum(shaded) + 30 < sum(lit),
-        "its shadow on the ground: {shaded:?} vs {lit:?}"
-    );
+    assert!(sum(shaded) + 30 < sum(lit), "its shadow on the ground: {shaded:?} vs {lit:?}");
 }
 
 #[test]
@@ -520,13 +419,7 @@ fn a_grade_recolours_the_scene_alike_through_either_target() {
     cam.pitch = 0.9;
     cam.distance = 7.0;
     let view = cam.view(hdr.aspect());
-    let block = Instance::new(
-        Shape::Box,
-        Vec3::new(0.0, 0.75, 0.0),
-        Vec3::splat(1.5),
-        0.0,
-        RED,
-    );
+    let block = Instance::new(Shape::Box, Vec3::new(0.0, 0.75, 0.0), Vec3::splat(1.5), 0.0, RED);
     let draw = |off: &mut Offscreen, grade: Grade| {
         off.render(
             &view,
@@ -534,7 +427,8 @@ fn a_grade_recolours_the_scene_alike_through_either_target() {
                 instances: &[block],
                 models: &[],
                 figures: &[],
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: &[],
                 env: Environment {
                     grade,
@@ -550,11 +444,7 @@ fn a_grade_recolours_the_scene_alike_through_either_target() {
     };
     let face = Vec3::new(0.0, 1.5, 0.0);
     let [r, g, b] = pixel(&draw(&mut hdr, grey), &view, face);
-    assert!(
-        r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2,
-        "grey: {:?}",
-        [r, g, b]
-    );
+    assert!(r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2, "grey: {:?}", [r, g, b]);
 
     let warm = Grade {
         gain: [1.2, 1.0, 0.8],
@@ -565,12 +455,7 @@ fn a_grade_recolours_the_scene_alike_through_either_target() {
     };
     let a = draw(&mut hdr, warm);
     let b = draw(&mut direct, warm);
-    let worst = a
-        .iter()
-        .zip(&b)
-        .map(|(&x, &y)| x.abs_diff(y))
-        .max()
-        .unwrap_or(0);
+    let worst = a.iter().zip(&b).map(|(&x, &y)| x.abs_diff(y)).max().unwrap_or(0);
     assert!(worst <= 2, "the targets differ by {worst}");
     let plain = draw(&mut hdr, Grade::NONE);
     let ground = Vec3::new(2.5, 0.0, 2.5);
@@ -619,7 +504,8 @@ fn ground_seen_between_a_trees_leaves_is_sunlit_from_where_the_sun_is() {
                 instances: &[],
                 models,
                 figures: &[],
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: &[],
                 env,
                 seconds: 0.0,
@@ -664,11 +550,7 @@ fn ridge() -> Terrain {
     for _z in -1..=side as i32 {
         for x in -1..=side as i32 {
             let x = origin.x + x as f32;
-            heights.push(if x < 0.0 {
-                (16.0 + 4.0 * x).max(1.0)
-            } else {
-                (16.0 - 1.6 * x).max(1.0)
-            });
+            heights.push(if x < 0.0 { (16.0 + 4.0 * x).max(1.0) } else { (16.0 - 1.6 * x).max(1.0) });
         }
     }
     Terrain {
@@ -714,10 +596,7 @@ fn a_ridge_is_lit_on_the_side_toward_the_sun_and_shadows_the_land_behind_it() {
     // face's foot.
     let behind = Vec3::new(-5.5, 1.0, 0.0);
     let (dark, lit) = (pixel(&with, &view, behind), pixel(&bare, &view, behind));
-    assert!(
-        lum(dark) * 10 < lum(lit) * 8,
-        "the ridge shades the land west of it: {dark:?} vs {lit:?}"
-    );
+    assert!(lum(dark) * 10 < lum(lit) * 8, "the ridge shades the land west of it: {dark:?} vs {lit:?}");
     // Past the shadow's end, and away east, the land is lit alike.
     for open in [Vec3::new(-9.5, 1.0, 0.0), Vec3::new(14.0, 1.0, 0.0)] {
         assert_eq!(pixel(&with, &view, open), pixel(&bare, &view, open), "{open}");
@@ -754,7 +633,8 @@ fn a_packed_body_is_drawn_once_loaded_and_freed_when_dropped() {
                 instances: &[],
                 models: &[],
                 figures,
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: &[],
                 env: Environment::default(),
                 seconds: 0.0,
@@ -842,14 +722,16 @@ fn fallen_leaves_strew_the_land_only_where_it_has_them() {
     cam.pitch = 1.5;
     cam.distance = 2.0;
     let view = cam.view(off.aspect());
-    let leafy = |rgba: &[u8]| {
-        rgba.chunks_exact(4)
-            .filter(|c| u16::from(c[0]) > u16::from(c[1]) + 12 && c[0] > c[2])
-            .count()
-    };
+    let leafy = |rgba: &[u8]| rgba.chunks_exact(4).filter(|c| u16::from(c[0]) > u16::from(c[1]) + 12 && c[0] > c[2]).count();
     off.set_terrain(1, &meadow(Vec::new()));
     let bare = leafy(&render(&mut off, &view, &[], &[]));
-    off.set_terrain(1, &Terrain { litter: 1.0, ..meadow(Vec::new()) });
+    off.set_terrain(
+        1,
+        &Terrain {
+            litter: 1.0,
+            ..meadow(Vec::new())
+        },
+    );
     let rgba = render(&mut off, &view, &[], &[]);
     if let Some(dir) = std::env::var_os("LIGHTSEEK_DUMP") {
         engine::write_png(&std::path::Path::new(&dir).join("litter.png"), SIZE, &rgba).unwrap();
@@ -886,7 +768,8 @@ fn the_wind_sways_grass_by_its_tips_and_leaves_its_roots_still() {
                 instances: &[],
                 models: &[clump],
                 figures: &[],
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: &[],
                 env,
                 seconds,

@@ -104,7 +104,9 @@ impl Room {
         let Some(u) = self.humans.get_mut(&id).and_then(|h| h.undo.take()) else {
             return self.note(id, "Nothing to undo.");
         };
-        let Some(a) = self.actors.get_mut(&id) else { return };
+        let Some(a) = self.actors.get_mut(&id) else {
+            return;
+        };
         let current = a.hero().is_some_and(|h| u.after.matches(h));
         // A drink whose health already went to blows stays drunk.
         if !current || (u.hp > 0 && a.hp <= u.hp) || a.blood < u.blood {
@@ -113,12 +115,7 @@ impl Room {
         a.hp -= u.hp;
         a.blood -= u.blood;
         if let Some(h) = a.hero_mut() {
-            let Kit {
-                gear,
-                pack,
-                base,
-                points,
-            } = u.before;
+            let Kit { gear, pack, base, points } = u.before;
             h.gear = gear;
             h.pack = pack;
             h.base = base;

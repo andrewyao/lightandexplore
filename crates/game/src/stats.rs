@@ -249,9 +249,7 @@ pub fn derive(class: Class, level: u8, base: Attributes, gear: &Equipment) -> De
             flat[affix.stat as usize] += i32::from(affix.value);
         }
     }
-    let add = |v: u16, s: Stat| -> u16 {
-        (i32::from(v) + flat[s as usize]).clamp(0, i32::from(u16::MAX)) as u16
-    };
+    let add = |v: u16, s: Stat| -> u16 { (i32::from(v) + flat[s as usize]).clamp(0, i32::from(u16::MAX)) as u16 };
     a.str = add(a.str, Stat::Strength);
     a.dex = add(a.dex, Stat::Dexterity);
     a.vit = add(a.vit, Stat::Vitality);
@@ -260,11 +258,7 @@ pub fn derive(class: Class, level: u8, base: Attributes, gear: &Equipment) -> De
     let weapon = gear.weapon_kind();
     let ranged = weapon.is_some_and(|w| w.ranged());
     // Melee hits with strength, ranged with dexterity; the other helps a little.
-    let (main, side) = if ranged {
-        (a.dex, a.str)
-    } else {
-        (a.str, a.dex)
-    };
+    let (main, side) = if ranged { (a.dex, a.str) } else { (a.str, a.dex) };
     // Each class's passive.
     match class {
         Class::Fighter => {
@@ -278,8 +272,7 @@ pub fn derive(class: Class, level: u8, base: Attributes, gear: &Equipment) -> De
     let pos = |s: Stat| flat[s as usize].max(0) as u32;
     let pct = |s: Stat| flat[s as usize] as f32;
     let resonance = 1.0 + pct(Stat::Resonance) / 100.0;
-    let attack =
-        (2 * u32::from(main) + u32::from(side) / 2 + lvl * 2 + pos(Stat::Attack)) as f32 * resonance;
+    let attack = (2 * u32::from(main) + u32::from(side) / 2 + lvl * 2 + pos(Stat::Attack)) as f32 * resonance;
     let defense = (u32::from(a.vit) / 2 + lvl + pos(Stat::Defense)) as f32 * resonance;
     Derived {
         attrs: a,
@@ -338,9 +331,6 @@ mod tests {
     fn the_attribute_budget_counts_growth_and_points() {
         assert_eq!(attribute_budget(Class::Healer, 1), Class::Healer.base().sum());
         let two = attribute_budget(Class::Healer, 2);
-        assert_eq!(
-            two,
-            Class::Healer.base().sum() + Class::Healer.growth().sum() + 5
-        );
+        assert_eq!(two, Class::Healer.base().sum() + Class::Healer.growth().sum() + 5);
     }
 }

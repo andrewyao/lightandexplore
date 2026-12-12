@@ -175,10 +175,7 @@ impl Model {
 
     /// Where it stands in `Model::ALL`.
     pub(crate) fn index(self) -> usize {
-        Model::ALL
-            .iter()
-            .position(|&m| m == self)
-            .expect("`Model::ALL` lists every model")
+        Model::ALL.iter().position(|&m| m == self).expect("`Model::ALL` lists every model")
     }
 
     fn mesh(self) -> &'static Mesh {
@@ -344,9 +341,7 @@ impl Library {
     /// `more`'s models after these, over the same texture array.
     fn append(&mut self, more: Library) -> Result<(), BadAsset> {
         let side = self.layers.first().map(|l| l.size);
-        if more.layers.iter().any(|l| Some(l.size) != side)
-            || self.layers.len() + more.layers.len() > MAX_LAYERS
-        {
+        if more.layers.iter().any(|l| Some(l.size) != side) || self.layers.len() + more.layers.len() > MAX_LAYERS {
             return Err(BadAsset::Texture);
         }
         let layers = u8::try_from(self.layers.len()).map_err(|_| BadAsset::Texture)?;
@@ -357,10 +352,7 @@ impl Library {
             v
         }));
         self.indices.extend(more.indices.into_iter().map(|i| i + vertices));
-        self.models.extend(more.models.into_iter().map(|m| Mesh {
-            first: m.first + indices,
-            ..m
-        }));
+        self.models.extend(more.models.into_iter().map(|m| Mesh { first: m.first + indices, ..m }));
         self.layers.extend(more.layers);
         Ok(())
     }
@@ -389,10 +381,7 @@ impl Library {
             layers.push(image);
         }
         // A layer is a cutout if any of it is clear.
-        let cutouts: Vec<bool> = layers
-            .iter()
-            .map(|l| l.pixels.chunks_exact(4).any(|t| t[3] < 128))
-            .collect();
+        let cutouts: Vec<bool> = layers.iter().map(|l| l.pixels.chunks_exact(4).any(|t| t[3] < 128)).collect();
         let found = usize::from(r.u8()?);
         if found != models {
             return Err(BadAsset::Characters(found));
@@ -420,11 +409,7 @@ impl Library {
                 let normal = r.array::<4>()?.map(|b| b as i8);
                 let uv = [r.f32()?, r.f32()?];
                 let extra = r.array::<4>()?;
-                if usize::from(extra[0]) >= count
-                    || extra[2] > Material::Stone as u8
-                    || !p.is_finite()
-                    || !uv.iter().all(|c| c.is_finite())
-                {
+                if usize::from(extra[0]) >= count || extra[2] > Material::Stone as u8 || !p.is_finite() || !uv.iter().all(|c| c.is_finite()) {
                     return Err(BadAsset::Vertex(base + v));
                 }
                 height = height.max(p.y);
@@ -458,11 +443,7 @@ impl Library {
                 count: u32::try_from(k).map_err(|_| BadAsset::Index(first))?,
                 height,
                 reach,
-                crown: if leaves.0.x <= leaves.1.x {
-                    leaves
-                } else {
-                    whole
-                },
+                crown: if leaves.0.x <= leaves.1.x { leaves } else { whole },
                 bounds: whole,
             });
         }
@@ -511,10 +492,20 @@ mod tests {
             for n in 0..TreeKind::VARIANTS {
                 let (near, far) = (Model::tree(s, n), Model::tree(s, n).far());
                 assert_eq!(far, Model::FarTree(s, n));
-                assert!((far.height() - near.height()).abs() < 1.0, "{far:?} stands {} to {}", far.height(), near.height());
+                assert!(
+                    (far.height() - near.height()).abs() < 1.0,
+                    "{far:?} stands {} to {}",
+                    far.height(),
+                    near.height()
+                );
                 let (a, b) = (near.bounds(), far.bounds());
                 assert!(a.0.distance(b.0) < 1.5 && a.1.distance(b.1) < 1.5, "{far:?} fills {b:?}, {near:?} {a:?}");
-                assert!(far.mesh().count * 3 < near.mesh().count, "{far:?}: {} of {}", far.mesh().count, near.mesh().count);
+                assert!(
+                    far.mesh().count * 3 < near.mesh().count,
+                    "{far:?}: {} of {}",
+                    far.mesh().count,
+                    near.mesh().count
+                );
             }
         }
     }

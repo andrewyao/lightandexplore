@@ -32,7 +32,9 @@ pub fn loot_parts(kind: LootKind) -> Vec<Instance> {
 /// is good, a beam to spot it by from afar.
 pub fn lying(kind: LootKind, place: Mat4, out: &mut Vec<Instance>, marks: &mut Vec<Wedge>) {
     out.extend(placed(place * Mat4::from_scale(Vec3::splat(LARGER)), loot_parts(kind)));
-    let LootKind::Item(_, grade) = kind else { return };
+    let LootKind::Item(_, grade) = kind else {
+        return;
+    };
     let [r, g, b] = grade_color(grade);
     let floor = place.transform_point3(Vec3::ZERO);
     marks.push(Wedge {
@@ -149,8 +151,23 @@ fn cap() -> Vec<Instance> {
     let cloth = [0.5, 0.36, 0.22];
     vec![
         shape(Shape::Sphere, Vec3::Y * 0.02, Vec3::new(0.24, 0.22, 0.24), 0.0, cloth, Material::Fabric),
-        shape(Shape::Torus, Vec3::Y * 0.03, Vec3::new(0.25, 0.25, 0.25), 0.0, [0.36, 0.24, 0.14], Material::Fabric),
-        part(Shape::Cylinder, Vec3::new(0.1, 0.02, 0.0), Vec3::X, Vec3::Y, Vec3::new(0.14, 0.014, 0.2), [0.36, 0.24, 0.14], Material::Fabric),
+        shape(
+            Shape::Torus,
+            Vec3::Y * 0.03,
+            Vec3::new(0.25, 0.25, 0.25),
+            0.0,
+            [0.36, 0.24, 0.14],
+            Material::Fabric,
+        ),
+        part(
+            Shape::Cylinder,
+            Vec3::new(0.1, 0.02, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            Vec3::new(0.14, 0.014, 0.2),
+            [0.36, 0.24, 0.14],
+            Material::Fabric,
+        ),
         shape(Shape::Sphere, Vec3::Y * 0.135, Vec3::splat(0.03), 0.0, [0.36, 0.24, 0.14], Material::Fabric),
     ]
 }
@@ -161,9 +178,25 @@ fn helm() -> Vec<Instance> {
         shape(Shape::Sphere, Vec3::Y * 0.04, Vec3::new(0.28, 0.3, 0.28), 0.0, STEEL, Material::Metal),
         along(Vec3::ZERO, Vec3::Y * 0.05, 0.285, IRON, Material::Metal),
         shape(Shape::Torus, Vec3::Y * 0.05, Vec3::new(0.3, 0.2, 0.3), 0.0, BRASS, Material::Metal),
-        part(Shape::Torus, Vec3::Y * 0.06, Vec3::X, Vec3::Z, Vec3::new(0.29, 0.12, 0.29), BRASS, Material::Metal),
+        part(
+            Shape::Torus,
+            Vec3::Y * 0.06,
+            Vec3::X,
+            Vec3::Z,
+            Vec3::new(0.29, 0.12, 0.29),
+            BRASS,
+            Material::Metal,
+        ),
         block(Vec3::new(0.14, 0.03, 0.0), Vec3::new(0.02, 0.07, 0.035), IRON, Material::Metal),
-        part(Shape::Cone, Vec3::Y * 0.22, Vec3::X, Vec3::Y, Vec3::new(0.035, 0.05, 0.035), BRASS, Material::Metal),
+        part(
+            Shape::Cone,
+            Vec3::Y * 0.22,
+            Vec3::X,
+            Vec3::Y,
+            Vec3::new(0.035, 0.05, 0.035),
+            BRASS,
+            Material::Metal,
+        ),
     ]
 }
 
@@ -171,15 +204,43 @@ fn helm() -> Vec<Instance> {
 /// at +X. A sash or, for leather, buckled straps across.
 fn tunic(cloth: [f32; 3], trim: [f32; 3], buckled: bool) -> Vec<Instance> {
     let (long, wide, thick) = (0.36, 0.34, 0.03);
-    let mut parts = vec![shape(Shape::Cylinder, Vec3::new(-0.13, 3.0 * thick + 0.002, 0.0), Vec3::new(0.07, 0.004, 0.13), 0.0, [0.08, 0.06, 0.05], Material::Plain)];
+    let mut parts = vec![shape(
+        Shape::Cylinder,
+        Vec3::new(-0.13, 3.0 * thick + 0.002, 0.0),
+        Vec3::new(0.07, 0.004, 0.13),
+        0.0,
+        [0.08, 0.06, 0.05],
+        Material::Plain,
+    )];
     for layer in 0..3 {
         let y = thick * (layer as f32 + 0.5);
         let shrink = layer as f32 * 0.015;
         let end = long / 2.0 - shrink;
-        parts.push(block(Vec3::new(-shrink, y, 0.0), Vec3::new(long - shrink * 2.0, thick, wide - shrink), cloth, Material::Fabric));
-        parts.push(part(Shape::Capsule, Vec3::new(end - shrink, y, 0.0), Vec3::Y, Vec3::Z, Vec3::new(thick, (wide - shrink) / 2.0 - thick / 2.0, thick), cloth, Material::Fabric));
+        parts.push(block(
+            Vec3::new(-shrink, y, 0.0),
+            Vec3::new(long - shrink * 2.0, thick, wide - shrink),
+            cloth,
+            Material::Fabric,
+        ));
+        parts.push(part(
+            Shape::Capsule,
+            Vec3::new(end - shrink, y, 0.0),
+            Vec3::Y,
+            Vec3::Z,
+            Vec3::new(thick, (wide - shrink) / 2.0 - thick / 2.0, thick),
+            cloth,
+            Material::Fabric,
+        ));
     }
-    parts.push(part(Shape::Torus, Vec3::new(-0.13, 3.0 * thick, 0.0), Vec3::X, Vec3::Y, Vec3::new(0.09, 0.15, 0.15), trim, Material::Fabric));
+    parts.push(part(
+        Shape::Torus,
+        Vec3::new(-0.13, 3.0 * thick, 0.0),
+        Vec3::X,
+        Vec3::Y,
+        Vec3::new(0.09, 0.15, 0.15),
+        trim,
+        Material::Fabric,
+    ));
     let top = 3.0 * thick;
     if buckled {
         for x in [-0.02, 0.1] {
@@ -200,16 +261,40 @@ fn cuirass() -> Vec<Instance> {
     let mut parts = vec![
         shape(Shape::Sphere, Vec3::Y * 0.01, Vec3::new(0.36, 0.2, 0.34), 0.0, steel, Material::Metal),
         block(Vec3::new(0.0, 0.105, 0.0), Vec3::new(0.26, 0.02, 0.018), GROOVE, Material::Metal),
-        part(Shape::Torus, Vec3::new(-0.16, 0.06, 0.0), Vec3::X, Vec3::Y, Vec3::new(0.09, 0.2, 0.15), BRASS, Material::Metal),
+        part(
+            Shape::Torus,
+            Vec3::new(-0.16, 0.06, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            Vec3::new(0.09, 0.2, 0.15),
+            BRASS,
+            Material::Metal,
+        ),
     ];
     for side in [-1.0, 1.0] {
         let at = Vec3::new(-0.12, 0.02, side * 0.2);
         parts.push(shape(Shape::Sphere, at, Vec3::new(0.15, 0.08, 0.12), 0.0, steel, Material::Metal));
-        parts.push(part(Shape::Ring, at + Vec3::Y * 0.01, Vec3::X, Vec3::Y, Vec3::new(0.15, 0.4, 0.12), BRASS, Material::Metal));
+        parts.push(part(
+            Shape::Ring,
+            at + Vec3::Y * 0.01,
+            Vec3::X,
+            Vec3::Y,
+            Vec3::new(0.15, 0.4, 0.12),
+            BRASS,
+            Material::Metal,
+        ));
     }
     for (k, x) in [0.18, 0.22, 0.26].into_iter().enumerate() {
         let wide = 0.3 - k as f32 * 0.03;
-        parts.push(part(Shape::Box, Vec3::new(x, 0.03 - k as f32 * 0.008, 0.0), Vec3::new(0.97, -0.24, 0.0), Vec3::new(0.24, 0.97, 0.0), Vec3::new(0.05, 0.014, wide), steel, Material::Metal));
+        parts.push(part(
+            Shape::Box,
+            Vec3::new(x, 0.03 - k as f32 * 0.008, 0.0),
+            Vec3::new(0.97, -0.24, 0.0),
+            Vec3::new(0.24, 0.97, 0.0),
+            Vec3::new(0.05, 0.014, wide),
+            steel,
+            Material::Metal,
+        ));
     }
     parts
 }
@@ -217,19 +302,53 @@ fn cuirass() -> Vec<Instance> {
 /// A glove lying palm down, fingers along +X, thumb to +Z; plated over
 /// the knuckles if `armoured`.
 fn glove(hand: f32, color: [f32; 3], m: Material, armoured: bool) -> Vec<Instance> {
-    let finger = |z: f32, long: f32| part(Shape::Capsule, Vec3::new(0.075 + long / 2.0, 0.018, z), Vec3::Y, Vec3::X, Vec3::new(0.026, long / 2.0, 0.026), color, m);
+    let finger = |z: f32, long: f32| {
+        part(
+            Shape::Capsule,
+            Vec3::new(0.075 + long / 2.0, 0.018, z),
+            Vec3::Y,
+            Vec3::X,
+            Vec3::new(0.026, long / 2.0, 0.026),
+            color,
+            m,
+        )
+    };
     let mut parts = vec![
         block(Vec3::Y * 0.02, Vec3::new(0.11, 0.04, 0.1), color, m),
-        part(Shape::Cylinder, Vec3::new(-0.09, 0.03, 0.0), Vec3::Y, Vec3::X, Vec3::new(0.06, 0.08, 0.12), color, m),
+        part(
+            Shape::Cylinder,
+            Vec3::new(-0.09, 0.03, 0.0),
+            Vec3::Y,
+            Vec3::X,
+            Vec3::new(0.06, 0.08, 0.12),
+            color,
+            m,
+        ),
         finger(-0.036, 0.07),
         finger(-0.012, 0.085),
         finger(0.012, 0.08),
         finger(0.036, 0.065),
-        part(Shape::Capsule, Vec3::new(0.03, 0.018, hand * 0.07), Vec3::Y, Vec3::new(0.6, 0.0, hand * 0.8), Vec3::new(0.028, 0.03, 0.028), color, m),
+        part(
+            Shape::Capsule,
+            Vec3::new(0.03, 0.018, hand * 0.07),
+            Vec3::Y,
+            Vec3::new(0.6, 0.0, hand * 0.8),
+            Vec3::new(0.028, 0.03, 0.028),
+            color,
+            m,
+        ),
     ];
     if armoured {
         parts.push(block(Vec3::new(0.055, 0.045, 0.0), Vec3::new(0.03, 0.015, 0.1), IRON, Material::Metal));
-        parts.push(part(Shape::Cone, Vec3::new(-0.11, 0.035, 0.0), Vec3::Y, -Vec3::X, Vec3::new(0.08, 0.06, 0.14), color, m));
+        parts.push(part(
+            Shape::Cone,
+            Vec3::new(-0.11, 0.035, 0.0),
+            Vec3::Y,
+            -Vec3::X,
+            Vec3::new(0.08, 0.06, 0.14),
+            color,
+            m,
+        ));
     }
     parts
 }
@@ -243,7 +362,15 @@ fn pick() -> Vec<Instance> {
         along(Vec3::new(-0.02, 0.015, 0.0), Vec3::new(0.11, 0.015, 0.0), 0.034, LEATHER, Material::Fabric),
         block(tip, Vec3::new(0.04, 0.03, 0.05), IRON, Material::Metal),
         rod(tip, tip + Vec3::new(-0.03, 0.0, -0.09), [0.016, 0.022], STEEL, Material::Metal),
-        part(Shape::Cone, tip + Vec3::new(-0.06, 0.0, -0.13), Vec3::Y, Vec3::new(-0.6, 0.0, -0.8), Vec3::new(0.016, 0.07, 0.022), STEEL, Material::Metal),
+        part(
+            Shape::Cone,
+            tip + Vec3::new(-0.06, 0.0, -0.13),
+            Vec3::Y,
+            Vec3::new(-0.6, 0.0, -0.8),
+            Vec3::new(0.016, 0.07, 0.022),
+            STEEL,
+            Material::Metal,
+        ),
         block(tip + Vec3::Z * 0.045, Vec3::new(0.05, 0.016, 0.04), STEEL, Material::Metal),
     ]
 }
@@ -253,12 +380,35 @@ fn boot(color: [f32; 3], m: Material, armoured: bool) -> Vec<Instance> {
     let mut parts = vec![
         along(Vec3::new(-0.03, 0.03, 0.0), Vec3::new(-0.03, 0.24, 0.0), 0.1, color, m),
         shape(Shape::Torus, Vec3::new(-0.03, 0.24, 0.0), Vec3::new(0.11, 0.15, 0.11), 0.0, color, m),
-        part(Shape::Capsule, Vec3::new(0.03, 0.045, 0.0), Vec3::Y, Vec3::X, Vec3::new(0.085, 0.06, 0.09), color, m),
+        part(
+            Shape::Capsule,
+            Vec3::new(0.03, 0.045, 0.0),
+            Vec3::Y,
+            Vec3::X,
+            Vec3::new(0.085, 0.06, 0.09),
+            color,
+            m,
+        ),
         block(Vec3::new(0.02, 0.008, 0.0), Vec3::new(0.21, 0.016, 0.09), [0.15, 0.1, 0.07], Material::Fabric),
     ];
     if armoured {
-        parts.push(part(Shape::Cylinder, Vec3::new(0.0, 0.15, 0.0), Vec3::Y, Vec3::Z, Vec3::new(0.06, 0.2, 0.15), IRON, Material::Metal));
-        parts.push(shape(Shape::Sphere, Vec3::new(0.0, 0.25, 0.0), Vec3::new(0.06, 0.07, 0.08), 0.0, STEEL, Material::Metal));
+        parts.push(part(
+            Shape::Cylinder,
+            Vec3::new(0.0, 0.15, 0.0),
+            Vec3::Y,
+            Vec3::Z,
+            Vec3::new(0.06, 0.2, 0.15),
+            IRON,
+            Material::Metal,
+        ));
+        parts.push(shape(
+            Shape::Sphere,
+            Vec3::new(0.0, 0.25, 0.0),
+            Vec3::new(0.06, 0.07, 0.08),
+            0.0,
+            STEEL,
+            Material::Metal,
+        ));
     }
     parts
 }
@@ -280,7 +430,15 @@ pub(super) fn fire_wheel(spin: f32, flicker: f32) -> Vec<Instance> {
     let mut parts = vec![
         part(Shape::Ring, hub, Vec3::X, Vec3::Z, round(1.0) + Vec3::Y * 0.3, GOLD, Material::Metal),
         part(Shape::Ring, hub, Vec3::X, Vec3::Z, round(0.84) + Vec3::Y * 0.2, GOLD, Material::Metal),
-        part(Shape::Cylinder, hub, Vec3::X, Vec3::Z, round(0.84) * Vec3::new(1.0, 0.15, 1.0), WHEEL_RED, Material::Metal),
+        part(
+            Shape::Cylinder,
+            hub,
+            Vec3::X,
+            Vec3::Z,
+            round(0.84) * Vec3::new(1.0, 0.15, 1.0),
+            WHEEL_RED,
+            Material::Metal,
+        ),
         part(Shape::Cylinder, hub, Vec3::X, Vec3::Z, Vec3::new(0.06, 0.05, 0.06), GOLD, Material::Metal),
     ];
     for k in 0..4 {
@@ -297,7 +455,15 @@ pub(super) fn fire_wheel(spin: f32, flicker: f32) -> Vec<Instance> {
         let up = (Vec3::new(a.cos(), a.sin(), 0.0) + Vec3::new(-0.9, 0.8 + 0.15 * sway, 0.0)).normalize();
         let lean = up.cross(Vec3::Z);
         let tongue = |grow: f32, width: f32, color| {
-            part(Shape::Cone, base + up * (tall * grow / 2.0), lean, up, Vec3::new(width, tall * grow, width * 0.6), color, Material::Glow)
+            part(
+                Shape::Cone,
+                base + up * (tall * grow / 2.0),
+                lean,
+                up,
+                Vec3::new(width, tall * grow, width * 0.6),
+                color,
+                Material::Glow,
+            )
         };
         parts.push(tongue(1.0, 0.05, FLAME));
         parts.push(tongue(0.55, 0.026, FLAME_CORE));
@@ -310,16 +476,46 @@ fn ring(stone: [f32; 3]) -> Vec<Instance> {
     vec![
         shape(Shape::Torus, Vec3::Y * 0.04, Vec3::new(0.2, 0.27, 0.2), 0.0, GOLD, Material::Metal),
         along(Vec3::new(0.08, 0.03, 0.0), Vec3::new(0.08, 0.085, 0.0), 0.06, GOLD, Material::Metal),
-        shape(Shape::Sphere, Vec3::new(0.08, 0.09, 0.0), Vec3::new(0.06, 0.045, 0.06), 0.0, stone, Material::Glow),
+        shape(
+            Shape::Sphere,
+            Vec3::new(0.08, 0.09, 0.0),
+            Vec3::new(0.06, 0.045, 0.06),
+            0.0,
+            stone,
+            Material::Glow,
+        ),
     ]
 }
 
 /// A pendant on a loop of chain, its stone in the grade's colour.
 fn amulet(stone: [f32; 3]) -> Vec<Instance> {
     let mut parts = vec![
-        part(Shape::Cylinder, Vec3::new(0.15, 0.008, 0.0), Vec3::X, Vec3::Y, Vec3::new(0.11, 0.016, 0.09), GOLD, Material::Metal),
-        part(Shape::Ring, Vec3::new(0.15, 0.012, 0.0), Vec3::X, Vec3::Y, Vec3::new(0.115, 0.5, 0.095), BRASS, Material::Metal),
-        shape(Shape::Sphere, Vec3::new(0.15, 0.02, 0.0), Vec3::new(0.05, 0.03, 0.045), 0.0, stone, Material::Glow),
+        part(
+            Shape::Cylinder,
+            Vec3::new(0.15, 0.008, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            Vec3::new(0.11, 0.016, 0.09),
+            GOLD,
+            Material::Metal,
+        ),
+        part(
+            Shape::Ring,
+            Vec3::new(0.15, 0.012, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            Vec3::new(0.115, 0.5, 0.095),
+            BRASS,
+            Material::Metal,
+        ),
+        shape(
+            Shape::Sphere,
+            Vec3::new(0.15, 0.02, 0.0),
+            Vec3::new(0.05, 0.03, 0.045),
+            0.0,
+            stone,
+            Material::Glow,
+        ),
     ];
     let links = 22;
     for k in 0..links {
@@ -350,8 +546,24 @@ fn coin(at: Vec3, up: Vec3) -> [Instance; 3] {
     let side = up.any_orthonormal_vector();
     [
         part(Shape::Cylinder, at, side, up, Vec3::new(COIN, COIN_THICK, COIN), GOLD, Material::Metal),
-        part(Shape::Ring, at, side, up, Vec3::new(COIN * 1.02, COIN_THICK / 0.07, COIN * 1.02), BRASS, Material::Metal),
-        part(Shape::Cylinder, at + up * COIN_THICK / 2.0, side, up, Vec3::new(COIN * 0.55, 0.006, COIN * 0.55), [0.85, 0.58, 0.2], Material::Metal),
+        part(
+            Shape::Ring,
+            at,
+            side,
+            up,
+            Vec3::new(COIN * 1.02, COIN_THICK / 0.07, COIN * 1.02),
+            BRASS,
+            Material::Metal,
+        ),
+        part(
+            Shape::Cylinder,
+            at + up * COIN_THICK / 2.0,
+            side,
+            up,
+            Vec3::new(COIN * 0.55, 0.006, COIN * 0.55),
+            [0.85, 0.58, 0.2],
+            Material::Metal,
+        ),
     ]
 }
 
@@ -391,7 +603,14 @@ fn bottle(liquid: [f32; 3]) -> Vec<Instance> {
         shape(Shape::Torus, Vec3::Y * 0.33, Vec3::new(0.08, 0.12, 0.08), 0.0, GLASS, Material::Plain),
         along(Vec3::Y * 0.31, Vec3::Y * 0.37, 0.05, [0.62, 0.45, 0.28], Material::Wood),
         along(Vec3::Y * 0.36, Vec3::Y * 0.39, 0.058, [0.62, 0.45, 0.28], Material::Wood),
-        shape(Shape::Sphere, Vec3::new(0.045, 0.2, 0.05), Vec3::new(0.02, 0.045, 0.02), 0.6, [1.0, 1.0, 1.0], Material::Glow),
+        shape(
+            Shape::Sphere,
+            Vec3::new(0.045, 0.2, 0.05),
+            Vec3::new(0.02, 0.045, 0.02),
+            0.6,
+            [1.0, 1.0, 1.0],
+            Material::Glow,
+        ),
     ]
 }
 
@@ -399,11 +618,34 @@ fn bottle(liquid: [f32; 3]) -> Vec<Instance> {
 fn bone() -> Vec<Instance> {
     let c = ore_color(Stuff::Bone);
     let r = 0.04;
-    let mut parts = vec![part(Shape::Capsule, Vec3::Y * r, Vec3::Y, Vec3::X, Vec3::new(0.06, 0.19, 0.06), c, Material::Plain)];
+    let mut parts = vec![part(
+        Shape::Capsule,
+        Vec3::Y * r,
+        Vec3::Y,
+        Vec3::X,
+        Vec3::new(0.06, 0.19, 0.06),
+        c,
+        Material::Plain,
+    )];
     for end in [-1.0, 1.0] {
-        parts.push(part(Shape::Cone, Vec3::new(end * 0.17, r, 0.0), Vec3::Y, -Vec3::X * end, Vec3::new(0.09, 0.1, 0.075), c, Material::Plain));
+        parts.push(part(
+            Shape::Cone,
+            Vec3::new(end * 0.17, r, 0.0),
+            Vec3::Y,
+            -Vec3::X * end,
+            Vec3::new(0.09, 0.1, 0.075),
+            c,
+            Material::Plain,
+        ));
         for side in [-1.0, 1.0] {
-            parts.push(shape(Shape::Sphere, Vec3::new(end * 0.225, r, side * 0.03), Vec3::new(0.075, 2.0 * r, 0.07), 0.0, c, Material::Plain));
+            parts.push(shape(
+                Shape::Sphere,
+                Vec3::new(end * 0.225, r, side * 0.03),
+                Vec3::new(0.075, 2.0 * r, 0.07),
+                0.0,
+                c,
+                Material::Plain,
+            ));
         }
     }
     parts
@@ -415,14 +657,54 @@ fn pelt() -> Vec<Instance> {
     let fur = [0.46, 0.37, 0.29];
     let dark = [0.3, 0.22, 0.15];
     let skin = [0.88, 0.78, 0.62];
-    let flat = |at: Vec3, run: Vec3, long: f32, wide: f32, color| part(Shape::Capsule, at, Vec3::Y, run.normalize(), Vec3::new(0.025, long / 2.0, wide), color, Material::Fabric);
+    let flat = |at: Vec3, run: Vec3, long: f32, wide: f32, color| {
+        part(
+            Shape::Capsule,
+            at,
+            Vec3::Y,
+            run.normalize(),
+            Vec3::new(0.025, long / 2.0, wide),
+            color,
+            Material::Fabric,
+        )
+    };
     let mut parts = vec![
         shape(Shape::Blob, Vec3::Y * 0.025, Vec3::new(0.5, 0.05, 0.36), 0.0, fur, Material::Fabric),
-        shape(Shape::Blob, Vec3::new(-0.08, 0.05, 0.0), Vec3::new(0.26, 0.03, 0.34), 0.0, skin, Material::Fabric),
-        shape(Shape::Blob, Vec3::new(-0.05, 0.07, 0.0), Vec3::new(0.26, 0.05, 0.34), 0.08, fur, Material::Fabric),
+        shape(
+            Shape::Blob,
+            Vec3::new(-0.08, 0.05, 0.0),
+            Vec3::new(0.26, 0.03, 0.34),
+            0.0,
+            skin,
+            Material::Fabric,
+        ),
+        shape(
+            Shape::Blob,
+            Vec3::new(-0.05, 0.07, 0.0),
+            Vec3::new(0.26, 0.05, 0.34),
+            0.08,
+            fur,
+            Material::Fabric,
+        ),
         shape(Shape::Blob, Vec3::new(0.3, 0.025, 0.0), Vec3::new(0.14, 0.05, 0.12), 0.0, fur, Material::Fabric),
-        part(Shape::Cone, Vec3::new(0.32, 0.05, -0.05), Vec3::X, Vec3::Y, Vec3::new(0.04, 0.05, 0.02), dark, Material::Fabric),
-        part(Shape::Cone, Vec3::new(0.32, 0.05, 0.05), Vec3::X, Vec3::Y, Vec3::new(0.04, 0.05, 0.02), dark, Material::Fabric),
+        part(
+            Shape::Cone,
+            Vec3::new(0.32, 0.05, -0.05),
+            Vec3::X,
+            Vec3::Y,
+            Vec3::new(0.04, 0.05, 0.02),
+            dark,
+            Material::Fabric,
+        ),
+        part(
+            Shape::Cone,
+            Vec3::new(0.32, 0.05, 0.05),
+            Vec3::X,
+            Vec3::Y,
+            Vec3::new(0.04, 0.05, 0.02),
+            dark,
+            Material::Fabric,
+        ),
         flat(Vec3::new(-0.3, 0.012, 0.0), Vec3::X, 0.14, 0.04, dark),
     ];
     for (x, z) in [(-0.17, -0.2), (-0.17, 0.2), (0.17, -0.2), (0.17, 0.2)] {
@@ -446,7 +728,15 @@ fn logs() -> Vec<Instance> {
         }
     }
     for x in [-0.12, 0.12] {
-        parts.push(part(Shape::Ring, Vec3::new(x, w * 0.85, 0.0), Vec3::Y, Vec3::X, Vec3::new(0.25, 0.3, 0.24), twine, Material::Fabric));
+        parts.push(part(
+            Shape::Ring,
+            Vec3::new(x, w * 0.85, 0.0),
+            Vec3::Y,
+            Vec3::X,
+            Vec3::new(0.25, 0.3, 0.24),
+            twine,
+            Material::Fabric,
+        ));
     }
     parts
 }
@@ -457,7 +747,14 @@ fn ore(metal: [f32; 3]) -> Vec<Instance> {
     let (c, half) = (Vec3::Y * 0.1, Vec3::new(0.19, 0.13, 0.16));
     let mut parts = vec![
         shape(Shape::Blob, c, half * 2.0, 0.3, rock, Material::Stone),
-        shape(Shape::Blob, Vec3::new(0.12, 0.13, -0.06), Vec3::new(0.2, 0.18, 0.18), 2.0, rock, Material::Stone),
+        shape(
+            Shape::Blob,
+            Vec3::new(0.12, 0.13, -0.06),
+            Vec3::new(0.2, 0.18, 0.18),
+            2.0,
+            rock,
+            Material::Stone,
+        ),
         shape(Shape::Blob, Vec3::new(0.19, 0.045, 0.1), Vec3::new(0.15, 0.1, 0.13), 1.1, rock, Material::Stone),
     ];
     // Out from the rock's centre to where the metal shows: two veins, then
@@ -488,7 +785,14 @@ fn ore(metal: [f32; 3]) -> Vec<Instance> {
 /// A cluster of crystal points growing from a shard of dark rock.
 fn crystals() -> Vec<Instance> {
     let c = ore_color(Stuff::DarkCrystal);
-    let mut parts = vec![shape(Shape::Blob, Vec3::Y * 0.03, Vec3::new(0.26, 0.08, 0.22), 0.0, [0.2, 0.18, 0.22], Material::Stone)];
+    let mut parts = vec![shape(
+        Shape::Blob,
+        Vec3::Y * 0.03,
+        Vec3::new(0.26, 0.08, 0.22),
+        0.0,
+        [0.2, 0.18, 0.22],
+        Material::Stone,
+    )];
     for (lean, long, wide, at) in [
         (Vec3::new(0.0, 1.0, 0.0), 0.36, 0.085, Vec3::ZERO),
         (Vec3::new(0.5, 1.0, 0.2), 0.24, 0.07, Vec3::new(0.05, 0.0, 0.02)),
@@ -500,10 +804,33 @@ fn crystals() -> Vec<Instance> {
         let side = up.any_orthonormal_vector();
         let body = long * 0.7;
         let foot = at + Vec3::Y * 0.02;
-        parts.push(part(Shape::Cylinder, foot + up * body / 2.0, side, up, Vec3::new(wide, body, wide), c, Material::Metal));
-        parts.push(part(Shape::Cone, foot + up * (body + (long - body) / 2.0), side, up, Vec3::new(wide, long - body, wide), c, Material::Metal));
+        parts.push(part(
+            Shape::Cylinder,
+            foot + up * body / 2.0,
+            side,
+            up,
+            Vec3::new(wide, body, wide),
+            c,
+            Material::Metal,
+        ));
+        parts.push(part(
+            Shape::Cone,
+            foot + up * (body + (long - body) / 2.0),
+            side,
+            up,
+            Vec3::new(wide, long - body, wide),
+            c,
+            Material::Metal,
+        ));
     }
-    parts.push(shape(Shape::Sphere, Vec3::Y * 0.1, Vec3::new(0.05, 0.14, 0.05), 0.0, [0.8, 0.55, 1.0], Material::Glow));
+    parts.push(shape(
+        Shape::Sphere,
+        Vec3::Y * 0.1,
+        Vec3::new(0.05, 0.14, 0.05),
+        0.0,
+        [0.8, 0.55, 1.0],
+        Material::Glow,
+    ));
     parts
 }
 

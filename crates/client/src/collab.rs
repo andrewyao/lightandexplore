@@ -33,9 +33,7 @@ pub fn url(room: &str) -> String {
 
 /// `<this page's directory>rooms`: the room list, beside the page as `ws/` is.
 pub fn rooms_url() -> String {
-    let path = web_sys::window()
-        .and_then(|w| w.location().pathname().ok())
-        .unwrap_or_default();
+    let path = web_sys::window().and_then(|w| w.location().pathname().ok()).unwrap_or_default();
     format!("{}rooms", dir(&path))
 }
 
@@ -79,12 +77,7 @@ pub struct Socket {
 impl Socket {
     /// Opens a socket. `frame` gets every binary message; `opened` and
     /// `closed` fire once each.
-    pub fn open(
-        url: &str,
-        opened: Rc<dyn Fn()>,
-        frame: Rc<dyn Fn(Vec<u8>)>,
-        closed: Rc<dyn Fn()>,
-    ) -> Option<Socket> {
+    pub fn open(url: &str, opened: Rc<dyn Fn()>, frame: Rc<dyn Fn(Vec<u8>)>, closed: Rc<dyn Fn()>) -> Option<Socket> {
         let ws = WebSocket::new(url).ok()?;
         ws.set_binary_type(BinaryType::Arraybuffer);
         let on_open = Closure::<dyn FnMut()>::new(move || opened());

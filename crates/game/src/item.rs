@@ -148,6 +148,10 @@ pub enum ShotLook {
     /// A railgun's slug.
     Slug,
     Rocket,
+    /// Fire falling on a lava cave.
+    Fireball,
+    /// Ice falling on an ice cave.
+    Hailstone,
 }
 
 impl Base {
@@ -269,11 +273,7 @@ impl Base {
             Base::Staff => class == Class::Healer,
             Base::Bow | Base::MachineGun => class == Class::Archer,
             Base::Gun => matches!(class, Class::Archer | Class::Mechanic),
-            Base::Wrench
-            | Base::FlameThrower
-            | Base::ArcGun
-            | Base::Railgun
-            | Base::RocketLauncher => class == Class::Mechanic,
+            Base::Wrench | Base::FlameThrower | Base::ArcGun | Base::Railgun | Base::RocketLauncher => class == Class::Mechanic,
             _ => true,
         }
     }
@@ -347,11 +347,7 @@ impl Base {
 
     /// What the forge needs to make it.
     pub fn recipe(self) -> Recipe {
-        let r = |bulk, extra, mechanic_only| Recipe {
-            bulk,
-            extra,
-            mechanic_only,
-        };
+        let r = |bulk, extra, mechanic_only| Recipe { bulk, extra, mechanic_only };
         match self {
             Base::Railgun => r(12, &[(Material::DarkCrystal, 4), (Material::ColdCopper, 6)], true),
             Base::RocketLauncher => r(12, &[(Material::BlackIron, 4), (Material::RedCopper, 6)], true),
@@ -377,10 +373,7 @@ pub struct Recipe {
 impl Recipe {
     /// Everything forging it from `chosen` takes.
     pub fn cost(&self, chosen: Material) -> Cost {
-        Cost::new(
-            std::iter::once((chosen, self.bulk)).chain(self.extra.iter().copied()),
-            0,
-        )
+        Cost::new(std::iter::once((chosen, self.bulk)).chain(self.extra.iter().copied()), 0)
     }
 }
 
@@ -398,27 +391,17 @@ impl Cost {
         for (m, n) in materials {
             *out.entry(m).or_insert(0u16) += n;
         }
-        Cost {
-            materials: out,
-            gold,
-        }
+        Cost { materials: out, gold }
     }
 
     /// The first material `pack` lacks enough of, else none.
     pub fn short(&self, pack: &Pack) -> Option<(Material, u16)> {
-        self.materials
-            .iter()
-            .find(|(m, n)| pack.material(**m) < **n)
-            .map(|(m, n)| (*m, *n))
+        self.materials.iter().find(|(m, n)| pack.material(**m) < **n).map(|(m, n)| (*m, *n))
     }
 
     /// Each material as "4 Dark Crystal 玄晶", then the gold.
     pub fn lines(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .materials
-            .iter()
-            .map(|(m, n)| format!("{n} {}", m.name()))
-            .collect();
+        let mut out: Vec<String> = self.materials.iter().map(|(m, n)| format!("{n} {}", m.name())).collect();
         if self.gold > 0 {
             out.push(format!("{} gold", self.gold));
         }
@@ -446,14 +429,7 @@ pub enum Grade {
 }
 
 impl Grade {
-    pub const ALL: [Grade; 6] = [
-        Grade::Crude,
-        Grade::Mundane,
-        Grade::Fine,
-        Grade::Superior,
-        Grade::Spirit,
-        Grade::Divine,
-    ];
+    pub const ALL: [Grade; 6] = [Grade::Crude, Grade::Mundane, Grade::Fine, Grade::Superior, Grade::Spirit, Grade::Divine];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -701,12 +677,7 @@ impl Item {
                 let cap = a.stat.cap(self.level);
                 a.value >= -cap && a.value <= cap
             })
-            && self
-                .affixes
-                .iter()
-                .filter(|a| a.stat == Stat::Resonance)
-                .count()
-                <= usize::from(self.grade.resonance().is_some())
+            && self.affixes.iter().filter(|a| a.stat == Stat::Resonance).count() <= usize::from(self.grade.resonance().is_some())
     }
 
     /// A random item of `level` and `grade`.
@@ -906,9 +877,7 @@ impl Default for Pack {
     fn default() -> Pack {
         Pack {
             items: Vec::new(),
-            potions: [(Potion::Health, 3), (Potion::Blood, 2), (Potion::Revive, 1)]
-                .into_iter()
-                .collect(),
+            potions: [(Potion::Health, 3), (Potion::Blood, 2), (Potion::Revive, 1)].into_iter().collect(),
             materials: BTreeMap::new(),
             gold: 60,
         }
@@ -945,8 +914,7 @@ impl Pack {
 
     pub fn add_material(&mut self, m: Material, n: u16) {
         let have = self.material(m);
-        self.materials
-            .insert(m, have.saturating_add(n).min(MAX_MATERIAL));
+        self.materials.insert(m, have.saturating_add(n).min(MAX_MATERIAL));
     }
 
     pub fn take_material(&mut self, m: Material, n: u16) -> bool {

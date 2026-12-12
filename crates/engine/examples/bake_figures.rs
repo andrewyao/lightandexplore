@@ -67,14 +67,8 @@ fn main() -> Result<()> {
     let root_motion = Gltf::from_slice(&std::fs::read(root_motion)?)?;
 
     let rig = Rig::read(&in_place)?;
-    let mannequin = in_place
-        .nodes()
-        .find(|n| n.mesh().is_some() && n.skin().is_some())
-        .ok_or("no skinned mesh")?;
-    let whole: Vec<_> = primitives(mannequin)?
-        .into_iter()
-        .map(|p| (p, WHOLE))
-        .collect();
+    let mannequin = in_place.nodes().find(|n| n.mesh().is_some() && n.skin().is_some()).ok_or("no skinned mesh")?;
+    let whole: Vec<_> = primitives(mannequin)?.into_iter().map(|p| (p, WHOLE)).collect();
     let scale = engine::AVATAR_HEIGHT / height(&read_mesh(&in_place, &rig, &whole, None)?.0);
     let mut clips = Vec::new();
     for name in CLIPS {
@@ -104,9 +98,7 @@ fn main() -> Result<()> {
     let mut atlas = Rgba::blank(ATLAS, ATLAS);
     for garb in &OUTFITS {
         let mut texture = resample(
-            &decode_png(&std::fs::read(
-                outfits.join(format!("T_{}_BaseColor.png", garb.name)),
-            )?)?,
+            &decode_png(&std::fs::read(outfits.join(format!("T_{}_BaseColor.png", garb.name)))?)?,
             [OUTFIT_SIDE; 2],
         );
         let mut cloth = Mask::blank(OUTFIT_SIDE);
@@ -135,8 +127,7 @@ fn main() -> Result<()> {
         let bare = read_character(&doc, &own, &mut image)?;
         let own_scale = engine::AVATAR_HEIGHT / height(&bare.0);
         // Hips higher or lower than the clips' take longer or shorter strides.
-        let stride =
-            own.rest[pelvis].1.length() * own_scale / (rig.rest[pelvis].1.length() * scale);
+        let stride = own.rest[pelvis].1.length() * own_scale / (rig.rest[pelvis].1.length() * scale);
         println!(
             "{}: {} vertices, {} triangles, stride x{stride:.3}",
             path.display(),
@@ -146,8 +137,7 @@ fn main() -> Result<()> {
         let mut meshes = Vec::new();
         for garb in &OUTFITS {
             let file = outfits.join(format!("{sex}_{}.gltf", garb.name));
-            let worn = dress(&bare, &own, &open(&file)?, garb.region)
-                .map_err(|e| format!("{}: {e}", file.display()))?;
+            let worn = dress(&bare, &own, &open(&file)?, garb.region).map_err(|e| format!("{}: {e}", file.display()))?;
             meshes.push((garb.outfit, worn));
         }
         meshes.insert(0, (Outfit::Bare, bare));
@@ -348,11 +338,7 @@ fn garments(doc: &Gltf) -> Result<Vec<(String, Primitive<'_>)>> {
             continue;
         }
         for prim in primitives(node)? {
-            if !prim
-                .material()
-                .name()
-                .is_some_and(|m| m.starts_with("MI_Regular"))
-            {
+            if !prim.material().name().is_some_and(|m| m.starts_with("MI_Regular")) {
                 out.push((name.to_string(), prim));
             }
         }
@@ -399,16 +385,8 @@ impl Mask {
     /// so filtering at their edges stays inside.
     fn cover(&mut self, doc: &Gltf, prim: &Primitive<'_>) -> Result<()> {
         let reader = prim.reader(|b| blob(doc, b));
-        let uvs: Vec<[f32; 2]> = reader
-            .read_tex_coords(0)
-            .ok_or("no texture coordinates")?
-            .into_f32()
-            .collect();
-        let indices: Vec<u32> = reader
-            .read_indices()
-            .ok_or("no indices")?
-            .into_u32()
-            .collect();
+        let uvs: Vec<[f32; 2]> = reader.read_tex_coords(0).ok_or("no texture coordinates")?.into_f32().collect();
+        let indices: Vec<u32> = reader.read_indices().ok_or("no indices")?.into_u32().collect();
         let s = self.side as f32;
         for tri in indices.chunks_exact(3) {
             let [a, b, c] = [0, 1, 2].map(|k| {
@@ -564,10 +542,7 @@ fn dress(bare: &Mesh, rig: &Rig, doc: &Gltf, region: Region) -> Result<Mesh> {
         .zip(&theirs.inverse_bind)
         .map(|(ours, theirs)| ours.inverse() * *theirs)
         .collect();
-    let parts: Vec<_> = garments(doc)?
-        .into_iter()
-        .map(|(_, p)| (p, region))
-        .collect();
+    let parts: Vec<_> = garments(doc)?.into_iter().map(|(_, p)| (p, region)).collect();
     let mut clothes = read_mesh(doc, &theirs, &parts, Some(&fit))?;
     stand_on_soles(&mut clothes.0, &bare.0, rig)?;
     let hidden = covered(&bare.0, &clothes);
@@ -616,9 +591,7 @@ fn embedded<'a>(doc: &'a Gltf, image: gltf::Image<'_>) -> Result<&'a [u8]> {
         return Err(format!("a {mime_type} texture, not PNG").into());
     }
     let bin = doc.blob.as_deref().ok_or("no binary chunk")?;
-    Ok(bin
-        .get(view.offset()..view.offset() + view.length())
-        .ok_or("texture out of range")?)
+    Ok(bin.get(view.offset()..view.offset() + view.length()).ok_or("texture out of range")?)
 }
 
 /// An sRGB image, four bytes a texel.
@@ -640,12 +613,7 @@ impl Rgba {
 
     fn texel(&self, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * self.width + x) * 4) as usize;
-        [
-            self.pixels[i],
-            self.pixels[i + 1],
-            self.pixels[i + 2],
-            self.pixels[i + 3],
-        ]
+        [self.pixels[i], self.pixels[i + 1], self.pixels[i + 2], self.pixels[i + 3]]
     }
 
     fn paste(&mut self, part: &Rgba, at: [u32; 2]) {
@@ -679,15 +647,9 @@ fn decode_png(bytes: &[u8]) -> Result<Rgba> {
     let texels = (info.width * info.height) as usize;
     let pixels = match info.color_type {
         png::ColorType::Rgba => buf[..texels * 4].to_vec(),
-        png::ColorType::Rgb => buf[..texels * 3]
-            .chunks_exact(3)
-            .flat_map(|c| [c[0], c[1], c[2], 255])
-            .collect(),
+        png::ColorType::Rgb => buf[..texels * 3].chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         png::ColorType::Grayscale => buf[..texels].iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf[..texels * 2]
-            .chunks_exact(2)
-            .flat_map(|c| [c[0], c[0], c[0], c[1]])
-            .collect(),
+        png::ColorType::GrayscaleAlpha => buf[..texels * 2].chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
         other => return Err(format!("a {other:?} texture").into()),
     };
     Ok(Rgba {
@@ -740,20 +702,12 @@ fn resample(image: &Rgba, size: [u32; 2]) -> Rgba {
 
 fn linear(c: u8) -> f32 {
     let c = f32::from(c) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
 fn srgb(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.0031308 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
+    let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
     (s * 255.0).round() as u8
 }
 
@@ -787,11 +741,7 @@ fn mark_dye(image: &mut Rgba, on: impl Fn(usize, [u8; 4]) -> bool) {
         return;
     }
     let texel = |p: &[u8], i: usize| [p[i * 4], p[i * 4 + 1], p[i * 4 + 2], p[i * 4 + 3]];
-    let mean = dyed
-        .iter()
-        .map(|&i| luma(texel(&image.pixels, i)))
-        .sum::<f32>()
-        / dyed.len() as f32;
+    let mean = dyed.iter().map(|&i| luma(texel(&image.pixels, i))).sum::<f32>() / dyed.len() as f32;
     let k = DYE_LUMA / mean.max(1e-4);
     for &i in &dyed {
         for c in 0..3 {
@@ -799,11 +749,7 @@ fn mark_dye(image: &mut Rgba, on: impl Fn(usize, [u8; 4]) -> bool) {
             *v = srgb(linear(*v) * k);
         }
     }
-    println!(
-        "  dyed {} of {} texels, mean luminance {mean:.3}",
-        dyed.len(),
-        image.pixels.len() / 4
-    );
+    println!("  dyed {} of {} texels, mean luminance {mean:.3}", dyed.len(), image.pixels.len() / 4);
 }
 
 /// One character: its own rest pose and bind, a mesh per outfit, and
@@ -844,10 +790,7 @@ impl Rig {
                 parent_node.insert(c.index(), n.index());
             }
         }
-        let scene = doc
-            .default_scene()
-            .or_else(|| doc.scenes().next())
-            .ok_or("no scene")?;
+        let scene = doc.default_scene().or_else(|| doc.scenes().next()).ok_or("no scene")?;
         let mut order = Vec::new();
         fn visit(n: Node<'_>, joints: &[usize], order: &mut Vec<usize>) {
             if joints.contains(&n.index()) {
@@ -871,9 +814,7 @@ impl Rig {
         let mut rest = Vec::new();
         for (j, &n) in order.iter().enumerate() {
             names.push(node(n)?.name().unwrap_or("").to_string());
-            let joint_parent = parent_node
-                .get(&n)
-                .and_then(|p| order.iter().position(|o| o == p));
+            let joint_parent = parent_node.get(&n).and_then(|p| order.iter().position(|o| o == p));
             parents.push(joint_parent);
             let mut above = Mat4::IDENTITY;
             if joint_parent.is_none() {
@@ -915,27 +856,17 @@ impl Rig {
     }
 
     fn joint(&self, name: &str) -> Result<usize> {
-        self.names
-            .iter()
-            .position(|n| n == name)
-            .ok_or_else(|| format!("no joint {name}").into())
+        self.names.iter().position(|n| n == name).ok_or_else(|| format!("no joint {name}").into())
     }
 
     /// Clip `name` sampled at `RATE`, the last frame repeating the first.
     fn sample(&self, doc: &Gltf, name: &str) -> Result<Clip> {
-        let anim = doc
-            .animations()
-            .find(|a| a.name() == Some(name))
-            .ok_or_else(|| format!("no clip {name}"))?;
+        let anim = doc.animations().find(|a| a.name() == Some(name)).ok_or_else(|| format!("no clip {name}"))?;
         let mut rot: Vec<Option<Track<Quat>>> = (0..self.nodes.len()).map(|_| None).collect();
         let mut pos: Vec<Option<Track<Vec3>>> = (0..self.nodes.len()).map(|_| None).collect();
         let mut duration = 0.0f32;
         for ch in anim.channels() {
-            let Some(j) = self
-                .nodes
-                .iter()
-                .position(|&n| n == ch.target().node().index())
-            else {
+            let Some(j) = self.nodes.iter().position(|&n| n == ch.target().node().index()) else {
                 continue;
             };
             let step = match ch.sampler().interpolation() {
@@ -949,28 +880,16 @@ impl Rig {
             match reader.read_outputs().ok_or("no key values")? {
                 ReadOutputs::Rotations(r) => {
                     let values = r.into_f32().map(Quat::from_array).collect();
-                    rot[j] = Some(Track {
-                        times,
-                        values,
-                        step,
-                    });
+                    rot[j] = Some(Track { times, values, step });
                 }
                 ReadOutputs::Translations(t) => {
                     let values = t.map(Vec3::from_array).collect();
-                    pos[j] = Some(Track {
-                        times,
-                        values,
-                        step,
-                    });
+                    pos[j] = Some(Track { times, values, step });
                 }
                 ReadOutputs::Scales(s) => {
                     let off = s.flatten().map(|v| (v - 1.0).abs()).fold(0.0f32, f32::max);
                     if off > 1e-3 {
-                        return Err(format!(
-                            "{name} scales joint {} by up to {off}",
-                            self.names[j]
-                        )
-                        .into());
+                        return Err(format!("{name} scales joint {} by up to {off}", self.names[j]).into());
                     }
                 }
                 ReadOutputs::MorphTargetWeights(_) => {}
@@ -1028,9 +947,7 @@ impl Rig {
         let mut world: Vec<Mat4> = Vec::with_capacity(frame.len());
         for (j, &(r, t)) in frame.iter().enumerate() {
             let local = Mat4::from_rotation_translation(r, t);
-            let w = self.parents[j]
-                .and_then(|p| world.get(p))
-                .map_or(local, |p| *p * local);
+            let w = self.parents[j].and_then(|p| world.get(p)).map_or(local, |p| *p * local);
             world.push(w);
         }
         world
@@ -1040,8 +957,7 @@ impl Rig {
 /// `prefix` times a local rotation and translation, as a rotation and
 /// translation again.
 fn fold(prefix: Mat4, r: Quat, t: Vec3) -> (Quat, Vec3) {
-    let (_, r, t) =
-        (prefix * Mat4::from_rotation_translation(r, t)).to_scale_rotation_translation();
+    let (_, r, t) = (prefix * Mat4::from_rotation_translation(r, t)).to_scale_rotation_translation();
     (r, t)
 }
 
@@ -1084,9 +1000,7 @@ impl Clip {
             })
             .collect();
         let loop_len = self.frames.len() - 1;
-        let start = (0..loop_len)
-            .max_by(|&a, &b| lead[a].total_cmp(&lead[b]))
-            .ok_or("empty clip")?;
+        let start = (0..loop_len).max_by(|&a, &b| lead[a].total_cmp(&lead[b])).ok_or("empty clip")?;
         self.frames.truncate(loop_len);
         self.frames.rotate_left(start);
         let first = self.frames[0].clone();
@@ -1110,12 +1024,7 @@ struct Vertex {
 /// Every vertex of the skinned primitives `parts`, welded, and their
 /// triangles, each part's texture coordinates moved into its atlas region.
 /// With `fit`, each vertex moves as the blend of its joints' `fit`.
-fn read_mesh(
-    doc: &Gltf,
-    rig: &Rig,
-    parts: &[(Primitive<'_>, Region)],
-    fit: Option<&[Mat4]>,
-) -> Result<Mesh> {
+fn read_mesh(doc: &Gltf, rig: &Rig, parts: &[(Primitive<'_>, Region)], fit: Option<&[Mat4]>) -> Result<Mesh> {
     let mut verts = Vec::new();
     let mut indices = Vec::new();
     let mut seen: BTreeMap<Vec<u8>, u16> = BTreeMap::new();
@@ -1137,24 +1046,13 @@ fn read_mesh(
                 (region.at[1] as f32 + v * region.size[1] as f32) / s,
             ]
         };
-        let jts: Vec<[u16; 4]> = reader
-            .read_joints(0)
-            .ok_or("no joints")?
-            .into_u16()
-            .collect();
-        let wts: Vec<[f32; 4]> = reader
-            .read_weights(0)
-            .ok_or("no weights")?
-            .into_f32()
-            .collect();
+        let jts: Vec<[u16; 4]> = reader.read_joints(0).ok_or("no joints")?.into_u16().collect();
+        let wts: Vec<[f32; 4]> = reader.read_weights(0).ok_or("no weights")?.into_f32().collect();
         let mut local = Vec::with_capacity(pos.len());
         for i in 0..pos.len() {
             let mut joints = [0u8; 4];
             for (o, &s) in joints.iter_mut().zip(&jts[i]) {
-                let j = *rig
-                    .from_skin
-                    .get(usize::from(s))
-                    .ok_or("joint index out of range")?;
+                let j = *rig.from_skin.get(usize::from(s)).ok_or("joint index out of range")?;
                 *o = u8::try_from(j)?;
             }
             let (mut p, mut n) = (Vec3::from_array(pos[i]), Vec3::from_array(nrm[i]));
@@ -1250,11 +1148,7 @@ fn write(rig: &Rig, scale: f32, clips: &[(&str, Clip, f32)], bodies: &[Body]) ->
         b.extend(u16::try_from(clip.frames.len())?.to_le_bytes());
         let first = clip.frames.first().ok_or("empty clip")?;
         let moves: Vec<bool> = (0..rig.names.len())
-            .map(|j| {
-                clip.frames
-                    .iter()
-                    .any(|f| f[j].1.distance(first[j].1) > 1e-5)
-            })
+            .map(|j| clip.frames.iter().any(|f| f[j].1.distance(first[j].1) > 1e-5))
             .collect();
         b.extend(moves.iter().map(|&m| u8::from(m)));
         for frame in &clip.frames {
@@ -1267,11 +1161,7 @@ fn write(rig: &Rig, scale: f32, clips: &[(&str, Clip, f32)], bodies: &[Body]) ->
             }
         }
         for (j, &m) in moves.iter().enumerate() {
-            let frames = if m {
-                &clip.frames[..]
-            } else {
-                &clip.frames[..1]
-            };
+            let frames = if m { &clip.frames[..] } else { &clip.frames[..1] };
             for f in frames {
                 for c in (f[j].1 * scale).to_array() {
                     b.extend(c.to_le_bytes());
@@ -1489,17 +1379,10 @@ fn beast(bytes: &[u8], tall: f32, profile: &Profile) -> Result<Vec<u8>> {
     // The skinned mesh's place in the world is its bind pose; each joint's
     // inverse bind says where the joint stood then. The node rest is just
     // whatever pose the file was saved in.
-    let skinned = doc
-        .nodes()
-        .find(|n| n.mesh().is_some() && n.skin().is_some())
-        .ok_or("no skinned mesh")?;
+    let skinned = doc.nodes().find(|n| n.mesh().is_some() && n.skin().is_some()).ok_or("no skinned mesh")?;
     let bind = global(&doc, skinned.index())?;
     let unit = Mat4::from_scale(Vec3::splat(1.0 / s));
-    let mut joint_bind: Vec<Mat4> = rig
-        .inverse_bind
-        .iter()
-        .map(|ibm| bind * ibm.inverse() * unit)
-        .collect();
+    let mut joint_bind: Vec<Mat4> = rig.inverse_bind.iter().map(|ibm| bind * ibm.inverse() * unit).collect();
     for (j, m) in joint_bind.iter().enumerate() {
         let (sc, _, _) = m.to_scale_rotation_translation();
         if (sc - Vec3::ONE).abs().max_element() > 1e-2 {
@@ -1513,10 +1396,7 @@ fn beast(bytes: &[u8], tall: f32, profile: &Profile) -> Result<Vec<u8>> {
     let ahead = (rest_world[rig.joint(profile.head)?].w_axis - rest_world[root].w_axis).truncate();
     let turn = Quat::from_rotation_y(-ahead.x.atan2(ahead.z));
     // Feet on the ground.
-    let ground = verts
-        .iter()
-        .map(|v| (turn * v.pos).y)
-        .fold(f32::INFINITY, f32::min);
+    let ground = verts.iter().map(|v| (turn * v.pos).y).fold(f32::INFINITY, f32::min);
     let place = |(r, t): (Quat, Vec3)| (turn * r, turn * t - Vec3::Y * ground);
     for &r in &roots {
         rig.rest[r] = place(rig.rest[r]);
@@ -1563,11 +1443,7 @@ fn beast(bytes: &[u8], tall: f32, profile: &Profile) -> Result<Vec<u8>> {
         let travel = if name == "Walk" || name == "Gallop" {
             // A loop that carries its root forward says how far; one in
             // place says it by how far a planted foot slides back.
-            let stride = if drift > 0.05 * tall / scale {
-                drift
-            } else {
-                stance(&rig, &clip, &hooves)
-            };
+            let stride = if drift > 0.05 * tall / scale { drift } else { stance(&rig, &clip, &hooves) };
             clip.align(&rig, profile.feet[0], profile.feet[1])?;
             stride
         } else {
@@ -1606,17 +1482,12 @@ fn stance(rig: &Rig, clip: &Clip, hooves: &[(usize, Vec3)]) -> f32 {
         .iter()
         .map(|f| {
             let w = rig.world(f);
-            hooves
-                .iter()
-                .map(|&(j, p)| w[j].transform_point3(p))
-                .collect()
+            hooves.iter().map(|&(j, p)| w[j].transform_point3(p)).collect()
         })
         .collect();
     let mut speed = 0.0;
     for k in 0..hooves.len() {
-        let (lo, hi) = at.iter().fold((f32::INFINITY, f32::MIN), |(a, b), f| {
-            (a.min(f[k].y), b.max(f[k].y))
-        });
+        let (lo, hi) = at.iter().fold((f32::INFINITY, f32::MIN), |(a, b), f| (a.min(f[k].y), b.max(f[k].y)));
         let down = |f: &Vec<Vec3>| f[k].y <= lo + 0.1 * (hi - lo);
         let (mut back, mut frames) = (0.0, 0.0);
         for w in at.windows(2) {
@@ -1647,13 +1518,7 @@ fn stance(rig: &Rig, clip: &Clip, hooves: &[(usize, Vec3)]) -> f32 {
 /// The animal's meshes in the world's bind pose: the skinned body, and any
 /// mesh hung rigidly off a joint (the stag's antlers) weighted wholly to
 /// it. Each material becomes one flat cell of a palette texture.
-fn beast_mesh(
-    doc: &Gltf,
-    rig: &Rig,
-    bind: Mat4,
-    s: f32,
-    joint_bind: &[Mat4],
-) -> Result<(Vec<Vertex>, Vec<u16>, Vec<u8>)> {
+fn beast_mesh(doc: &Gltf, rig: &Rig, bind: Mat4, s: f32, joint_bind: &[Mat4]) -> Result<(Vec<Vertex>, Vec<u16>, Vec<u8>)> {
     let mut verts: Vec<Vertex> = Vec::new();
     let mut indices = Vec::new();
     let mut colours: Vec<[u8; 4]> = Vec::new();
@@ -1671,16 +1536,9 @@ fn beast_mesh(
             (bind, None)
         } else {
             let p = parent_of.get(&node.index()).ok_or("a loose mesh")?;
-            let j = rig
-                .nodes
-                .iter()
-                .position(|n| n == p)
-                .ok_or("a mesh under no joint")?;
+            let j = rig.nodes.iter().position(|n| n == p).ok_or("a mesh under no joint")?;
             let local = Mat4::from_cols_array_2d(&node.transform().matrix());
-            (
-                joint_bind[j] * Mat4::from_scale(Vec3::splat(s)) * local,
-                Some(j),
-            )
+            (joint_bind[j] * Mat4::from_scale(Vec3::splat(s)) * local, Some(j))
         };
         for prim in mesh.primitives() {
             let reader = prim.reader(|b| blob(doc, b));
@@ -1706,16 +1564,8 @@ fn beast_mesh(
             let skin: Option<Skin> = match rigid {
                 Some(_) => None,
                 None => Some((
-                    reader
-                        .read_joints(0)
-                        .ok_or("no joints")?
-                        .into_u16()
-                        .collect(),
-                    reader
-                        .read_weights(0)
-                        .ok_or("no weights")?
-                        .into_f32()
-                        .collect(),
+                    reader.read_joints(0).ok_or("no joints")?.into_u16().collect(),
+                    reader.read_weights(0).ok_or("no weights")?.into_f32().collect(),
                 )),
             };
             let base = verts.len();
@@ -1724,10 +1574,7 @@ fn beast_mesh(
                     (Some((jts, wts)), _) => {
                         let mut joints = [0u8; 4];
                         for (o, &k) in joints.iter_mut().zip(&jts[i]) {
-                            let j = *rig
-                                .from_skin
-                                .get(usize::from(k))
-                                .ok_or("joint out of range")?;
+                            let j = *rig.from_skin.get(usize::from(k)).ok_or("joint out of range")?;
                             *o = u8::try_from(j)?;
                         }
                         (joints, quantise_weights(wts[i])?)
@@ -1737,9 +1584,7 @@ fn beast_mesh(
                 };
                 verts.push(Vertex {
                     pos: to_world.transform_point3(Vec3::from_array(pos[i])),
-                    normal: to_world
-                        .transform_vector3(Vec3::from_array(nrm[i]))
-                        .normalize_or(Vec3::Y),
+                    normal: to_world.transform_vector3(Vec3::from_array(nrm[i])).normalize_or(Vec3::Y),
                     uv,
                     joints,
                     weights,

@@ -14,7 +14,9 @@ pub(crate) enum Status {
     Alive,
     /// Down until the tick given: revive it before then, or it goes back
     /// to town.
-    Downed { until: u32 },
+    Downed {
+        until: u32,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -291,9 +293,7 @@ impl Actor {
     pub fn max_hp(&self) -> u32 {
         match &self.kind {
             Kind::Hero(h) => h.derived.max_hp,
-            Kind::Beast(b) => {
-                (b.species.spec().hp as f32 * Species::scale(b.level)).round() as u32
-            }
+            Kind::Beast(b) => (b.species.spec().hp as f32 * Species::scale(b.level)).round() as u32,
             Kind::Turret(_) => 200,
         }
     }
@@ -326,9 +326,7 @@ impl Actor {
     pub fn defense(&self) -> u32 {
         match &self.kind {
             Kind::Hero(h) => h.derived.defense,
-            Kind::Beast(b) => {
-                (b.species.spec().defense as f32 * Species::scale(b.level)).round() as u32
-            }
+            Kind::Beast(b) => (b.species.spec().defense as f32 * Species::scale(b.level)).round() as u32,
             Kind::Turret(_) => 10,
         }
     }
@@ -353,10 +351,7 @@ impl Actor {
         let bless = if self.bless_until > now { 1.15 } else { 1.0 };
         let (attack, crit) = match &self.kind {
             Kind::Hero(h) => (h.derived.attack, h.derived.crit),
-            Kind::Beast(b) => (
-                (b.species.spec().attack as f32 * Species::scale(b.level)).round() as u32,
-                5.0,
-            ),
+            Kind::Beast(b) => ((b.species.spec().attack as f32 * Species::scale(b.level)).round() as u32, 5.0),
             Kind::Turret(t) => (t.attack, t.crit),
         };
         let venom = match &self.kind {

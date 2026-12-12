@@ -104,7 +104,12 @@ impl Stage {
         let mut instances: Vec<Instance> = Vec::new();
         let mut wedges: Vec<Wedge> = Vec::new();
         for (i, &(kind, at)) in loot.iter().enumerate() {
-            lying(kind, Mat4::from_translation(at) * Mat4::from_rotation_y(0.5 + i as f32 * 0.7), &mut instances, &mut wedges);
+            lying(
+                kind,
+                Mat4::from_translation(at) * Mat4::from_rotation_y(0.5 + i as f32 * 0.7),
+                &mut instances,
+                &mut wedges,
+            );
         }
         let off = if window { &mut self.window } else { &mut self.close };
         off.render(
@@ -113,7 +118,8 @@ impl Stage {
                 instances: &instances,
                 models: &[],
                 figures,
-                wedges: &wedges, veils: &[],
+                wedges: &wedges,
+                veils: &[],
                 lights: &[],
                 env: self.env,
                 seconds: 0.0,
@@ -147,7 +153,10 @@ impl Stage {
         Shot {
             rgba,
             size: WINDOW,
-            from: [(x as u32).saturating_sub(w / 2).min(WINDOW[0] - w), (y as u32).saturating_sub(h / 2).min(WINDOW[1] - h)],
+            from: [
+                (x as u32).saturating_sub(w / 2).min(WINDOW[0] - w),
+                (y as u32).saturating_sub(h / 2).min(WINDOW[1] - h),
+            ],
             zoom: ZOOM,
         }
     }

@@ -115,7 +115,8 @@ impl Stage {
                 instances,
                 models: &[],
                 figures: &[],
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: &[],
                 env: self.env,
                 seconds,
@@ -125,7 +126,13 @@ impl Stage {
 
     /// `parts` turned `frame` steps of a whole turn, framed by `shot`.
     fn frame(&mut self, parts: &[Instance], shot: &Shot, frame: u32) -> Vec<[f32; 4]> {
-        let turned: Vec<Instance> = parts.iter().map(|p| Instance { model: shot.turn(frame) * p.model, ..*p }).collect();
+        let turned: Vec<Instance> = parts
+            .iter()
+            .map(|p| Instance {
+                model: shot.turn(frame) * p.model,
+                ..*p
+            })
+            .collect();
         let seconds = frame as f32 / ICON_FRAMES as f32 * 4.0;
         let black = self.draw(&shot.view, &turned, seconds, [0.0; 3]);
         let white = self.draw(&shot.view, &turned, seconds, [1.0; 3]);
@@ -148,8 +155,13 @@ impl Shot {
         let size = hi - lo;
         let pitch = PITCH[usize::from(size.y < 0.4 * size.x.max(size.z))];
         let dir = Vec3::new(0.0, pitch.sin(), pitch.cos());
-        let shot = |back: f32| Shot { mid, view: View::look(dir * back, Vec3::ZERO, 1.0) };
-        let swept: Vec<Vec3> = (0..ICON_FRAMES).flat_map(|f| corners(parts).map(move |c| turn(mid, f).transform_point3(c))).collect();
+        let shot = |back: f32| Shot {
+            mid,
+            view: View::look(dir * back, Vec3::ZERO, 1.0),
+        };
+        let swept: Vec<Vec3> = (0..ICON_FRAMES)
+            .flat_map(|f| corners(parts).map(move |c| turn(mid, f).transform_point3(c)))
+            .collect();
         let fills = |back: f32| {
             let view = shot(back).view;
             swept.iter().all(|&p| {
@@ -184,10 +196,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         off: Offscreen::new([ICON_PX * SUPER; 2])?,
         env: Environment::default(),
     };
-    let looks: BTreeSet<(Base, Grade)> = Base::ALL
-        .into_iter()
-        .flat_map(|b| Grade::ALL.map(|g| (b, look(b, g))))
-        .collect();
+    let looks: BTreeSet<(Base, Grade)> = Base::ALL.into_iter().flat_map(|b| Grade::ALL.map(|g| (b, look(b, g)))).collect();
     let (n, frames) = (ICON_PX as usize, ICON_FRAMES as usize);
     let mut firsts = Vec::new();
     for &(base, grade) in &looks {

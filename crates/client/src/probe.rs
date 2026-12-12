@@ -92,8 +92,6 @@ pub fn probe(view: Option<&ViewState<'_>>, yaw: f32, gpu: &str) -> Probe {
         prompt: crate::ui::interaction(v).map(|i| i.prompt()),
         slain: v.map.slain.iter().copied().collect(),
         yaw,
-        next_town: crate::ui::next_town(v)
-            .and_then(|(n, _, _)| v.towns.get(usize::from(n)))
-            .map(|t| [t.x, t.y]),
+        next_town: crate::ui::next_town(v).and_then(|(n, _, _)| v.towns.get(usize::from(n))).map(|t| [t.x, t.y]),
     }
 }

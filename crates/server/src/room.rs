@@ -32,9 +32,7 @@ pub struct RoomName(String);
 
 impl RoomName {
     pub fn parse(s: &str) -> Option<RoomName> {
-        let ok = (1..=64).contains(&s.len())
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        let ok = (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
         ok.then(|| RoomName(s.to_owned()))
     }
 
@@ -113,12 +111,7 @@ pub struct Member {
 impl Member {
     /// False once the room has stopped.
     pub fn frame(&self, bytes: Bytes) -> bool {
-        self.tx
-            .send(Cmd::Frame {
-                conn: self.conn,
-                bytes,
-            })
-            .is_ok()
+        self.tx.send(Cmd::Frame { conn: self.conn, bytes }).is_ok()
     }
 
     pub fn leave(&self) {
@@ -129,21 +122,14 @@ impl Member {
 impl Rooms {
     /// `linger` is how long a room outlives its last socket.
     pub fn new(linger: Duration) -> Rooms {
-        Rooms {
-            reg: Arc::default(),
-            linger,
-        }
+        Rooms { reg: Arc::default(), linger }
     }
 
     /// Hands a socket's first frame to its room, starting the room if needed
     /// and allowed. The receiver yields
     /// the room's frames for this socket and ends once the room lets go of
     /// it: on leave, on a resume elsewhere, or when it falls `QUEUE` behind.
-    pub async fn join(
-        &self,
-        room: &RoomName,
-        hello: Bytes,
-    ) -> Result<(Member, mpsc::Receiver<Bytes>), Refused> {
+    pub async fn join(&self, room: &RoomName, hello: Bytes) -> Result<(Member, mpsc::Receiver<Bytes>), Refused> {
         let conn = {
             let mut reg = self.lock();
             reg.next_conn += 1;
@@ -268,9 +254,7 @@ impl Rooms {
 /// The std hasher's keys come from OS randomness, and the clock separates
 /// rooms started in the same process.
 fn entropy() -> u64 {
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     RandomState::new().hash_one(nanos)
 }
 
@@ -312,10 +296,7 @@ async fn run(rooms: Rooms, name: RoomName, epoch: u64, mut rx: mpsc::UnboundedRe
         }
         if !room.sockets.is_empty() {
             empty_since = None;
-        } else if (room.game.is_empty()
-            || empty_since.get_or_insert_with(Instant::now).elapsed() >= rooms.linger)
-            && rooms.retire(&name, epoch, &rx)
-        {
+        } else if (room.game.is_empty() || empty_since.get_or_insert_with(Instant::now).elapsed() >= rooms.linger) && rooms.retire(&name, epoch, &rx) {
             info!(room = name.as_str(), "room empty, stopped");
             return;
         }
@@ -325,19 +306,9 @@ async fn run(rooms: Rooms, name: RoomName, epoch: u64, mut rx: mpsc::UnboundedRe
 impl Room {
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Join {
-                conn,
-                hello,
-                out,
-                reply,
-            } => match self.game.join(conn, &hello) {
+            Cmd::Join { conn, hello, out, reply } => match self.game.join(conn, &hello) {
                 Err(why) => {
-                    warn!(
-                        room = self.name.as_str(),
-                        conn = conn.0,
-                        ?why,
-                        "rejected hello"
-                    );
+                    warn!(room = self.name.as_str(), conn = conn.0, ?why, "rejected hello");
                     let _ = reply.send(Err(()));
                 }
                 Ok(step) => {
@@ -354,12 +325,7 @@ impl Room {
                 match self.game.frame(conn, &bytes) {
                     Ok(step) => self.perform(step),
                     Err(why) => {
-                        warn!(
-                            room = self.name.as_str(),
-                            conn = conn.0,
-                            ?why,
-                            "protocol error, closing socket"
-                        );
+                        warn!(room = self.name.as_str(), conn = conn.0, ?why, "protocol error, closing socket");
                         self.leave(conn);
                     }
                 }
@@ -390,11 +356,7 @@ impl Room {
                 }
             };
             match to {
-                To::One(c) => self
-                    .sockets
-                    .get_key_value(&c)
-                    .into_iter()
-                    .for_each(&mut send),
+                To::One(c) => self.sockets.get_key_value(&c).into_iter().for_each(&mut send),
                 To::All => self.sockets.iter().for_each(&mut send),
             }
         }
@@ -405,11 +367,7 @@ impl Room {
         }
         for conn in behind {
             if self.sockets.contains_key(&conn) {
-                warn!(
-                    room = self.name.as_str(),
-                    conn = conn.0,
-                    "socket stopped taking frames, closing"
-                );
+                warn!(room = self.name.as_str(), conn = conn.0, "socket stopped taking frames, closing");
                 self.leave(conn);
             }
         }

@@ -15,9 +15,7 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 async fn start() -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    Server::start(listener, Config::new("no-dist".into()))
-        .await
-        .unwrap()
+    Server::start(listener, Config::new("no-dist".into())).await.unwrap()
 }
 
 struct Client {
@@ -29,10 +27,7 @@ struct Client {
 
 impl Client {
     async fn connect(addr: SocketAddr, name: &str, class: Class) -> Client {
-        let mut ws = connect_async(format!("ws://{addr}/ws/party-room"))
-            .await
-            .unwrap()
-            .0;
+        let mut ws = connect_async(format!("ws://{addr}/ws/party-room")).await.unwrap().0;
         let hello = Replica::hello(name, NewHero { class, female: true }, None, None, None);
         ws.send(binary(&hello)).await.unwrap();
         let welcome = loop {
@@ -110,14 +105,10 @@ async fn a_newcomer_joins_the_hosts_party_once_approved() {
 
     guest.send(&Replica::act(Action::Ask { to: h, way: Way::Teleport })).await;
     until(&mut [&mut host, &mut guest], 5, |c| {
-        c[0].rep
-            .view(c[0].now())
-            .party
-            .is_some_and(|p| p.requests.iter().any(|r| r.who == g))
+        c[0].rep.view(c[0].now()).party.is_some_and(|p| p.requests.iter().any(|r| r.who == g))
     })
     .await;
-    host.send(&Replica::act(Action::Decide { who: g, accept: true }))
-        .await;
+    host.send(&Replica::act(Action::Decide { who: g, accept: true })).await;
     until(&mut [&mut host, &mut guest], 5, |c| {
         let v = c[1].rep.view(c[1].now());
         let near = v.me.zip(v.actor(h)).is_some_and(|(me, host)| me.body.pos.distance(host.body.pos) < 2.5);
@@ -148,16 +139,13 @@ async fn an_approved_player_runs_to_the_one_they_asked_for() {
             .is_some_and(|p| p.requests.iter().any(|r| r.who == g && r.way == Way::Run))
     })
     .await;
-    host.send(&Replica::act(Action::Decide { who: g, accept: true }))
-        .await;
+    host.send(&Replica::act(Action::Decide { who: g, accept: true })).await;
     until(&mut [&mut host, &mut guest], 5, |c| {
         let v = c[1].rep.view(c[1].now());
         let (Some(me), Some(them)) = (v.me, v.actor(h)) else {
             return false;
         };
-        me.body.pos.distance(them.body.pos) <= game::RUSH_ARRIVE + 0.5
-            && !me.rushing()
-            && c[1].notices.iter().any(|n| n == "You reach Host.")
+        me.body.pos.distance(them.body.pos) <= game::RUSH_ARRIVE + 0.5 && !me.rushing() && c[1].notices.iter().any(|n| n == "You reach Host.")
     })
     .await;
     server.shutdown().await.unwrap();

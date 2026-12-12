@@ -18,8 +18,8 @@ use client::sound;
 use client::ui::{self, Floater, Interact, Minimap};
 use game::footwork::Fight;
 use game::item::Potion;
-use game::world::Theme;
 use game::stats::Class;
+use game::world::Theme;
 use game::{Action, ActorId, Event, Look, Replica, Sheet, ViewState, flag};
 use leptos::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -39,9 +39,7 @@ const BANNER_MS: f64 = 3200.0;
 const SYSTEM_MS: f64 = 3200.0;
 
 pub fn now_ms() -> f64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map_or(0.0, |p| p.now())
+    web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now())
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -363,10 +361,7 @@ impl Play {
             }
             self.painter.events(&view, &events, now);
             self.floaters.extend(ui::floaters(&view, &events, now));
-            let lines: Vec<String> = events
-                .iter()
-                .filter_map(|e| story(&view, e))
-                .collect();
+            let lines: Vec<String> = events.iter().filter_map(|e| story(&view, e)).collect();
             let banner = ui::banner(&view, &events);
             let hurt = ui::hurt(&view, &events);
             drop(view);
@@ -466,8 +461,7 @@ impl Play {
                 }
             }
         }
-        self.gaits
-            .update(view.me.iter().chain(view.others.iter()), view.map, now);
+        self.gaits.update(view.me.iter().chain(view.others.iter()), view.map, now);
         let yaw = self.controls.intent().1;
         let cam = match view.me {
             Some(me) => {
@@ -484,7 +478,10 @@ impl Play {
                     self.stage.1 + (f32::from(u8::from(staged.is_some())) - self.stage.1) * ease,
                 );
                 let (at, k) = self.stage;
-                let pivot = game::Body { pos: me.body.pos + (at - me.body.pos) * k, ..me.body };
+                let pivot = game::Body {
+                    pos: me.body.pos + (at - me.body.pos) * k,
+                    ..me.body
+                };
                 draw::submerge(draw::follow(pivot, eye, yaw, self.controls.look()), self.under)
             }
             None => draw::follow(game::Body::default(), 0.0, yaw, 0.0),
@@ -622,8 +619,7 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
             }),
     };
     let next = ui::next_town(view).map(|(n, d, bearing)| {
-        let rel = (bearing - me.body.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-            - std::f32::consts::PI;
+        let rel = (bearing - me.body.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
         let arrow = match rel {
             r if r.abs() < 0.4 => "↑",
             r if r.abs() > 2.7 => "↓",
@@ -751,8 +747,7 @@ pub fn sync(sh: &Shared) {
         set(ui.gpu, gpu);
         return;
     };
-    let (floats, alive) =
-        Play::floater_pass(&p.floaters, &view, p.camera, &p.canvas, p.size, now);
+    let (floats, alive) = Play::floater_pass(&p.floaters, &view, p.camera, &p.canvas, p.size, now);
     let due = now - p.hud_at >= HUD_EVERY_MS;
     let refresh = due.then(|| {
         (
@@ -811,18 +806,16 @@ impl Play {
         size: [u32; 2],
         now: f64,
     ) -> (Vec<FloatView>, Vec<Floater>) {
-        let alive: Vec<Floater> = floaters
-            .iter()
-            .filter(|f| now - f.born_ms < FLOAT_MS)
-            .cloned()
-            .collect();
+        let alive: Vec<Floater> = floaters.iter().filter(|f| now - f.born_ms < FLOAT_MS).cloned().collect();
         let (Some(cam), Some(_)) = (camera, canvas) else {
             return (Vec::new(), alive);
         };
         let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio().min(MAX_DPR));
         let mut out = Vec::new();
         for f in &alive {
-            let Some(a) = ui::floater_anchor(view, f) else { continue };
+            let Some(a) = ui::floater_anchor(view, f) else {
+                continue;
+            };
             let t = (now - f.born_ms) / FLOAT_MS;
             let tall = if matches!(a.look, Look::Beast(_)) { 1.6 } else { 2.2 };
             let head = draw::feet(a.body) + glam::Vec3::Y * (tall + t as f32 * 1.2);

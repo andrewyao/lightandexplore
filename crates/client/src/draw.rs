@@ -13,7 +13,7 @@ use engine::{Environment, FollowCamera, Instance, Material, Placed, PointLight, 
 use game::beast::Species;
 use game::item::{Base, Grade, Potion, ShotLook};
 use game::stats::Class;
-use game::world::{Biome, Chunk, ChunkKey, Theme, HEIGHT_SIDE, HEIGHT_STEP, Map, PropKind, ROAD_WIDTH, Stage};
+use game::world::{Biome, Chunk, ChunkKey, HEIGHT_SIDE, HEIGHT_STEP, Map, PropKind, ROAD_WIDTH, Stage, Theme};
 use game::{ActorState, Body, Event, FlightView, Look, LootKind, LootView, Vec2, ViewState, flag};
 use glam::{Mat3, Mat4, Quat, Vec3};
 
@@ -167,21 +167,14 @@ fn land_environment(theme: Theme, biome: Biome) -> Environment {
 }
 
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
 fn ease_env(from: Environment, to: Environment, t: f32) -> Environment {
     Environment {
         sky: mix3(from.sky, to.sky, t),
         ground: mix3(from.ground, to.ground, t),
-        fog: [
-            from.fog[0] + (to.fog[0] - from.fog[0]) * t,
-            from.fog[1] + (to.fog[1] - from.fog[1]) * t,
-        ],
+        fog: [from.fog[0] + (to.fog[0] - from.fog[0]) * t, from.fog[1] + (to.fog[1] - from.fog[1]) * t],
         grade: engine::Grade::lerp(&from.grade, &to.grade, t),
         ..to
     }
@@ -234,14 +227,29 @@ const ROBE_HEM: [f32; 3] = [0.32, 0.58, 0.84];
 fn robe_rack(art: &mut ChunkArt, at: Vec3, yaw: f32) {
     let side = engine::facing(yaw + std::f32::consts::FRAC_PI_2);
     for k in [-1.1, 1.1] {
-        art.instances.push(rod(at + side * k, at + side * k + Vec3::Y * 2.2, [0.14, 0.14], WOOD, Material::Wood));
+        art.instances
+            .push(rod(at + side * k, at + side * k + Vec3::Y * 2.2, [0.14, 0.14], WOOD, Material::Wood));
     }
     let bar = at + Vec3::Y * 2.05;
     art.instances.push(rod(bar - side * 1.3, bar + side * 1.3, [0.1, 0.1], WOOD, Material::Wood));
     for i in [-0.65, 0.0, 0.65] {
         let top = bar + side * i;
-        art.instances.push(shape(Shape::Box, top - Vec3::Y * 0.65, Vec3::new(0.52, 1.25, 0.07), yaw, ROBE, Material::Fabric));
-        art.instances.push(shape(Shape::Box, top - Vec3::Y * 1.25, Vec3::new(0.54, 0.1, 0.09), yaw, ROBE_HEM, Material::Fabric));
+        art.instances.push(shape(
+            Shape::Box,
+            top - Vec3::Y * 0.65,
+            Vec3::new(0.52, 1.25, 0.07),
+            yaw,
+            ROBE,
+            Material::Fabric,
+        ));
+        art.instances.push(shape(
+            Shape::Box,
+            top - Vec3::Y * 1.25,
+            Vec3::new(0.54, 0.1, 0.09),
+            yaw,
+            ROBE_HEM,
+            Material::Fabric,
+        ));
     }
 }
 
@@ -304,7 +312,8 @@ fn house(art: &mut ChunkArt, at: Vec3, s: Vec3, stage: Stage) {
     } else {
         (Vec3::new(s.z + 0.8, pitch, s.x + 0.8), std::f32::consts::FRAC_PI_2)
     };
-    art.instances.push(shape(Shape::Prism, at + Vec3::Y * (s.y + pitch / 2.0), span, yaw, roof, Material::Tile));
+    art.instances
+        .push(shape(Shape::Prism, at + Vec3::Y * (s.y + pitch / 2.0), span, yaw, roof, Material::Tile));
     let face = at + Vec3::Z * (s.z / 2.0 + 0.02);
     art.instances.push(shape(
         Shape::Box,
@@ -499,10 +508,7 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                 art.models.push(placed);
             }
             PropKind::Bush => art.models.push(Placed::new(Model::Bush, at, p.yaw, Vec3::splat(s.x))),
-            PropKind::FlowerBush => {
-                art.models
-                    .push(Placed::new(Model::FlowerBush, at, p.yaw, Vec3::splat(s.x)))
-            }
+            PropKind::FlowerBush => art.models.push(Placed::new(Model::FlowerBush, at, p.yaw, Vec3::splat(s.x))),
             PropKind::Rock(v) => {
                 let m = [Model::RockA, Model::RockB, Model::RockC][usize::from(v % 3)];
                 art.models.push(Placed::new(m, at, p.yaw, Vec3::splat(s.x)));
@@ -512,7 +518,8 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                 // A stretch of dressed stone, its yaw facing out of town,
                 // a merlon on every other block.
                 let block = Vec3::new(s.z, s.y, s.x);
-                art.instances.push(shape(Shape::Box, at + Vec3::Y * (s.y / 2.0), block, p.yaw, STONE, Material::Stone));
+                art.instances
+                    .push(shape(Shape::Box, at + Vec3::Y * (s.y / 2.0), block, p.yaw, STONE, Material::Stone));
                 art.instances.push(shape(
                     Shape::Box,
                     at + Vec3::Y * (s.y + 0.3) + engine::facing(p.yaw) * (s.x * 0.25),
@@ -541,7 +548,8 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                 ));
             }
             PropKind::Tower => {
-                art.instances.push(shape(Shape::Cylinder, at + Vec3::Y * (s.y / 2.0), s, 0.0, STONE, Material::Stone));
+                art.instances
+                    .push(shape(Shape::Cylinder, at + Vec3::Y * (s.y / 2.0), s, 0.0, STONE, Material::Stone));
                 // A jutting parapet, then a slate cap.
                 art.instances.push(shape(
                     Shape::Cylinder,
@@ -609,13 +617,8 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                 ));
                 for dx in [-1.0, 1.0] {
                     let side = Quat::from_rotation_y(p.yaw) * Vec3::new(dx * s.x / 2.0, 0.0, 0.0);
-                    art.instances.push(along(
-                        at + side,
-                        at + side + Vec3::Y * 2.1,
-                        0.1,
-                        [0.4, 0.27, 0.15],
-                        Material::Wood,
-                    ));
+                    art.instances
+                        .push(along(at + side, at + side + Vec3::Y * 2.1, 0.1, [0.4, 0.27, 0.15], Material::Wood));
                 }
             }
             PropKind::Anvil => {
@@ -725,11 +728,7 @@ fn chunk_art(c: &Chunk) -> ChunkArt {
                 }
             }
             // Drawn each frame: they change.
-            PropKind::Gate { .. }
-            | PropKind::Chest
-            | PropKind::Ore(_)
-            | PropKind::Log
-            | PropKind::Shrine => {}
+            PropKind::Gate { .. } | PropKind::Chest | PropKind::Ore(_) | PropKind::Log | PropKind::Shrine => {}
         }
     }
     art
@@ -765,14 +764,7 @@ fn live_props(map: &Map, c: &Chunk, opened: &std::collections::BTreeSet<(ChunkKe
             }
             PropKind::Chest => {
                 let wood = if used { [0.3, 0.22, 0.15] } else { [0.55, 0.36, 0.18] };
-                out.push(shape(
-                    Shape::Box,
-                    at + Vec3::Y * 0.3,
-                    Vec3::new(0.9, 0.6, 0.6),
-                    p.yaw,
-                    wood,
-                    Material::Wood,
-                ));
+                out.push(shape(Shape::Box, at + Vec3::Y * 0.3, Vec3::new(0.9, 0.6, 0.6), p.yaw, wood, Material::Wood));
                 if !used {
                     out.push(shape(
                         Shape::Box,
@@ -814,13 +806,7 @@ fn live_props(map: &Map, c: &Chunk, opened: &std::collections::BTreeSet<(ChunkKe
                     continue;
                 }
                 let d = engine::facing(p.yaw) * 1.1;
-                out.push(along(
-                    at - d + Vec3::Y * 0.25,
-                    at + d + Vec3::Y * 0.25,
-                    0.5,
-                    [0.42, 0.3, 0.18],
-                    Material::Bark,
-                ));
+                out.push(along(at - d + Vec3::Y * 0.25, at + d + Vec3::Y * 0.25, 0.5, [0.42, 0.3, 0.18], Material::Bark));
             }
             PropKind::Shrine => {
                 out.push(shape(
@@ -870,10 +856,7 @@ fn aimed(at: Vec3, dir: Vec3) -> Mat4 {
 }
 
 fn placed(place: Mat4, parts: Vec<Instance>) -> impl Iterator<Item = Instance> {
-    parts.into_iter().map(move |i| Instance {
-        model: place * i.model,
-        ..i
-    })
+    parts.into_iter().map(move |i| Instance { model: place * i.model, ..i })
 }
 
 const STEEL: [f32; 3] = [0.82, 0.85, 0.9];
@@ -915,7 +898,15 @@ fn diamond(a: f32, b: f32, width: f32, thick: f32, color: [f32; 3], m: Material)
 /// on Z and `thick` on Y.
 fn point(a: f32, b: f32, width: f32, thick: f32, color: [f32; 3], m: Material) -> Instance {
     let (x, length) = if b > a { (Vec3::Z, b - a) } else { (-Vec3::Z, a - b) };
-    part(Shape::Cone, Vec3::X * (a + b) / 2.0, x, Vec3::X * (b - a).signum(), Vec3::new(width, length, thick), color, m)
+    part(
+        Shape::Cone,
+        Vec3::X * (a + b) / 2.0,
+        x,
+        Vec3::X * (b - a).signum(),
+        Vec3::new(width, length, thick),
+        color,
+        m,
+    )
 }
 
 /// A long gun's pistol grip, wrapped by the hand at the origin.
@@ -926,7 +917,12 @@ fn pistol_grip(color: [f32; 3], m: Material) -> Instance {
 /// A bow in the left hand's frame: limbs up and down Y, the string toward
 /// the archer on -X, pulled back to `nock` if it is drawn.
 fn bow(nock: Option<Vec3>) -> Vec<Instance> {
-    let limb = [Vec3::new(0.018, 0.072, 0.0), Vec3::new(-0.03, 0.252, 0.0), Vec3::new(-0.084, 0.372, 0.0), Vec3::new(-0.054, 0.45, 0.0)];
+    let limb = [
+        Vec3::new(0.018, 0.072, 0.0),
+        Vec3::new(-0.03, 0.252, 0.0),
+        Vec3::new(-0.084, 0.372, 0.0),
+        Vec3::new(-0.054, 0.45, 0.0),
+    ];
     let widths = [0.045, 0.034, 0.024];
     let mut parts = vec![
         block(Vec3::ZERO, Vec3::new(0.033, 0.102, 0.03), LEATHER, Material::Fabric),
@@ -961,9 +957,7 @@ pub fn weapon_parts(base: Base, grade: Grade) -> Vec<Instance> {
     let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
     let edge = if grade >= EMBER_FROM { Material::Ember } else { Material::Metal };
     let bar = |a: f32, b: f32, w: f32, col: [f32; 3], m: Material| along(x * a, x * b, w, col, m);
-    let barrel = |a: f32, b: f32, high: f32, w: f32, col: [f32; 3]| {
-        along(Vec3::new(a, high, 0.0), Vec3::new(b, high, 0.0), w, col, Material::Metal)
-    };
+    let barrel = |a: f32, b: f32, high: f32, w: f32, col: [f32; 3]| along(Vec3::new(a, high, 0.0), Vec3::new(b, high, 0.0), w, col, Material::Metal);
     let band = |at: Vec3, across: f32, col: [f32; 3]| part(Shape::Torus, at, z, x, Vec3::new(across, 0.072, across), col, Material::Metal);
     match base {
         Base::Sword => [
@@ -997,12 +991,36 @@ pub fn weapon_parts(base: Base, grade: Grade) -> Vec<Instance> {
             let (clip, tip) = (0.46, 0.13);
             vec![
                 part(Shape::Torus, x * -0.132, x, y, Vec3::new(0.054, 0.042, 0.054), GOLD, Material::Metal),
-                part(Shape::Cone, Vec3::new(-0.2, 0.0, -0.012), Vec3::new(0.27, 0.0, 0.96), Vec3::new(0.96, 0.0, -0.27), Vec3::new(0.04, 0.12, 0.03), [0.8, 0.1, 0.08], Material::Fabric),
+                part(
+                    Shape::Cone,
+                    Vec3::new(-0.2, 0.0, -0.012),
+                    Vec3::new(0.27, 0.0, 0.96),
+                    Vec3::new(0.96, 0.0, -0.27),
+                    Vec3::new(0.04, 0.12, 0.03),
+                    [0.8, 0.1, 0.08],
+                    Material::Fabric,
+                ),
                 bar(-0.108, 0.024, 0.024, [0.12, 0.1, 0.1], Material::Fabric),
                 part(Shape::Cylinder, x * 0.033, z, x, Vec3::new(0.08, 0.0132, 0.054), GOLD, Material::Metal),
                 block(x * 0.048, Vec3::new(0.018, 0.0192, 0.036), GOLD, Material::Metal),
-                part(Shape::Prism, Vec3::new((0.04 + clip) / 2.0, 0.0, spine + wide / 2.0), y, z, Vec3::new(thick, wide, clip - 0.04), STEEL, edge),
-                part(Shape::Prism, Vec3::new(clip, 0.0, spine + wide / 2.0), x, z, Vec3::new(tip * 2.0, wide, thick * 0.7), STEEL, edge),
+                part(
+                    Shape::Prism,
+                    Vec3::new((0.04 + clip) / 2.0, 0.0, spine + wide / 2.0),
+                    y,
+                    z,
+                    Vec3::new(thick, wide, clip - 0.04),
+                    STEEL,
+                    edge,
+                ),
+                part(
+                    Shape::Prism,
+                    Vec3::new(clip, 0.0, spine + wide / 2.0),
+                    x,
+                    z,
+                    Vec3::new(tip * 2.0, wide, thick * 0.7),
+                    STEEL,
+                    edge,
+                ),
                 block(Vec3::new(0.24, 0.0, spine + 0.006), Vec3::new(0.36, thick * 1.05, 0.005), GROOVE, edge),
             ]
         }
@@ -1037,15 +1055,37 @@ pub fn weapon_parts(base: Base, grade: Grade) -> Vec<Instance> {
         Base::Gun => vec![
             pistol_grip(WOOD, Material::Wood),
             block(Vec3::new(0.048, 0.06, 0.0), Vec3::new(0.18, 0.048, 0.036), DARK, Material::Metal),
-            part(Shape::Torus, Vec3::new(0.03, 0.024, 0.0), x, z, Vec3::new(0.042, 0.036, 0.03), DARK, Material::Metal),
+            part(
+                Shape::Torus,
+                Vec3::new(0.03, 0.024, 0.0),
+                x,
+                z,
+                Vec3::new(0.042, 0.036, 0.03),
+                DARK,
+                Material::Metal,
+            ),
             barrel(0.12, 0.444, 0.069, 0.0192, IRON),
             block(Vec3::new(0.21, 0.048, 0.0), Vec3::new(0.168, 0.03, 0.0396), WOOD, Material::Wood),
             barrel(0.432, 0.468, 0.069, 0.03, BRASS),
-            rod(Vec3::new(-0.036, 0.054, 0.0), Vec3::new(-0.252, 0.012, 0.0), [0.03, 0.051], WOOD, Material::Wood),
+            rod(
+                Vec3::new(-0.036, 0.054, 0.0),
+                Vec3::new(-0.252, 0.012, 0.0),
+                [0.03, 0.051],
+                WOOD,
+                Material::Wood,
+            ),
             block(Vec3::new(-0.258, 0.012, 0.0), Vec3::new(0.015, 0.06, 0.033), DARK, Material::Metal),
             block(Vec3::new(0.072, 0.093, 0.0), Vec3::new(0.03, 0.021, 0.015), DARK, Material::Metal),
             barrel(0.006, 0.138, 0.111, 0.0252, DARK),
-            part(Shape::Cylinder, Vec3::new(0.003, 0.111, 0.0), z, x, Vec3::new(0.0204, 0.006, 0.0204), [1.0, 0.3, 0.15], Material::Glow),
+            part(
+                Shape::Cylinder,
+                Vec3::new(0.003, 0.111, 0.0),
+                z,
+                x,
+                Vec3::new(0.0204, 0.006, 0.0204),
+                [1.0, 0.3, 0.15],
+                Material::Glow,
+            ),
         ],
         Base::MachineGun => vec![
             pistol_grip(DARK, Material::Metal),
@@ -1055,25 +1095,77 @@ pub fn weapon_parts(base: Base, grade: Grade) -> Vec<Instance> {
             band(Vec3::new(0.396, 0.066, 0.0), 0.057, DARK),
             barrel(0.48, 0.6, 0.066, 0.0216, DARK),
             barrel(0.588, 0.636, 0.066, 0.0348, IRON),
-            part(Shape::Cylinder, Vec3::new(0.12, -0.024, 0.0), x, z, Vec3::new(0.126, 0.06, 0.126), [0.48, 0.44, 0.3], Material::Metal),
-            rod(Vec3::new(-0.048, 0.06, 0.0), Vec3::new(-0.252, 0.03, 0.0), [0.033, 0.06], [0.24, 0.25, 0.22], Material::Fabric),
+            part(
+                Shape::Cylinder,
+                Vec3::new(0.12, -0.024, 0.0),
+                x,
+                z,
+                Vec3::new(0.126, 0.06, 0.126),
+                [0.48, 0.44, 0.3],
+                Material::Metal,
+            ),
+            rod(
+                Vec3::new(-0.048, 0.06, 0.0),
+                Vec3::new(-0.252, 0.03, 0.0),
+                [0.033, 0.06],
+                [0.24, 0.25, 0.22],
+                Material::Fabric,
+            ),
             block(Vec3::new(-0.258, 0.03, 0.0), Vec3::new(0.018, 0.078, 0.036), DARK, Material::Metal),
             block(Vec3::new(0.03, 0.108, 0.0), Vec3::new(0.048, 0.03, 0.018), DARK, Material::Metal),
-            shape(Shape::Sphere, Vec3::new(0.006, 0.114, 0.0), Vec3::splat(0.0132), 0.0, [1.0, 0.2, 0.15], Material::Glow),
+            shape(
+                Shape::Sphere,
+                Vec3::new(0.006, 0.114, 0.0),
+                Vec3::splat(0.0132),
+                0.0,
+                [1.0, 0.2, 0.15],
+                Material::Glow,
+            ),
         ],
         Base::FlameThrower => vec![
             pistol_grip(DARK, Material::Metal),
             block(Vec3::new(0.06, 0.054, 0.0), Vec3::new(0.18, 0.048, 0.042), DARK, Material::Metal),
-            part(Shape::Capsule, Vec3::new(0.024, 0.12, 0.0), z, x, Vec3::new(0.078, 0.072, 0.078), [0.75, 0.14, 0.08], Material::Metal),
+            part(
+                Shape::Capsule,
+                Vec3::new(0.024, 0.12, 0.0),
+                z,
+                x,
+                Vec3::new(0.078, 0.072, 0.078),
+                [0.75, 0.14, 0.08],
+                Material::Metal,
+            ),
             band(Vec3::new(0.024, 0.12, 0.0), 0.09, IRON),
             along(Vec3::new(-0.048, 0.12, 0.0), Vec3::new(-0.036, 0.03, 0.0), 0.018, DARK, Material::Fabric),
             barrel(0.144, 0.384, 0.054, 0.027, IRON),
             barrel(0.192, 0.336, 0.054, 0.045, BRASS),
             band(Vec3::new(0.228, 0.054, 0.0), 0.054, DARK),
             band(Vec3::new(0.3, 0.054, 0.0), 0.054, DARK),
-            part(Shape::Cone, Vec3::new(0.402, 0.054, 0.0), -z, -x, Vec3::new(0.054, 0.048, 0.054), BRASS, Material::Metal),
-            part(Shape::Cone, Vec3::new(0.444, 0.054, 0.0), z, x, Vec3::new(0.03, 0.048, 0.03), [1.0, 0.5, 0.12], Material::Glow),
-            shape(Shape::Sphere, Vec3::new(0.423, 0.054, 0.0), Vec3::splat(0.024), 0.0, [0.35, 0.55, 1.0], Material::Glow),
+            part(
+                Shape::Cone,
+                Vec3::new(0.402, 0.054, 0.0),
+                -z,
+                -x,
+                Vec3::new(0.054, 0.048, 0.054),
+                BRASS,
+                Material::Metal,
+            ),
+            part(
+                Shape::Cone,
+                Vec3::new(0.444, 0.054, 0.0),
+                z,
+                x,
+                Vec3::new(0.03, 0.048, 0.03),
+                [1.0, 0.5, 0.12],
+                Material::Glow,
+            ),
+            shape(
+                Shape::Sphere,
+                Vec3::new(0.423, 0.054, 0.0),
+                Vec3::splat(0.024),
+                0.0,
+                [0.35, 0.55, 1.0],
+                Material::Glow,
+            ),
         ],
         Base::ArcGun => {
             let arc = [0.45, 0.9, 1.0];
@@ -1098,7 +1190,13 @@ pub fn weapon_parts(base: Base, grade: Grade) -> Vec<Instance> {
             bar(0.3, 0.95, 0.018, [0.45, 0.9, 1.0], Material::Glow),
         ],
         Base::RocketLauncher => vec![
-            along(Vec3::new(-0.2, 0.08, 0.0), Vec3::new(0.65, 0.08, 0.0), 0.16, [0.32, 0.36, 0.26], Material::Metal),
+            along(
+                Vec3::new(-0.2, 0.08, 0.0),
+                Vec3::new(0.65, 0.08, 0.0),
+                0.16,
+                [0.32, 0.36, 0.26],
+                Material::Metal,
+            ),
             along(Vec3::new(0.6, 0.08, 0.0), Vec3::new(0.7, 0.08, 0.0), 0.2, DARK, Material::Metal),
             block(Vec3::new(0.0, -0.06, 0.0), Vec3::new(0.06, 0.14, 0.05), DARK, Material::Metal),
         ],
@@ -1166,7 +1264,15 @@ fn trail(f: &Figure, s: Swipe, out: &mut Vec<Instance>) {
             let x = d.normalize();
             // Each piece overlaps the next so the arc reads as one stroke.
             let size = Vec3::new(d.length() * 1.6, w, w);
-            out.push(part(Shape::Sphere, (pair[0] + pair[1]) / 2.0, x, x.any_orthonormal_vector(), size, s.color, Material::Glow));
+            out.push(part(
+                Shape::Sphere,
+                (pair[0] + pair[1]) / 2.0,
+                x,
+                x.any_orthonormal_vector(),
+                size,
+                s.color,
+                Material::Glow,
+            ));
         }
     }
 }
@@ -1212,8 +1318,24 @@ fn holding(weapon: Weapon, place: Mat4, forged: bool) -> Placed {
 fn round_shield(c: Vec3, across: Vec3, n: Vec3, paint: [f32; 3]) -> Vec<Instance> {
     let up = across.cross(n);
     let mut parts = vec![
-        part(Shape::Cylinder, c, across, n, Vec3::new(0.384, 0.027, 0.384), [0.48, 0.32, 0.18], Material::Wood),
-        part(Shape::Cylinder, c + n * 0.012, across, n, Vec3::new(0.276, 0.006, 0.276), paint, Material::Plain),
+        part(
+            Shape::Cylinder,
+            c,
+            across,
+            n,
+            Vec3::new(0.384, 0.027, 0.384),
+            [0.48, 0.32, 0.18],
+            Material::Wood,
+        ),
+        part(
+            Shape::Cylinder,
+            c + n * 0.012,
+            across,
+            n,
+            Vec3::new(0.276, 0.006, 0.276),
+            paint,
+            Material::Plain,
+        ),
         part(Shape::Ring, c, across, n, Vec3::new(0.396, 0.39, 0.396), IRON, Material::Metal),
         part(Shape::Sphere, c + n * 0.015, across, n, Vec3::new(0.102, 0.066, 0.102), STEEL, Material::Metal),
     ];
@@ -1236,7 +1358,14 @@ fn weapon_aura(tip: f32, glow: u8) -> Vec<Instance> {
     let color = if glow >= 5 { [1.0, 0.8, 0.3] } else { [0.85, 0.5, 1.0] };
     let mut out = vec![shape(Shape::Sphere, Vec3::X * tip, Vec3::splat(0.08 + 0.14 * t), 0.0, color, Material::Glow)];
     if glow >= 5 {
-        out.push(shape(Shape::Torus, Vec3::X * (tip * 0.6), Vec3::splat(0.1 + 0.12 * t), 0.0, color, Material::Glow));
+        out.push(shape(
+            Shape::Torus,
+            Vec3::X * (tip * 0.6),
+            Vec3::splat(0.1 + 0.12 * t),
+            0.0,
+            color,
+            Material::Glow,
+        ));
     }
     out
 }
@@ -1258,7 +1387,12 @@ fn fire_wheels(f: &Figure, now_s: f32, out: &mut Vec<Instance>) -> Option<PointL
         let frame = Mat4::from_cols(ahead.extend(0.0), Vec3::Y.extend(0.0), right.extend(0.0), at.extend(1.0));
         out.extend(placed(frame, loot::fire_wheel(-now_s * 14.0, now_s)));
     }
-    Some(PointLight { pos: mid + Vec3::Y * loot::WHEEL, radius: 4.0, color: [1.0, 0.5, 0.15], intensity: 1.8 })
+    Some(PointLight {
+        pos: mid + Vec3::Y * loot::WHEEL,
+        radius: 4.0,
+        color: [1.0, 0.5, 0.15],
+        intensity: 1.8,
+    })
 }
 
 /// How high a figure's foot joint stands over its sole.
@@ -1272,10 +1406,7 @@ fn joint_at(f: &Figure, j: Joint) -> Vec3 {
 /// Where `j` of `f` is, and its own frame turned as the body has turned it
 /// from standing: +Z ahead, +X its left.
 fn torso(f: &Figure, j: Joint) -> (Vec3, Mat3) {
-    let rest = Figure {
-        pose: Pose::default(),
-        ..*f
-    };
+    let rest = Figure { pose: Pose::default(), ..*f };
     let turned = match (figure::joint(f, j), figure::joint(&rest, j)) {
         (Some(now), Some(then)) => Mat3::from(now.matrix3) * Mat3::from(then.matrix3).inverse(),
         _ => Mat3::IDENTITY,
@@ -1424,7 +1555,17 @@ fn arrow(nock: Vec3, dir: Vec3) -> [Instance; 4] {
     let d = dir.normalize_or(Vec3::Z);
     let head = nock + d * 0.492;
     let up = d.cross(d.any_orthonormal_vector()).normalize();
-    let fletch = |side: Vec3| part(Shape::Prism, nock + d * 0.042, side, -d, Vec3::new(0.003, 0.054, 0.027), [0.85, 0.15, 0.1], Material::Fabric);
+    let fletch = |side: Vec3| {
+        part(
+            Shape::Prism,
+            nock + d * 0.042,
+            side,
+            -d,
+            Vec3::new(0.003, 0.054, 0.027),
+            [0.85, 0.15, 0.1],
+            Material::Fabric,
+        )
+    };
     [
         along(nock, head, 0.0072, [0.7, 0.55, 0.35], Material::Wood),
         part(Shape::Cone, head + d * 0.021, up, d, Vec3::new(0.021, 0.042, 0.0072), STEEL, Material::Metal),
@@ -1456,10 +1597,31 @@ fn creature(s: Species, feet: Vec3, yaw: f32, phase: f32, out: &mut Vec<Instance
     match s {
         Species::GiantSpider | Species::Spiderling | Species::BroodMother => {
             let shell = [0.13, 0.1, 0.12];
-            out.push(shape(Shape::Blob, at(0.0, 0.62, -0.45), Vec3::new(1.0, 0.8, 1.2) * k, yaw, shell, Material::Plain));
-            out.push(shape(Shape::Blob, at(0.0, 0.55, 0.25), Vec3::new(0.6, 0.5, 0.6) * k, yaw, shell, Material::Plain));
+            out.push(shape(
+                Shape::Blob,
+                at(0.0, 0.62, -0.45),
+                Vec3::new(1.0, 0.8, 1.2) * k,
+                yaw,
+                shell,
+                Material::Plain,
+            ));
+            out.push(shape(
+                Shape::Blob,
+                at(0.0, 0.55, 0.25),
+                Vec3::new(0.6, 0.5, 0.6) * k,
+                yaw,
+                shell,
+                Material::Plain,
+            ));
             for x in [-0.12, 0.12] {
-                out.push(shape(Shape::Sphere, at(x, 0.65, 0.52), Vec3::splat(0.08 * k), 0.0, [1.0, 0.15, 0.1], Material::Glow));
+                out.push(shape(
+                    Shape::Sphere,
+                    at(x, 0.65, 0.52),
+                    Vec3::splat(0.08 * k),
+                    0.0,
+                    [1.0, 0.15, 0.1],
+                    Material::Glow,
+                ));
             }
             for side in [-1.0f32, 1.0] {
                 for i in 0..4 {
@@ -1479,9 +1641,23 @@ fn creature(s: Species, feet: Vec3, yaw: f32, phase: f32, out: &mut Vec<Instance
             let hide = [0.24, 0.33, 0.17];
             out.push(along(at(0.0, 0.35, -2.6), at(0.0, 0.35, 0.6), 0.85 * k, hide, Material::Plain));
             out.push(along(at(0.0, 0.3, 0.6), at(0.0, 0.25, 1.8), 0.42 * k, hide, Material::Plain));
-            out.push(shape(Shape::Cone, at(0.0, 0.3, -3.4), Vec3::new(0.4, 1.6, 0.25) * k, yaw, hide, Material::Plain));
+            out.push(shape(
+                Shape::Cone,
+                at(0.0, 0.3, -3.4),
+                Vec3::new(0.4, 1.6, 0.25) * k,
+                yaw,
+                hide,
+                Material::Plain,
+            ));
             for x in [-0.1, 0.1] {
-                out.push(shape(Shape::Sphere, at(x, 0.55, 0.75), Vec3::splat(0.09 * k), 0.0, [0.95, 0.85, 0.2], Material::Glow));
+                out.push(shape(
+                    Shape::Sphere,
+                    at(x, 0.55, 0.75),
+                    Vec3::splat(0.09 * k),
+                    0.0,
+                    [0.95, 0.85, 0.2],
+                    Material::Glow,
+                ));
             }
             for (x, z) in [(-1.0f32, 0.3), (1.0, 0.3), (-1.0, -1.6), (1.0, -1.6)] {
                 let swing = (phase * std::f32::consts::TAU + x * 1.5 + z).sin() * 0.25;
@@ -1511,7 +1687,14 @@ fn bar(a: &ActorState, ally: bool, cam_yaw: f32, out: &mut Vec<Instance>) {
     let w = if guards(a) { 2.0 } else { 1.0 };
     let frac = f32::from(a.hp.min(100)) / 100.0;
     let side = Quat::from_rotation_y(cam_yaw) * Vec3::X;
-    out.push(shape(Shape::Box, top, Vec3::new(w + 0.06, 0.12, 0.02), cam_yaw, [0.05, 0.05, 0.05], Material::Plain));
+    out.push(shape(
+        Shape::Box,
+        top,
+        Vec3::new(w + 0.06, 0.12, 0.02),
+        cam_yaw,
+        [0.05, 0.05, 0.05],
+        Material::Plain,
+    ));
     let fill = if ally {
         [0.2, 0.95, 0.35]
     } else if guards(a) {
@@ -1538,7 +1721,14 @@ fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
     match f.look {
         ShotLook::Arrow => {
             out.push(rod(at - dir * 0.6, at, [0.03, 0.03], [0.8, 0.68, 0.48], Material::Wood));
-            out.push(shape(Shape::Cone, at + dir * 0.05, Vec3::new(0.06, 0.12, 0.06), 0.0, [1.0, 0.85, 0.2], Material::Glow));
+            out.push(shape(
+                Shape::Cone,
+                at + dir * 0.05,
+                Vec3::new(0.06, 0.12, 0.06),
+                0.0,
+                [1.0, 0.85, 0.2],
+                Material::Glow,
+            ));
         }
         ShotLook::Bullet => out.push(rod(at - dir * 0.7, at, [0.04, 0.04], [1.0, 0.9, 0.4], Material::Glow)),
         ShotLook::Bolt => out.push(shape(Shape::Sphere, at, Vec3::splat(0.25), 0.0, [0.4, 1.0, 0.85], Material::Glow)),
@@ -1549,7 +1739,14 @@ fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
         }
         ShotLook::Bomb => {
             out.push(shape(Shape::Sphere, at, Vec3::splat(0.35), 0.0, [0.15, 0.15, 0.15], Material::Metal));
-            out.push(shape(Shape::Sphere, at + Vec3::Y * 0.22, Vec3::splat(0.1), 0.0, [1.0, 0.6, 0.1], Material::Glow));
+            out.push(shape(
+                Shape::Sphere,
+                at + Vec3::Y * 0.22,
+                Vec3::splat(0.1),
+                0.0,
+                [1.0, 0.6, 0.1],
+                Material::Glow,
+            ));
         }
         ShotLook::Slug => {
             out.push(rod(at - dir * 2.4, at, [0.05, 0.05], [0.45, 0.9, 1.0], Material::Glow));
@@ -1560,7 +1757,44 @@ fn flight(f: &FlightView, out: &mut Vec<Instance>, now_s: f32) {
             let s = 0.22 + (now_s * 30.0 + f.id as f32).sin().abs() * 0.12;
             out.push(shape(Shape::Blob, at - dir * 0.6, Vec3::splat(s), f.yaw, [1.0, 0.55, 0.12], Material::Glow));
         }
+        ShotLook::Fireball => {
+            let s = 0.9 + (now_s * 18.0 + f.id as f32).sin().abs() * 0.25;
+            out.push(shape(Shape::Blob, at, Vec3::splat(s), f.yaw, [1.0, 0.4, 0.06], Material::Glow));
+            out.push(shape(Shape::Blob, at - dir * 0.9, Vec3::splat(s * 0.6), f.yaw, [1.0, 0.7, 0.2], Material::Glow));
+        }
+        ShotLook::Hailstone => {
+            out.push(shape(Shape::Blob, at, Vec3::splat(0.9), f.yaw, [0.75, 0.92, 1.0], Material::Glow));
+            out.push(rod(at - dir * 1.6, at, [0.12, 0.12], [0.55, 0.8, 1.0], Material::Glow));
+        }
     }
+}
+
+/// A dark ring on the ground where a falling ball will land, closing in as
+/// it falls.
+fn landing(map: &Map, f: &FlightView, out: &mut Vec<Instance>) {
+    if !matches!(f.look, ShotLook::Fireball | ShotLook::Hailstone) || f.rise >= 0.0 {
+        return;
+    }
+    let Some(floor) = map.height(f.pos) else {
+        return;
+    };
+    let up = (f.z - floor).max(0.0);
+    let at = f.pos + game::geom::facing(f.yaw) * (up / -f.rise);
+    let Some(floor) = map.height(at) else { return };
+    // A ring's size is its diameter: the burst's, 4 m, once it lands.
+    let r = 4.0 * (1.0 + up / 16.0);
+    let tint = match f.look {
+        ShotLook::Fireball => [0.9, 0.25, 0.05],
+        _ => [0.4, 0.7, 1.0],
+    };
+    out.push(shape(
+        Shape::Ring,
+        Vec3::new(at.x, floor + 0.05, at.y),
+        Vec3::new(r, 1.0, r),
+        0.0,
+        tint,
+        Material::Glow,
+    ));
 }
 
 /// A short-lived visual: a burst, a heal, a level up.
@@ -1597,22 +1831,28 @@ impl Painter {
     pub fn events(&mut self, view: &ViewState<'_>, events: &[Event], now_ms: f64) {
         for e in events {
             let fx = match *e {
-                Event::Burst { at, radius } => Some((ground(view.map, at), radius, [1.0, 0.5, 0.1, 0.55], false)),
-                Event::Healed { target, .. } => view
-                    .actor(target)
-                    .map(|a| (feet(a.body), 1.0, [0.3, 1.0, 0.45, 0.5], true)),
-                Event::LevelUp { who, .. } => view
-                    .actor(who)
-                    .map(|a| (feet(a.body), 1.6, [1.0, 0.85, 0.2, 0.6], true)),
-                Event::Revived { who } | Event::Respawned { who } => view
-                    .actor(who)
-                    .map(|a| (feet(a.body), 1.4, [1.0, 1.0, 0.8, 0.5], true)),
+                Event::Burst { at, radius } => {
+                    let tint = match view.map.route.theme_at(at) {
+                        Theme::IceCave => [0.6, 0.85, 1.0, 0.55],
+                        _ => [1.0, 0.5, 0.1, 0.55],
+                    };
+                    Some((ground(view.map, at), radius, tint, false))
+                }
+                Event::Healed { target, .. } => view.actor(target).map(|a| (feet(a.body), 1.0, [0.3, 1.0, 0.45, 0.5], true)),
+                Event::LevelUp { who, .. } => view.actor(who).map(|a| (feet(a.body), 1.6, [1.0, 0.85, 0.2, 0.6], true)),
+                Event::Revived { who } | Event::Respawned { who } => view.actor(who).map(|a| (feet(a.body), 1.4, [1.0, 1.0, 0.8, 0.5], true)),
                 _ => None,
             };
             if let Some((at, radius, color, rise)) = fx
                 && self.effects.len() < 64
             {
-                self.effects.push(Effect { at, radius, color, born_ms: now_ms, rise });
+                self.effects.push(Effect {
+                    at,
+                    radius,
+                    color,
+                    born_ms: now_ms,
+                    rise,
+                });
             }
         }
     }
@@ -1676,7 +1916,12 @@ impl Painter {
                         Look::Beast(s) => match construct(s) {
                             Some((color, glows)) => {
                                 if glows {
-                                    self.lights.push(PointLight { pos: feet + Vec3::Y * 1.2, radius: 6.0, color, intensity: 2.5 });
+                                    self.lights.push(PointLight {
+                                        pos: feet + Vec3::Y * 1.2,
+                                        radius: 6.0,
+                                        color,
+                                        intensity: 2.5,
+                                    });
                                 }
                                 (color, if glows { Outfit::Smith } else { Outfit::Guard })
                             }
@@ -1697,8 +1942,12 @@ impl Painter {
                         pose,
                         scale: gait::scale(a.look),
                     };
-                    if let Look::Hero { weapon, shield, weapon_glow, .. } = a.look {
-                        self.lights.extend(held(&f, weapon, weapon_glow, shield, gaits.hold(a.id), &mut self.instances, &mut self.models));
+                    if let Look::Hero {
+                        weapon, shield, weapon_glow, ..
+                    } = a.look
+                    {
+                        self.lights
+                            .extend(held(&f, weapon, weapon_glow, shield, gaits.hold(a.id), &mut self.instances, &mut self.models));
                     }
                     if let Look::Hero { wheels: true, .. } = a.look {
                         self.lights.extend(fire_wheels(&f, now_s + a.id.0 as f32, &mut self.instances));
@@ -1720,12 +1969,26 @@ impl Painter {
                 }
                 None => {
                     // A turret: a post with a gun that turns.
-                    self.instances.push(shape(Shape::Cylinder, feet + Vec3::Y * 0.5, Vec3::new(0.5, 1.0, 0.5), 0.0, DARK, Material::Metal));
+                    self.instances.push(shape(
+                        Shape::Cylinder,
+                        feet + Vec3::Y * 0.5,
+                        Vec3::new(0.5, 1.0, 0.5),
+                        0.0,
+                        DARK,
+                        Material::Metal,
+                    ));
                     self.instances.extend(placed(
                         aimed(feet + Vec3::Y * 1.1, engine::facing(a.body.yaw)),
                         weapon_parts(Base::Gun, Grade::Mundane),
                     ));
-                    self.instances.push(shape(Shape::Sphere, feet + Vec3::Y * 1.05, Vec3::splat(0.25), 0.0, [0.4, 0.8, 1.0], Material::Glow));
+                    self.instances.push(shape(
+                        Shape::Sphere,
+                        feet + Vec3::Y * 1.05,
+                        Vec3::splat(0.25),
+                        0.0,
+                        [0.4, 0.8, 1.0],
+                        Material::Glow,
+                    ));
                 }
             }
             if guards(a) {
@@ -1747,7 +2010,14 @@ impl Painter {
                 });
             }
             if a.flags & flag::GUARD != 0 {
-                self.instances.push(shape(Shape::Ring, feet + Vec3::Y * 1.0, Vec3::new(1.6, 1.0, 1.6), 0.0, [0.4, 0.7, 1.0], Material::Glow));
+                self.instances.push(shape(
+                    Shape::Ring,
+                    feet + Vec3::Y * 1.0,
+                    Vec3::new(1.6, 1.0, 1.6),
+                    0.0,
+                    [0.4, 0.7, 1.0],
+                    Material::Glow,
+                ));
             }
             if a.flags & flag::COMPANION != 0 || party.contains(&a.id) && view.me.is_some_and(|m| m.id != a.id) {
                 self.wedges.push(Wedge {
@@ -1768,6 +2038,7 @@ impl Painter {
         }
         for f in &view.flights {
             flight(f, &mut self.instances, now_s);
+            landing(view.map, f, &mut self.instances);
         }
         for l in view.loot {
             loot::loot(view.map, l, now_s, &mut self.instances, &mut self.wedges);
@@ -1872,7 +2143,10 @@ pub fn underwater(env: Environment) -> Environment {
         haze: [MURK[0], MURK[1], MURK[2], 1.0],
         sun_color: env.sun_color.map(|c| c * 0.55),
         fog: [0.5, 16.0],
-        grade: engine::Grade { gain: [0.75, 0.95, 1.0], ..env.grade },
+        grade: engine::Grade {
+            gain: [0.75, 0.95, 1.0],
+            ..env.grade
+        },
         ..env
     }
 }
@@ -1908,7 +2182,12 @@ mod tests {
             let trees = c
                 .props
                 .iter()
-                .filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Rock(_) | PropKind::Bush | PropKind::FlowerBush))
+                .filter(|p| {
+                    matches!(
+                        p.kind,
+                        PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Rock(_) | PropKind::Bush | PropKind::FlowerBush
+                    )
+                })
                 .count();
             assert_eq!(art.models.len(), trees);
             for m in &art.models {
@@ -2014,7 +2293,12 @@ mod tests {
                         m.at + m.turn * (m.scale * (lo + hi) / 2.0)
                     });
                     let grips = models.iter().map(|m| m.at);
-                    parts.iter().map(|p| p.model.w_axis.truncate()).chain(middles).chain(grips).collect::<Vec<Vec3>>()
+                    parts
+                        .iter()
+                        .map(|p| p.model.w_axis.truncate())
+                        .chain(middles)
+                        .chain(grips)
+                        .collect::<Vec<Vec3>>()
                 };
                 let to_hand = |at: &[Vec3]| at.iter().map(|p| p.distance(right)).fold(f32::INFINITY, f32::min);
                 let (slung, drawn) = (parts(Hold { drawn: false, ..Hold::READY }), parts(Hold::READY));

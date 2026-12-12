@@ -271,7 +271,9 @@ pub enum PropKind {
     /// A round tower on a town's wall; `size` is its drum.
     Tower,
     /// Across a town's opening until its guardian falls.
-    Gate { town: u16 },
+    Gate {
+        town: u16,
+    },
     Chest,
     /// Mined by mechanics.
     Ore(Material),
@@ -307,12 +309,7 @@ impl PropKind {
     pub fn usable(self) -> bool {
         matches!(
             self,
-            PropKind::Chest
-                | PropKind::Ore(_)
-                | PropKind::Log
-                | PropKind::Shrine
-                | PropKind::Stall
-                | PropKind::Anvil
+            PropKind::Chest | PropKind::Ore(_) | PropKind::Log | PropKind::Shrine | PropKind::Stall | PropKind::Anvil
         )
     }
 }
@@ -329,12 +326,7 @@ pub struct Prop {
 
 impl Prop {
     fn new(kind: PropKind, pos: Vec2, yaw: f32, size: Vec3) -> Prop {
-        Prop {
-            kind,
-            pos,
-            yaw,
-            size,
-        }
+        Prop { kind, pos, yaw, size }
     }
 
     /// What it blocks. A gate blocks while `open` is false.
@@ -349,19 +341,11 @@ impl Prop {
     }
 
     pub fn solid(&self, open: bool) -> Option<Footprint> {
-        let circle = |radius: f32| {
-            Some(Footprint::Circle {
-                center: self.pos,
-                radius,
-            })
-        };
+        let circle = |radius: f32| Some(Footprint::Circle { center: self.pos, radius });
         match self.kind {
             PropKind::Tree(_) | PropKind::Pine(_) => circle(0.45 * self.size.x),
             PropKind::Rock(_) => circle(0.9 * self.size.x),
-            PropKind::House(_) => Some(Footprint::Aabb(Aabb2::centered(
-                self.pos,
-                Vec2::new(self.size.x / 2.0, self.size.z / 2.0),
-            ))),
+            PropKind::House(_) => Some(Footprint::Aabb(Aabb2::centered(self.pos, Vec2::new(self.size.x / 2.0, self.size.z / 2.0)))),
             // A post faces out of town, so its wall runs across its yaw.
             PropKind::Post(_) => {
                 let along = facing(self.yaw + std::f32::consts::FRAC_PI_2);
@@ -702,11 +686,7 @@ impl Route {
             let (a, b) = (w[0], w[1]);
             let ab = b - a;
             let len2 = ab.dot(ab);
-            let t = if len2 > 0.0 {
-                ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
+            let t = if len2 > 0.0 { ((p - a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
             let distance = p.distance(a + ab * t);
             if distance < best.distance {
                 best = Piece {
@@ -721,9 +701,7 @@ impl Route {
 
     /// The river whose banks hold `p`, if any.
     pub fn river_near(&self, p: Vec2, pad: f32) -> Option<&River> {
-        self.rivers
-            .values()
-            .find(|r| r.off_course(p) <= RIVER_HALF + RIVER_BANK + pad)
+        self.rivers.values().find(|r| r.off_course(p) <= RIVER_HALF + RIVER_BANK + pad)
     }
 
     /// The leg `p` lies on: town `n`'s safe circle keeps the theme of the
@@ -772,10 +750,7 @@ impl Route {
         // The path holds four points per leg, so town n is path[4n].
         let at = 4 * n;
         let c = self.path.get(at).copied().unwrap_or(Vec2::ZERO);
-        let dir = |i: Option<usize>| {
-            i.and_then(|i| self.path.get(i))
-                .map(|&p| (p - c).normalize_or_zero())
-        };
+        let dir = |i: Option<usize>| i.and_then(|i| self.path.get(i)).map(|&p| (p - c).normalize_or_zero());
         (dir(at.checked_sub(1)), dir(Some(at + 1)))
     }
 
@@ -883,9 +858,7 @@ impl Map {
     /// Builds `key` if it is not built yet.
     pub fn ensure(&mut self, key: ChunkKey) -> &Chunk {
         let (seed, route) = (self.seed, &self.route);
-        self.chunks
-            .entry(key)
-            .or_insert_with(|| generate(seed, key, route))
+        self.chunks.entry(key).or_insert_with(|| generate(seed, key, route))
     }
 
     pub fn insert(&mut self, chunk: Chunk) {
@@ -950,12 +923,7 @@ impl Map {
         };
         match c.theme {
             Theme::IceCave => Footing::Ice,
-            Theme::SnowPeak
-                if self.route.town_at(p).is_none()
-                    && c.roads.iter().all(|r| r.distance(p) > ROAD_WIDTH / 2.0 + 0.5) =>
-            {
-                Footing::Snow
-            }
+            Theme::SnowPeak if self.route.town_at(p).is_none() && c.roads.iter().all(|r| r.distance(p) > ROAD_WIDTH / 2.0 + 0.5) => Footing::Snow,
             _ => Footing::Ground,
         }
     }
@@ -973,9 +941,7 @@ impl Map {
 
 /// SplitMix64 over the seed, two coordinates, and a salt.
 pub(crate) fn mix(seed: u64, a: i64, b: i64) -> u64 {
-    let mut z = seed
-        ^ (a as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        ^ (b as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+    let mut z = seed ^ (a as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (b as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^ (z >> 31)
@@ -1077,13 +1043,9 @@ pub fn height_at(seed: u64, route: &Route, p: Vec2) -> f32 {
     let road = piece.distance;
     let (n, town) = route.nearest_town(p);
     let lair = route.lair(n).map_or(f32::INFINITY, |l| l.distance(p));
-    let theme = if town <= TOWN_RADIUS {
-        route.legs.get(n)
-    } else {
-        route.legs.get(piece.leg)
-    }
-    .copied()
-    .unwrap_or(Theme::Grassland);
+    let theme = if town <= TOWN_RADIUS { route.legs.get(n) } else { route.legs.get(piece.leg) }
+        .copied()
+        .unwrap_or(Theme::Grassland);
 
     let pad = ROAD_WIDTH + 6.0;
     let open = smoothstep(0.0, FLAT_FADE, road - pad)
@@ -1104,9 +1066,7 @@ pub fn height_at(seed: u64, route: &Route, p: Vec2) -> f32 {
             // standing back where a guardian waits and around a town.
             let wide = 8.0 * (1.0 - smoothstep(10.0, 30.0, lair));
             let from = CAVE_FLOOR + wide;
-            walls = (20.0 + 12.0 * noise(seed, p, 26.0, 33))
-                * smoothstep(from, from + 5.0, road)
-                * smoothstep(TOWN_RADIUS + 6.0, TOWN_RADIUS + 20.0, town);
+            walls = (20.0 + 12.0 * noise(seed, p, 26.0, 33)) * smoothstep(from, from + 5.0, road) * smoothstep(TOWN_RADIUS + 6.0, TOWN_RADIUS + 20.0, town);
             detail = detail.min(1.5);
             if theme == Theme::LavaCave {
                 ground -= 2.2 * lava_channel(seed, p, road) * smoothstep(TOWN_RADIUS + 4.0, TOWN_RADIUS + 10.0, town);
@@ -1142,8 +1102,8 @@ pub fn height_at(seed: u64, route: &Route, p: Vec2) -> f32 {
         let dry = r.level + 0.3;
         h += (dry - h).max(0.0) * (1.0 - smoothstep(RIVER_HALF + 60.0, RIVER_HALF + 100.0, r.off_course(p)));
         let d = p - r.center;
-        let bed = (1.0 - smoothstep(RIVER_HALF, RIVER_HALF + RIVER_BANK, r.across(p)))
-            * (1.0 - smoothstep(RIVER_REACH - 30.0, RIVER_REACH, d.dot(r.flow).abs()));
+        let bed =
+            (1.0 - smoothstep(RIVER_HALF, RIVER_HALF + RIVER_BANK, r.across(p))) * (1.0 - smoothstep(RIVER_REACH - 30.0, RIVER_REACH, d.dot(r.flow).abs()));
         h += (r.level - RIVER_DEPTH - h) * bed;
     }
     h.clamp(0.0, MAX_HEIGHT)
@@ -1157,11 +1117,7 @@ fn valley_spread(v: &Valley, p: Vec2) -> f32 {
 fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let ab = b - a;
     let len2 = ab.dot(ab);
-    let t = if len2 > 0.0 {
-        ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let t = if len2 > 0.0 { ((p - a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
     p.distance(a + ab * t)
 }
 
@@ -1235,26 +1191,11 @@ pub fn town_props(seed: u64, route: &Route, n: usize) -> Vec<Prop> {
             }
         }
     }
-    props.push(Prop::new(
-        PropKind::Waystone,
-        c + Vec2::new(0.0, 0.0),
-        0.0,
-        Vec3::new(1.0, 2.2, 1.0),
-    ));
+    props.push(Prop::new(PropKind::Waystone, c + Vec2::new(0.0, 0.0), 0.0, Vec3::new(1.0, 2.2, 1.0)));
     // Stall and anvil sit beside the square, off the road.
     let side = out.or(into).map_or(Vec2::new(1.0, 0.0), |d| Vec2::new(-d.y, d.x));
-    props.push(Prop::new(
-        PropKind::Stall,
-        c + side * 6.0,
-        yaw_of(-side),
-        Vec3::new(2.4, 2.2, 1.6),
-    ));
-    props.push(Prop::new(
-        PropKind::Anvil,
-        c - side * 6.0,
-        yaw_of(side),
-        Vec3::new(1.0, 0.9, 0.6),
-    ));
+    props.push(Prop::new(PropKind::Stall, c + side * 6.0, yaw_of(-side), Vec3::new(2.4, 2.2, 1.6)));
+    props.push(Prop::new(PropKind::Anvil, c - side * 6.0, yaw_of(side), Vec3::new(1.0, 0.9, 0.6)));
     let houses = match stage {
         Stage::Hamlet => 4 + rng.below(3),
         Stage::Village => 6 + rng.below(2),
@@ -1286,11 +1227,7 @@ pub fn town_props(seed: u64, route: &Route, n: usize) -> Vec<Prop> {
             continue;
         }
         let (w, d) = (rng.range(wide[0], wide[1]), rng.range(4.5, 6.5));
-        let (w, d) = if dir.x.abs() > dir.y.abs() {
-            (d, w)
-        } else {
-            (w, d)
-        };
+        let (w, d) = if dir.x.abs() > dir.y.abs() { (d, w) } else { (w, d) };
         let room = Aabb2::centered(c + dir * 14.0, Vec2::new(w / 2.0 + 0.5, d / 2.0 + 0.5));
         if built.iter().any(|b| b.overlaps(&room)) {
             continue;
@@ -1316,10 +1253,7 @@ fn wrap_angle(a: f32) -> f32 {
 }
 
 fn angle_between(a: Vec2, b: Vec2) -> f32 {
-    a.normalize_or_zero()
-        .dot(b.normalize_or_zero())
-        .clamp(-1.0, 1.0)
-        .acos()
+    a.normalize_or_zero().dot(b.normalize_or_zero()).clamp(-1.0, 1.0).acos()
 }
 
 fn yaw_of(d: Vec2) -> f32 {
@@ -1409,12 +1343,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
             });
             for i in 0..5 {
                 let a = i as f32 * 1.3;
-                props.push(Prop::new(
-                    PropKind::Bones,
-                    lair + facing(a) * (4.0 + i as f32),
-                    a,
-                    Vec3::new(1.0, 1.0, 1.0),
-                ));
+                props.push(Prop::new(PropKind::Bones, lair + facing(a) * (4.0 + i as f32), a, Vec3::new(1.0, 1.0, 1.0)));
             }
         }
     }
@@ -1431,10 +1360,7 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
             .towns
             .iter()
             .enumerate()
-            .all(|(n, t)| {
-                t.distance(p) > TOWN_RADIUS + 5.0
-                    && route.lair(n).is_none_or(|l| l.distance(p) > 12.0)
-            })
+            .all(|(n, t)| t.distance(p) > TOWN_RADIUS + 5.0 && route.lair(n).is_none_or(|l| l.distance(p) > 12.0))
     };
 
     // A side goal, now and then, away from road and town.
@@ -1478,19 +1404,11 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
     let cells = (CHUNK / cell) as i32;
     for gz in 0..cells {
         for gx in 0..cells {
-            let p = key.origin()
-                + Vec2::new(
-                    (gx as f32 + rng.range(0.15, 0.85)) * cell,
-                    (gz as f32 + rng.range(0.15, 0.85)) * cell,
-                );
+            let p = key.origin() + Vec2::new((gx as f32 + rng.range(0.15, 0.85)) * cell, (gz as f32 + rng.range(0.15, 0.85)) * cell);
             let roll = rng.unit();
             let yaw = rng.range(0.0, std::f32::consts::TAU);
             let s = rng.range(0.75, 1.25);
-            if road_dist(p) < ROAD_WIDTH + 2.5
-                || !town_clear(p)
-                || cleared.iter().any(|(q, r)| q.distance(p) < *r)
-                || !dry(p)
-            {
+            if road_dist(p) < ROAD_WIDTH + 2.5 || !town_clear(p) || cleared.iter().any(|(q, r)| q.distance(p) < *r) || !dry(p) {
                 continue;
             }
             if let Some(r) = river
@@ -1656,11 +1574,9 @@ fn lay(piece: &SetPiece, anchor: Vec2, yaw: f32, rng: &mut Rng, level: u8, (them
 /// Recruitable heroes' names, indexed by `Spawn::Hero::name`.
 pub fn hero_name(i: u16) -> &'static str {
     const N: [&str; 64] = [
-        "Lin", "Mei", "Bai", "Chen", "Yun", "Feng", "Hua", "Jin", "Lan", "Lei", "Ming", "Ning",
-        "Qing", "Rui", "Shan", "Tao", "Wei", "Xia", "Yan", "Zhi", "An", "Bo", "Cai", "Dan", "En",
-        "Fang", "Gang", "Hao", "Jun", "Kai", "Li", "Mo", "Nan", "Ou", "Ping", "Qiu", "Ren", "Song",
-        "Tian", "Wu", "Xin", "Yu", "Zhao", "Ash", "Brin", "Cole", "Dara", "Eli", "Fenn", "Gale",
-        "Hale", "Ivo", "Juno", "Kit", "Lark", "Mira", "Nell", "Orin", "Pax", "Quin", "Rhea",
+        "Lin", "Mei", "Bai", "Chen", "Yun", "Feng", "Hua", "Jin", "Lan", "Lei", "Ming", "Ning", "Qing", "Rui", "Shan", "Tao", "Wei", "Xia", "Yan", "Zhi", "An",
+        "Bo", "Cai", "Dan", "En", "Fang", "Gang", "Hao", "Jun", "Kai", "Li", "Mo", "Nan", "Ou", "Ping", "Qiu", "Ren", "Song", "Tian", "Wu", "Xin", "Yu",
+        "Zhao", "Ash", "Brin", "Cole", "Dara", "Eli", "Fenn", "Gale", "Hale", "Ivo", "Juno", "Kit", "Lark", "Mira", "Nell", "Orin", "Pax", "Quin", "Rhea",
         "Sage", "Tamsin", "Vale",
     ];
     N[usize::from(i) % N.len()]
@@ -1694,7 +1610,11 @@ mod tests {
         let mean = forest.iter().sum::<usize>() as f32 / forest.len() as f32;
         let groves = forest.iter().filter(|&&n| n as f32 > mean * 1.4).count();
         let clearings = forest.iter().filter(|&&n| (n as f32) < mean * 0.6).count();
-        assert!(groves >= 5 && clearings >= 5, "{groves} groves, {clearings} clearings of {}: {forest:?}", forest.len());
+        assert!(
+            groves >= 5 && clearings >= 5,
+            "{groves} groves, {clearings} clearings of {}: {forest:?}",
+            forest.len()
+        );
     }
 
     #[test]
@@ -1721,9 +1641,7 @@ mod tests {
             let mut last: Option<(Stage, f32, f32)> = None;
             for n in 0..MAX_TOWNS {
                 let props = town_props(seed, &r, n);
-                let heights = |k: fn(PropKind) -> bool| -> Vec<f32> {
-                    props.iter().filter(|p| k(p.kind)).map(|p| p.size.y).collect()
-                };
+                let heights = |k: fn(PropKind) -> bool| -> Vec<f32> { props.iter().filter(|p| k(p.kind)).map(|p| p.size.y).collect() };
                 let walls = mean(&heights(|k| matches!(k, PropKind::Post(_))));
                 let houses = mean(&heights(|k| matches!(k, PropKind::House(_))));
                 let stage = Stage::of(n);
@@ -1806,8 +1724,7 @@ mod tests {
             for k in ChunkKey::of(*p).around(1) {
                 let c = map.ensure(k);
                 for prop in &c.props {
-                    if matches!(prop.kind, PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Rock(_))
-                    {
+                    if matches!(prop.kind, PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Rock(_)) {
                         let d = route
                             .path
                             .windows(2)
@@ -1882,10 +1799,11 @@ mod tests {
                     for x in 0..HEIGHT_SIDE {
                         let p = sample_pos(&c, x, z);
                         // A river's bed and banks cut the road, and a valley's walls.
-                        let across_valley = route.valleys.get(&route.piece(p).leg).is_some_and(|v| v.place(p).0.abs() < VALLEY_RIM + HEIGHT_STEP);
-                        let on_road = c.roads.iter().any(|r| r.distance(p) <= ROAD_WIDTH)
-                            && route.river_near(p, 2.0).is_none()
-                            && !across_valley;
+                        let across_valley = route
+                            .valleys
+                            .get(&route.piece(p).leg)
+                            .is_some_and(|v| v.place(p).0.abs() < VALLEY_RIM + HEIGHT_STEP);
+                        let on_road = c.roads.iter().any(|r| r.distance(p) <= ROAD_WIDTH) && route.river_near(p, 2.0).is_none() && !across_valley;
                         let in_town = route.nearest_town(p).1 <= TOWN_RADIUS;
                         if on_road || in_town {
                             checked += 1;
@@ -1903,16 +1821,13 @@ mod tests {
     fn the_hills_have_cliffs() {
         let seed = 42;
         let route = Route::new(seed);
-        let cliff = (-40..40)
-            .flat_map(|z| (-40..40).map(move |x| ChunkKey::new(x * 3, z * 3)))
-            .any(|k| {
-                if biome_at(seed, k.center()) != Biome::Hills {
-                    return false;
-                }
-                let c = generate(seed, k, &route);
-                (0..HEIGHT_SIDE * HEIGHT_SIDE)
-                    .any(|i| rise(&c, i % HEIGHT_SIDE, i / HEIGHT_SIDE) > 4.0)
-            });
+        let cliff = (-40..40).flat_map(|z| (-40..40).map(move |x| ChunkKey::new(x * 3, z * 3))).any(|k| {
+            if biome_at(seed, k.center()) != Biome::Hills {
+                return false;
+            }
+            let c = generate(seed, k, &route);
+            (0..HEIGHT_SIDE * HEIGHT_SIDE).any(|i| rise(&c, i % HEIGHT_SIDE, i / HEIGHT_SIDE) > 4.0)
+        });
         assert!(cliff, "no Hills chunk holds a rise of more than 4 m");
     }
 
@@ -2101,7 +2016,11 @@ mod tests {
                     spawns.iter().any(|s| matches!(s, Spawn::Guardian { species, .. } if *species == guardian)),
                     "{theme:?}'s town is guarded by a {guardian:?}"
                 );
-                for (_, _, c) in leg_samples(seed, &r, n).iter().step_by(HEIGHT_SIDE * HEIGHT_SIDE).filter(|s| s.2.theme == theme) {
+                for (_, _, c) in leg_samples(seed, &r, n)
+                    .iter()
+                    .step_by(HEIGHT_SIDE * HEIGHT_SIDE)
+                    .filter(|s| s.2.theme == theme)
+                {
                     for s in &c.spawns {
                         if let Spawn::Pack { species, at, .. } = s {
                             seen.insert(*species);
@@ -2153,7 +2072,11 @@ mod tests {
             }
         }
         let start = v.center + v.ahead * (v.rims().0 - back);
-        let mut b = crate::model::Body { pos: start, z: map.height(start).expect("built"), ..Default::default() };
+        let mut b = crate::model::Body {
+            pos: start,
+            z: map.height(start).expect("built"),
+            ..Default::default()
+        };
         let input = crate::model::Input {
             mv: Vec2::new(1.0, 0.0),
             yaw: yaw_of(v.ahead) + off,
@@ -2186,10 +2109,7 @@ mod tests {
     /// of `seed`'s world: towns, lairs, every theme, rivers, and sites.
     fn road_band(seed: u64, legs: usize) -> (Route, BTreeSet<ChunkKey>) {
         let route = Route::new(seed);
-        let keys = route.path[..=4 * legs]
-            .iter()
-            .flat_map(|&p| ChunkKey::of(p).around(3))
-            .collect();
+        let keys = route.path[..=4 * legs].iter().flat_map(|&p| ChunkKey::of(p).around(3)).collect();
         (route, keys)
     }
 
@@ -2242,13 +2162,20 @@ mod tests {
             assert!((road - off).abs() < 1.0, "{off} m from the road, not {road}");
             let chunks: Vec<Chunk> = ChunkKey::of(anchor).around(2).into_iter().map(|k| generate(seed, k, &route)).collect();
             let near = |kind: PropKind| {
-                chunks.iter().flat_map(|c| &c.props).filter(|p| p.kind == kind && p.pos.distance(anchor) <= gate.reach() + 0.01).count()
+                chunks
+                    .iter()
+                    .flat_map(|c| &c.props)
+                    .filter(|p| p.kind == kind && p.pos.distance(anchor) <= gate.reach() + 0.01)
+                    .count()
             };
             assert_eq!(near(PropKind::Pillar), 4, "every column, across chunk edges (seed {seed})");
             assert_eq!(near(PropKind::Chest), 1);
             let sites: Vec<&Site> = chunks.iter().flat_map(|c| &c.sites).filter(|s| s.pos == anchor).collect();
             assert_eq!(sites.len(), 1, "one site on the map");
-            let trees = chunks.iter().flat_map(|c| &c.props).filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Bush));
+            let trees = chunks
+                .iter()
+                .flat_map(|c| &c.props)
+                .filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_) | PropKind::Bush));
             assert!(trees.into_iter().all(|t| t.pos.distance(anchor) >= gate.clear), "its ground stays clear");
         }
     }

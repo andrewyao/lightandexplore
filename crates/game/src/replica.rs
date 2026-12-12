@@ -16,10 +16,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use crate::geom::Vec2;
-use crate::model::{
-    ActorId, ActorState, Body, Event, FlightView, INPUT_BUNDLE, Input, LootView, Member,
-    PartyView, Sheet, TICK_HZ, Tick, Vitals,
-};
+use crate::model::{ActorId, ActorState, Body, Event, FlightView, INPUT_BUNDLE, Input, LootView, Member, PartyView, Sheet, TICK_HZ, Tick, Vitals};
 use crate::physics::{self, Motion};
 use crate::save::{CharacterSave, WorldSave};
 use crate::stats::BASE_SPEED;
@@ -82,10 +79,7 @@ impl ViewState<'_> {
     }
 
     pub fn actor(&self, id: ActorId) -> Option<&ActorState> {
-        self.me
-            .as_ref()
-            .filter(|m| m.id == id)
-            .or_else(|| self.others.iter().find(|a| a.id == id))
+        self.me.as_ref().filter(|m| m.id == id).or_else(|| self.others.iter().find(|a| a.id == id))
     }
 }
 
@@ -117,13 +111,7 @@ pub struct Replica {
 
 impl Replica {
     /// The first frame on every socket.
-    pub fn hello(
-        name: &str,
-        hero: NewHero,
-        save: Option<CharacterSave>,
-        world: Option<WorldSave>,
-        resume: Option<ActorId>,
-    ) -> Frame {
+    pub fn hello(name: &str, hero: NewHero, save: Option<CharacterSave>, world: Option<WorldSave>, resume: Option<ActorId>) -> Frame {
         wire::frame(&ClientMsg::Hello {
             name: name.to_owned(),
             hero,
@@ -143,10 +131,7 @@ impl Replica {
 
     /// Builds a replica from the room's first frame, which is `Welcome`.
     pub fn new(welcome: &[u8]) -> Result<Replica, WireError> {
-        let ServerMsg::Welcome {
-            you, host, seed, ..
-        } = wire::decode_server(welcome)?
-        else {
+        let ServerMsg::Welcome { you, host, seed, .. } = wire::decode_server(welcome)? else {
             return Err(WireError::Unexpected);
         };
         let map = Map::new(seed);
@@ -232,12 +217,7 @@ impl Replica {
                     }
                 }
                 self.reconcile(ack, &actors);
-                self.snapshots.push_back(Snap {
-                    tick,
-                    actors,
-                    flights,
-                    loot,
-                });
+                self.snapshots.push_back(Snap { tick, actors, flights, loot });
                 if self.snapshots.len() > KEPT_SNAPSHOTS {
                     self.snapshots.pop_front();
                 }
@@ -262,9 +242,7 @@ impl Replica {
         if self.map.len() <= MAX_CHUNKS {
             return;
         }
-        let here = self
-            .predicted
-            .map_or(ChunkKey::new(0, 0), |b| ChunkKey::of(b.pos));
+        let here = self.predicted.map_or(ChunkKey::new(0, 0), |b| ChunkKey::of(b.pos));
         let mut keys: Vec<ChunkKey> = self.map.chunks().map(|c| c.key).collect();
         keys.sort_by_key(|k| std::cmp::Reverse(k.ring(here)));
         for k in keys.into_iter().take(self.map.len() - MAX_CHUNKS) {
@@ -290,11 +268,7 @@ impl Replica {
     }
 
     fn me_state(&self) -> Option<&ActorState> {
-        self.snapshots
-            .back()?
-            .actors
-            .iter()
-            .find(|a| a.id == self.you)
+        self.snapshots.back()?.actors.iter().find(|a| a.id == self.you)
     }
 
     /// How your hero moves, as the room reckons it.
@@ -331,13 +305,10 @@ impl Replica {
         self.predicted = Some(after);
         // Comparing bodies, not reading vz or footing, also catches a fall,
         // a slide, or a shove still playing out.
-        let rest = self.last.is_some_and(|last| {
-            input.mv == Vec2::ZERO
-                && input.skill == 0
-                && !input.jump
-                && input.yaw == last.yaw
-                && input.attack == last.attack
-        }) && after == before;
+        let rest = self
+            .last
+            .is_some_and(|last| input.mv == Vec2::ZERO && input.skill == 0 && !input.jump && input.yaw == last.yaw && input.attack == last.attack)
+            && after == before;
         if rest {
             return (!self.outbox.is_empty()).then(|| self.send());
         }
@@ -446,15 +417,8 @@ impl Replica {
     }
 
     fn flights(&self, at: f64) -> Vec<FlightView> {
-        let Some(base) = self
-            .snapshots
-            .iter()
-            .rposition(|s| f64::from(s.tick.0) <= at)
-        else {
-            return self
-                .snapshots
-                .front()
-                .map_or_else(Vec::new, |s| s.flights.clone());
+        let Some(base) = self.snapshots.iter().rposition(|s| f64::from(s.tick.0) <= at) else {
+            return self.snapshots.front().map_or_else(Vec::new, |s| s.flights.clone());
         };
         let now = &self.snapshots[base];
         let Some(next) = self.snapshots.get(base + 1) else {

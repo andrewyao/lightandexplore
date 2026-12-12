@@ -106,9 +106,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             map.ensure(k);
         }
         let yaw = yaw_toward(away);
-        let me = actor(1, Look::Hero { class: Class::Fighter, female: false, weapon: None, shield: false, weapon_glow: 0, wheels: false }, road - away * 4.0, yaw, &map);
+        let me = actor(
+            1,
+            Look::Hero {
+                class: Class::Fighter,
+                female: false,
+                weapon: None,
+                shield: false,
+                weapon_glow: 0,
+                wheels: false,
+            },
+            road - away * 4.0,
+            yaw,
+            &map,
+        );
         let mut others = Vec::new();
-        let spawns: Vec<Spawn> = ChunkKey::of(anchor).around(3).iter().filter_map(|k| map.get(*k)).flat_map(|c| c.spawns.clone()).collect();
+        let spawns: Vec<Spawn> = ChunkKey::of(anchor)
+            .around(3)
+            .iter()
+            .filter_map(|k| map.get(*k))
+            .flat_map(|c| c.spawns.clone())
+            .collect();
         for s in spawns {
             match s {
                 Spawn::Pack { species, count, at, .. } if at.distance(anchor) <= reach + 0.1 => {
@@ -119,7 +137,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Spawn::Hero { class, female, at, .. } if at.distance(anchor) <= reach + 0.1 => {
-                    let look = Look::Hero { class, female, weapon: None, shield: false, weapon_glow: 0, wheels: false };
+                    let look = Look::Hero {
+                        class,
+                        female,
+                        weapon: None,
+                        shield: false,
+                        weapon_glow: 0,
+                        wheels: false,
+                    };
                     others.push(actor(10 + others.len() as u32, look, at, yaw + std::f32::consts::PI, &map));
                 }
                 _ => {}

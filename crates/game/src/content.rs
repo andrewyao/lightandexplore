@@ -64,11 +64,7 @@ pub struct Floor {
 impl Scenery {
     /// What grows in the open, or on any cave's walls.
     pub fn growth(&self, theme: Theme, biome: Biome) -> Growth {
-        if theme.cave() {
-            self.cave
-        } else {
-            self.open[&biome]
-        }
+        if theme.cave() { self.cave } else { self.open[&biome] }
     }
 
     /// What grows on a cave's floor by the road.

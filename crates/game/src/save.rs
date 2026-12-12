@@ -84,22 +84,16 @@ impl CharacterSave {
         let level = self.level;
         let gear_ok = |gear: &Equipment, class: Class, level: u8| {
             gear.iter().all(|(slot, item)| {
-                let fits = item.base.slot() == Some(*slot)
-                    || (*slot == Slot::Ring2 && item.base.slot() == Some(Slot::Ring1));
-                fits && item.base.usable_by(class)
-                    && item.plausible()
-                    && item.level <= level.saturating_add(5)
+                let fits = item.base.slot() == Some(*slot) || (*slot == Slot::Ring2 && item.base.slot() == Some(Slot::Ring1));
+                fits && item.base.usable_by(class) && item.plausible() && item.level <= level.saturating_add(5)
             })
         };
         if !gear_ok(&self.gear, class, level) {
             return None;
         }
         self.companions.truncate(MAX_COMPANIONS);
-        self.companions.retain(|c| {
-            c.level >= 1
-                && c.level <= level.saturating_add(2).min(MAX_LEVEL)
-                && gear_ok(&c.gear, c.class, c.level)
-        });
+        self.companions
+            .retain(|c| c.level >= 1 && c.level <= level.saturating_add(2).min(MAX_LEVEL) && gear_ok(&c.gear, c.class, c.level));
         self.pack.items.retain(|i| i.plausible() && i.level <= level.saturating_add(5));
         self.pack.items.truncate(BACKPACK * (1 + self.companions.len()));
         for n in self.pack.potions.values_mut() {
@@ -126,17 +120,9 @@ pub struct WorldSave {
 /// A player's name with control characters gone, trimmed, at most
 /// `MAX_NAME` characters, and never empty.
 pub fn clean_name(raw: &str) -> String {
-    let s: String = raw
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_NAME)
-        .collect();
+    let s: String = raw.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
     let s = s.trim();
-    if s.is_empty() {
-        "Wanderer".into()
-    } else {
-        s.to_owned()
-    }
+    if s.is_empty() { "Wanderer".into() } else { s.to_owned() }
 }
 
 #[cfg(test)]
@@ -222,9 +208,7 @@ mod tests {
         let mut json = serde_json::to_value(&s).expect("to json");
         fn strip(v: &mut serde_json::Value) -> usize {
             match v {
-                serde_json::Value::Object(o) => {
-                    usize::from(o.remove("plus").is_some()) + o.values_mut().map(strip).sum::<usize>()
-                }
+                serde_json::Value::Object(o) => usize::from(o.remove("plus").is_some()) + o.values_mut().map(strip).sum::<usize>(),
                 serde_json::Value::Array(a) => a.iter_mut().map(strip).sum(),
                 _ => 0,
             }

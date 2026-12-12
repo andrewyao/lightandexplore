@@ -61,10 +61,7 @@ impl View {
             return None;
         }
         let ndc = clip.xy() / clip.w;
-        Some([
-            (ndc.x + 1.0) / 2.0 * size[0] as f32,
-            (1.0 - ndc.y) / 2.0 * size[1] as f32,
-        ])
+        Some([(ndc.x + 1.0) / 2.0 * size[0] as f32, (1.0 - ndc.y) / 2.0 * size[1] as f32])
     }
 }
 
@@ -232,11 +229,7 @@ mod tests {
         let wall = |from: Vec3, to: Vec3| {
             let d = to - from;
             let t = (-2.0 - from.z) / d.z;
-            if (0.0..=1.0).contains(&t) {
-                t * d.length()
-            } else {
-                f32::INFINITY
-            }
+            if (0.0..=1.0).contains(&t) { t * d.length() } else { f32::INFINITY }
         };
         let v = cam.view_at(cam.free_distance(wall), 1.0);
         assert!(v.eye.z > -2.0, "eye {} stays on the target's side", v.eye);
@@ -325,10 +318,7 @@ mod tests {
     #[test]
     fn looking_down_raises_the_eye() {
         let level = FollowCamera::new(Vec3::ZERO, 0.0);
-        let down = FollowCamera {
-            look: LOOK_DOWN,
-            ..level
-        };
+        let down = FollowCamera { look: LOOK_DOWN, ..level };
         assert!(down.view(1.0).eye.y > level.view(1.0).eye.y + 1.0);
     }
 

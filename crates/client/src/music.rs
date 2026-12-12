@@ -128,10 +128,7 @@ pub struct Intensity {
 impl Intensity {
     pub fn settle(&mut self, raw: Mood, now_ms: f64) -> Mood {
         let mood = match self.now {
-            Some((cur, held))
-                if matches!((raw.rung(), cur.rung()), (Some(r), Some(c)) if r < c)
-                    && now_ms - held < CALM_AFTER_MS =>
-            {
+            Some((cur, held)) if matches!((raw.rung(), cur.rung()), (Some(r), Some(c)) if r < c) && now_ms - held < CALM_AFTER_MS => {
                 return cur;
             }
             _ => raw,
@@ -415,14 +412,7 @@ mod tests {
     use super::*;
     use crate::sound::tests::{beast, hero, with_view};
 
-    const ALL: [Mood; 6] = [
-        Mood::Town,
-        Mood::Wild,
-        Mood::Wary,
-        Mood::Battle,
-        Mood::Boss,
-        Mood::Fallen,
-    ];
+    const ALL: [Mood; 6] = [Mood::Town, Mood::Wild, Mood::Wary, Mood::Battle, Mood::Boss, Mood::Fallen];
     const LADDER: [Mood; 4] = [Mood::Wild, Mood::Wary, Mood::Battle, Mood::Boss];
 
     #[test]
@@ -432,12 +422,7 @@ mod tests {
                 assert_eq!(bar(mood, i), bar(mood, i));
             }
         }
-        let melody = |i| {
-            bar(Mood::Wild, i)
-                .into_iter()
-                .filter(|n| n.voice == Voice::Pluck)
-                .collect::<Vec<_>>()
-        };
+        let melody = |i| bar(Mood::Wild, i).into_iter().filter(|n| n.voice == Voice::Pluck).collect::<Vec<_>>();
         assert!((0..8).any(|i| melody(i) != melody(i + 1)), "the melody moves");
     }
 
@@ -456,9 +441,7 @@ mod tests {
     }
 
     fn per_bar(mood: Mood, voice: Voice) -> f32 {
-        let n: usize = (0..64)
-            .map(|i| bar(mood, i).iter().filter(|n| n.voice == voice).count())
-            .sum();
+        let n: usize = (0..64).map(|i| bar(mood, i).iter().filter(|n| n.voice == voice).count()).sum();
         n as f32 / 64.0
     }
 
@@ -501,10 +484,7 @@ mod tests {
     #[test]
     fn the_mood_follows_the_view() {
         assert_eq!(with_view(vec![beast(2, Species::Wolf, 5.0)], Mood::of), Mood::Battle);
-        assert_eq!(
-            with_view(vec![beast(2, Species::Guardian, 5.0)], Mood::of),
-            Mood::Boss
-        );
+        assert_eq!(with_view(vec![beast(2, Species::Guardian, 5.0)], Mood::of), Mood::Boss);
         assert_eq!(with_view(Vec::new(), Mood::of), Mood::Wild);
     }
 
@@ -544,10 +524,7 @@ mod tests {
     #[test]
     fn a_pad_rings_into_the_next_bar() {
         let beat_s = 60.0 / Mood::Wild.bpm();
-        let pad = bar(Mood::Wild, 0)
-            .into_iter()
-            .find(|n| n.voice == Voice::Pad)
-            .map(|n| tones(&n, beat_s));
+        let pad = bar(Mood::Wild, 0).into_iter().find(|n| n.voice == Voice::Pad).map(|n| tones(&n, beat_s));
         let bar_s = BEATS_PER_BAR * beat_s;
         assert!(pad.is_some_and(|t| t.iter().all(|t| t.at_s + t.dur_s > bar_s)));
     }

@@ -42,17 +42,11 @@ const fn tone(wave: Wave, from_hz: f32, to_hz: f32, at_s: f32, dur_s: f32, gain:
 
 impl Tone {
     pub const fn lowpass(self, hz: f32) -> Tone {
-        Tone {
-            lowpass_hz: Some(hz),
-            ..self
-        }
+        Tone { lowpass_hz: Some(hz), ..self }
     }
 
     pub const fn attack(self, s: f32) -> Tone {
-        Tone {
-            attack_s: s,
-            ..self
-        }
+        Tone { attack_s: s, ..self }
     }
 }
 
@@ -60,20 +54,31 @@ impl Tone {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Cue {
     /// A blow lands on someone else.
-    Strike { near: f32, crit: bool },
+    Strike {
+        near: f32,
+        crit: bool,
+    },
     /// A blow lands on you.
     Hurt,
     /// A blow misses.
-    Whiff { near: f32 },
+    Whiff {
+        near: f32,
+    },
     /// You are healed.
     Heal,
     /// A skill is used.
-    Cast { near: f32 },
-    Boom { near: f32 },
+    Cast {
+        near: f32,
+    },
+    Boom {
+        near: f32,
+    },
     /// You fall.
     Fall,
     /// Someone else falls.
-    Down { near: f32 },
+    Down {
+        near: f32,
+    },
     /// You are back on your feet.
     Rise,
     LevelUp,
@@ -98,29 +103,19 @@ const HURT: &[Tone] = &[
     tone(Saw, 200.0, 70.0, 0.0, 0.30, 0.18).lowpass(900.0),
     tone(Noise, 0.0, 0.0, 0.0, 0.12, 0.28).lowpass(600.0),
 ];
-const WHIFF: &[Tone] = &[tone(Noise, 0.0, 0.0, 0.0, 0.14, 0.16)
-    .lowpass(1500.0)
-    .attack(0.05)];
-const HEAL: &[Tone] = &[
-    tone(Sine, 523.0, 523.0, 0.0, 0.25, 0.12),
-    tone(Sine, 784.0, 784.0, 0.08, 0.35, 0.10),
-];
+const WHIFF: &[Tone] = &[tone(Noise, 0.0, 0.0, 0.0, 0.14, 0.16).lowpass(1500.0).attack(0.05)];
+const HEAL: &[Tone] = &[tone(Sine, 523.0, 523.0, 0.0, 0.25, 0.12), tone(Sine, 784.0, 784.0, 0.08, 0.35, 0.10)];
 const CAST: &[Tone] = &[
     tone(Triangle, 300.0, 900.0, 0.0, 0.22, 0.12).lowpass(2600.0),
     tone(Sine, 600.0, 1200.0, 0.04, 0.20, 0.08),
 ];
-const BOOM: &[Tone] = &[
-    tone(Noise, 0.0, 0.0, 0.0, 0.55, 0.45).lowpass(700.0),
-    tone(Sine, 90.0, 35.0, 0.0, 0.50, 0.35),
-];
+const BOOM: &[Tone] = &[tone(Noise, 0.0, 0.0, 0.0, 0.55, 0.45).lowpass(700.0), tone(Sine, 90.0, 35.0, 0.0, 0.50, 0.35)];
 const FALL: &[Tone] = &[
     tone(Triangle, 440.0, 392.0, 0.0, 0.25, 0.22).lowpass(2000.0),
     tone(Triangle, 330.0, 294.0, 0.22, 0.45, 0.22).lowpass(1500.0),
     tone(Sine, 147.0, 110.0, 0.22, 0.80, 0.18),
 ];
-const DOWN: &[Tone] = &[
-    tone(Triangle, 392.0, 330.0, 0.0, 0.30, 0.18).lowpass(1600.0),
-];
+const DOWN: &[Tone] = &[tone(Triangle, 392.0, 330.0, 0.0, 0.30, 0.18).lowpass(1600.0)];
 const RISE: &[Tone] = &[
     tone(Sine, 392.0, 392.0, 0.0, 0.15, 0.14),
     tone(Sine, 523.0, 523.0, 0.06, 0.15, 0.14),
@@ -140,10 +135,7 @@ const GATE_OPEN: &[Tone] = &[
     tone(Triangle, 587.0, 587.0, 0.36, 0.20, 0.18),
     tone(Triangle, 784.0, 784.0, 0.54, 0.90, 0.22),
 ];
-const SAVED: &[Tone] = &[
-    tone(Sine, 880.0, 880.0, 0.0, 0.40, 0.12),
-    tone(Sine, 1320.0, 1320.0, 0.10, 0.50, 0.08),
-];
+const SAVED: &[Tone] = &[tone(Sine, 880.0, 880.0, 0.0, 0.40, 0.12), tone(Sine, 1320.0, 1320.0, 0.10, 0.50, 0.08)];
 
 impl Cue {
     pub fn patch(self) -> &'static [Tone] {
@@ -167,11 +159,7 @@ impl Cue {
     /// Scales every tone of the patch.
     pub fn level(self) -> f32 {
         match self {
-            Cue::Strike { near, .. }
-            | Cue::Whiff { near }
-            | Cue::Cast { near }
-            | Cue::Boom { near }
-            | Cue::Down { near } => near,
+            Cue::Strike { near, .. } | Cue::Whiff { near } | Cue::Cast { near } | Cue::Boom { near } | Cue::Down { near } => near,
             _ => 1.0,
         }
     }
@@ -334,27 +322,14 @@ pub(crate) mod tests {
     fn events_about_you_sound_different_from_events_about_others() {
         with_view(vec![hero(2, 3.0)], |v| {
             let (you, them) = (ActorId(1), ActorId(2));
-            let hit = |target, crit| Event::Hit {
-                target,
-                amount: 9,
-                crit,
-            };
+            let hit = |target, crit| Event::Hit { target, amount: 9, crit };
             assert_eq!(event(v, &hit(you, false)), Some(Cue::Hurt));
-            assert!(matches!(
-                event(v, &hit(them, true)),
-                Some(Cue::Strike { crit: true, .. })
-            ));
+            assert!(matches!(event(v, &hit(them, true)), Some(Cue::Strike { crit: true, .. })));
             assert_eq!(event(v, &Event::Downed { who: you }), Some(Cue::Fall));
-            assert!(matches!(
-                event(v, &Event::Downed { who: them }),
-                Some(Cue::Down { .. })
-            ));
+            assert!(matches!(event(v, &Event::Downed { who: them }), Some(Cue::Down { .. })));
             assert_eq!(event(v, &Event::Revived { who: you }), Some(Cue::Rise));
             assert_eq!(event(v, &Event::Revived { who: them }), None);
-            assert_eq!(
-                event(v, &Event::LevelUp { who: you, level: 2 }),
-                Some(Cue::LevelUp)
-            );
+            assert_eq!(event(v, &Event::LevelUp { who: you, level: 2 }), Some(Cue::LevelUp));
             assert_eq!(event(v, &Event::LevelUp { who: them, level: 2 }), None);
             assert_eq!(event(v, &Event::Slain { town: 1 }), Some(Cue::GateOpen));
         });
@@ -387,11 +362,7 @@ pub(crate) mod tests {
         for c in all {
             assert!(!c.patch().is_empty(), "{}", c.name());
             for t in c.patch() {
-                assert!(
-                    t.gain > 0.0 && t.gain <= 0.5 && t.dur_s > t.attack_s,
-                    "{}",
-                    c.name()
-                );
+                assert!(t.gain > 0.0 && t.gain <= 0.5 && t.dur_s > t.attack_s, "{}", c.name());
                 assert!(t.wave == Wave::Noise || t.from_hz > 0.0 && t.to_hz > 0.0);
             }
         }

@@ -12,8 +12,7 @@ use crate::actor::{Actor, Brain, Hero, Kind, Status};
 use crate::geom::{Vec2, facing};
 use crate::item::{Base, Item, Potion, Slot};
 use crate::model::{
-    ActorId, Body, ConnId, Event, FlightView, Input, LootKind, LootView, Member, PartyView,
-    INPUT_BUNDLE, Request, Sheet, TICK_HZ, Tick, Vitals, flag,
+    ActorId, Body, ConnId, Event, FlightView, INPUT_BUNDLE, Input, LootKind, LootView, Member, PartyView, Request, Sheet, TICK_HZ, Tick, Vitals, flag,
 };
 use crate::rng::Rng;
 use crate::rooms::{Stage, Summary};
@@ -215,10 +214,7 @@ impl Room {
     pub fn summary(&self) -> Summary {
         Summary {
             players: self.humans.len().min(255) as u8,
-            host: self
-                .host
-                .and_then(|h| self.humans.get(&h))
-                .map(|h| h.name.clone()),
+            host: self.host.and_then(|h| self.humans.get(&h)).map(|h| h.name.clone()),
             stage: Stage::Playing,
         }
     }
@@ -271,10 +267,7 @@ impl Room {
             return Ok(step);
         }
         if self.humans.len() >= MAX_PLAYERS {
-            step.one(
-                conn,
-                &ServerMsg::Refused(format!("This room already has {MAX_PLAYERS} players.")),
-            );
+            step.one(conn, &ServerMsg::Refused(format!("This room already has {MAX_PLAYERS} players.")));
             step.close.push(conn);
             return Ok(step);
         }
@@ -298,10 +291,7 @@ impl Room {
         let town = if save.furthest > 0 {
             save.town
         } else {
-            self.host
-                .and_then(|h| self.actors.get(&h))
-                .and_then(Actor::hero)
-                .map_or(0, |h| h.saved_town)
+            self.host.and_then(|h| self.actors.get(&h)).and_then(Actor::hero).map_or(0, |h| h.saved_town)
         };
         let id = self.spawn_hero(&save, town, true, None, None);
         for (i, c) in save.companions.iter().enumerate() {
@@ -375,14 +365,7 @@ impl Room {
     }
 
     /// Makes a hero from `save` in town `town`, and returns its id.
-    fn spawn_hero(
-        &mut self,
-        save: &CharacterSave,
-        town: u16,
-        human: bool,
-        owner: Option<ActorId>,
-        home: Option<(ChunkKey, u8)>,
-    ) -> ActorId {
+    fn spawn_hero(&mut self, save: &CharacterSave, town: u16, human: bool, owner: Option<ActorId>, home: Option<(ChunkKey, u8)>) -> ActorId {
         let id = self.fresh_id();
         let center = self
             .map
@@ -422,10 +405,7 @@ impl Room {
             id,
             Actor {
                 id,
-                body: Body {
-                    yaw: a,
-                    ..Body::default()
-                },
+                body: Body { yaw: a, ..Body::default() },
                 hp,
                 blood,
                 status: Status::Alive,
@@ -445,15 +425,7 @@ impl Room {
         id
     }
 
-    pub(crate) fn spawn_bot(
-        &mut self,
-        class: Class,
-        level: u8,
-        at: Vec2,
-        name: u16,
-        female: bool,
-        home: Option<(ChunkKey, u8)>,
-    ) -> ActorId {
+    pub(crate) fn spawn_bot(&mut self, class: Class, level: u8, at: Vec2, name: u16, female: bool, home: Option<(ChunkKey, u8)>) -> ActorId {
         let mut save = CharacterSave::new(class, female);
         save.level = level.clamp(1, MAX_LEVEL);
         let lvl = u16::from(save.level) - 1;
@@ -513,7 +485,9 @@ impl Room {
 
     /// Queues inputs newer than any acked or queued.
     fn queue_inputs(&mut self, id: ActorId, inputs: impl IntoIterator<Item = Input>) {
-        let Some(h) = self.humans.get_mut(&id) else { return };
+        let Some(h) = self.humans.get_mut(&id) else {
+            return;
+        };
         for input in inputs {
             if input.tick > h.ack && h.inputs.back().is_none_or(|i| input.tick > i.tick) {
                 if h.inputs.len() == MAX_QUEUED {
@@ -541,11 +515,7 @@ impl Room {
             p.requests.retain(|_, (to, _)| *to != id);
         }
         if self.host == Some(id) {
-            self.host = self
-                .humans
-                .iter()
-                .min_by_key(|(_, h)| h.order)
-                .map(|(id, _)| *id);
+            self.host = self.humans.iter().min_by_key(|(_, h)| h.order).map(|(id, _)| *id);
         }
     }
 
@@ -561,10 +531,7 @@ impl Room {
 
     /// The leader of the party `player` is in.
     pub(crate) fn party_of(&self, player: ActorId) -> Option<ActorId> {
-        self.parties
-            .iter()
-            .find(|(_, p)| p.players.contains(&player))
-            .map(|(l, _)| *l)
+        self.parties.iter().find(|(_, p)| p.players.contains(&player)).map(|(l, _)| *l)
     }
 
     /// Every hero in the party led by `leader`, companions included.
@@ -582,12 +549,7 @@ impl Room {
 
     /// The party of any hero: a companion's is its owner's.
     pub(crate) fn party_of_hero(&self, hero: ActorId) -> Option<ActorId> {
-        let owner = self
-            .actors
-            .get(&hero)
-            .and_then(Actor::hero)
-            .and_then(|h| h.owner)
-            .unwrap_or(hero);
+        let owner = self.actors.get(&hero).and_then(Actor::hero).and_then(|h| h.owner).unwrap_or(hero);
         self.party_of(owner)
     }
 
@@ -632,9 +594,11 @@ impl Room {
     fn name_of(&self, id: ActorId) -> String {
         match self.humans.get(&id) {
             Some(h) => h.name.clone(),
-            None => self.actors.get(&id).and_then(Actor::hero).map_or_else(String::new, |h| {
-                crate::world::hero_name(h.name).to_string()
-            }),
+            None => self
+                .actors
+                .get(&id)
+                .and_then(Actor::hero)
+                .map_or_else(String::new, |h| crate::world::hero_name(h.name).to_string()),
         }
     }
 
@@ -672,11 +636,7 @@ impl Room {
                 }
             }
             Action::Dismiss(who) => {
-                let mine = self
-                    .actors
-                    .get(&who)
-                    .and_then(Actor::hero)
-                    .is_some_and(|h| h.owner == Some(id));
+                let mine = self.actors.get(&who).and_then(Actor::hero).is_some_and(|h| h.owner == Some(id));
                 if mine {
                     self.actors.remove(&who);
                     self.note(id, "Your companion heads home.");
@@ -725,11 +685,7 @@ impl Room {
             Action::Give { item, to } => self.give(id, usize::from(item), to),
             Action::Use { chunk, prop } => self.use_prop(id, chunk, prop),
             Action::Recruit(who) => self.recruit(id, who),
-            Action::Forge {
-                base,
-                material,
-                timing,
-            } => self.forge(id, base, material, timing),
+            Action::Forge { base, material, timing } => self.forge(id, base, material, timing),
             Action::Enhance(at) => self.enhance(id, at),
             Action::Undo => self.undo(id),
             Action::Travel(to) => self.travel(id, pos, to),
@@ -741,9 +697,7 @@ impl Room {
 
     /// Whether `who` is another player, online and standing.
     fn reachable(&self, id: ActorId, who: ActorId) -> bool {
-        who != id
-            && self.humans.get(&who).is_some_and(|h| h.conn.is_some())
-            && self.actors.get(&who).is_some_and(Actor::alive)
+        who != id && self.humans.get(&who).is_some_and(|h| h.conn.is_some()) && self.actors.get(&who).is_some_and(Actor::alive)
     }
 
     /// `id` sets off for `to`, `way`, if both stand and `to` is online.
@@ -774,7 +728,9 @@ impl Room {
 
     /// `id` up to two meters behind `who`, short of anything solid.
     fn put_behind(&mut self, id: ActorId, who: ActorId) {
-        let Some(target) = self.actors.get(&who) else { return };
+        let Some(target) = self.actors.get(&who) else {
+            return;
+        };
         let from = target.body.pos;
         let behind = from - facing(target.body.yaw) * 2.0;
         let to = crate::physics::slide(from, behind, crate::physics::BODY_RADIUS, self.map());
@@ -783,10 +739,7 @@ impl Room {
 
     /// Stands `id` on the ground at `pos`.
     pub(crate) fn place(&mut self, id: ActorId, pos: Vec2) {
-        let z = self
-            .map
-            .as_mut()
-            .map_or(0.0, |m| m.ensure(ChunkKey::of(pos)).height(pos));
+        let z = self.map.as_mut().map_or(0.0, |m| m.ensure(ChunkKey::of(pos)).height(pos));
         if let Some(a) = self.actors.get_mut(&id) {
             a.body.pos = pos;
             a.body.z = z;
@@ -823,7 +776,10 @@ impl Room {
             }
             let item = h.pack.items.remove(i);
             // A two-handed bow or gun leaves no hand for a shield.
-            if slot == Slot::MainHand && item.base.ranged() && let Some(s) = h.gear.take(Slot::OffHand) {
+            if slot == Slot::MainHand
+                && item.base.ranged()
+                && let Some(s) = h.gear.take(Slot::OffHand)
+            {
                 h.pack.items.push(s);
             }
             if slot == Slot::OffHand && h.gear.weapon_kind().is_some_and(Base::ranged) {
@@ -852,11 +808,7 @@ impl Room {
     }
 
     fn drink(&mut self, id: ActorId, p: Potion) {
-        let has = self
-            .actors
-            .get(&id)
-            .and_then(Actor::hero)
-            .is_some_and(|h| h.pack.potions(p) > 0);
+        let has = self.actors.get(&id).and_then(Actor::hero).is_some_and(|h| h.pack.potions(p) > 0);
         if !has {
             return self.note(id, format!("No {} left.", p.name()));
         }
@@ -944,9 +896,12 @@ impl Room {
             return self.note(id, "Their pack is full.");
         }
         let bot = !rh.human;
-        let Some(item) = self.actors.get_mut(&id).and_then(Actor::hero_mut).and_then(|h| {
-            (i < h.pack.items.len()).then(|| h.pack.items.remove(i))
-        }) else {
+        let Some(item) = self
+            .actors
+            .get_mut(&id)
+            .and_then(Actor::hero_mut)
+            .and_then(|h| (i < h.pack.items.len()).then(|| h.pack.items.remove(i)))
+        else {
             return;
         };
         let name = item.name();
@@ -995,9 +950,7 @@ impl Room {
             s => s.filter(|s| *s != Slot::OffHand),
         };
         let wear = slot.filter(|s| {
-            item.base.usable_by(c.class)
-                && item.wearable_at(c.level)
-                && c.gear.get(*s).is_none_or(|old| item.level > old.level || item.grade > old.grade)
+            item.base.usable_by(c.class) && item.wearable_at(c.level) && c.gear.get(*s).is_none_or(|old| item.level > old.level || item.grade > old.grade)
         });
         let (name, taker) = (item.name(), self.name_of(to));
         let Some(slot) = wear else {
@@ -1123,11 +1076,7 @@ impl Room {
         let Some(me) = self.actors.get(&id) else {
             return;
         };
-        let (pos, my_level, gold) = (
-            me.body.pos,
-            me.level(),
-            me.hero().map_or(0, |h| h.pack.gold),
-        );
+        let (pos, my_level, gold) = (me.body.pos, me.level(), me.hero().map_or(0, |h| h.pack.gold));
         let Some(them) = self.actors.get(&who) else {
             return;
         };
@@ -1140,7 +1089,10 @@ impl Room {
         let (name, class, level, home) = (th.name, th.class, them.level(), th.home);
         let label = format!("{} the {}", crate::world::hero_name(name), class.name());
         if level > my_level.saturating_add(3) {
-            return self.note(id, format!("{label} won't follow someone so green. Come back at level {}.", level.saturating_sub(3)));
+            return self.note(
+                id,
+                format!("{label} won't follow someone so green. Come back at level {}.", level.saturating_sub(3)),
+            );
         }
         let leader = self.party_of(id).unwrap_or(id);
         if self.party_size(leader) >= MAX_PARTY {
@@ -1221,7 +1173,9 @@ impl Room {
     }
 
     fn forge(&mut self, id: ActorId, base: Base, material: crate::item::Material, timing: [u8; 3]) {
-        let Some(me) = self.actors.get(&id) else { return };
+        let Some(me) = self.actors.get(&id) else {
+            return;
+        };
         let Some(h) = me.hero() else { return };
         if h.class != Class::Mechanic {
             return self.note(id, "Only a mechanic can forge.");
@@ -1253,7 +1207,9 @@ impl Room {
     }
 
     fn enhance(&mut self, id: ActorId, at: crate::item::ItemAt) {
-        let Some(me) = self.actors.get(&id) else { return };
+        let Some(me) = self.actors.get(&id) else {
+            return;
+        };
         let Some(h) = me.hero() else { return };
         if h.class != Class::Mechanic {
             return self.note(id, "Only a mechanic can enhance.");
@@ -1304,7 +1260,9 @@ impl Room {
 
     /// Back to the hero's saved town, whole, a little poorer.
     pub(crate) fn respawn(&mut self, who: ActorId) {
-        let Some(a) = self.actors.get(&who) else { return };
+        let Some(a) = self.actors.get(&who) else {
+            return;
+        };
         let Some(h) = a.hero() else { return };
         let town = h.saved_town;
         let human = h.human;
@@ -1365,8 +1323,7 @@ impl Room {
             if h.class == class {
                 return;
             }
-            let unfit: Vec<Slot> =
-                h.gear.iter().filter(|(_, i)| !i.base.usable_by(class)).map(|(s, _)| *s).collect();
+            let unfit: Vec<Slot> = h.gear.iter().filter(|(_, i)| !i.base.usable_by(class)).map(|(s, _)| *s).collect();
             if h.pack.items.len() + unfit.len() > h.slots() {
                 said = Some(format!("Make room in your pack for {} worn items first.", unfit.len()));
                 return;
@@ -1395,11 +1352,7 @@ impl Room {
             h.base = class.base().plus(class.growth(), gained);
             h.points = gained * POINTS_PER_LEVEL;
             h.refresh();
-            said = Some(format!(
-                "You are now a {}. Spend your {} points in the Hero panel (I).",
-                class.name(),
-                h.points
-            ));
+            said = Some(format!("You are now a {}. Spend your {} points in the Hero panel (I).", class.name(), h.points));
         });
         if let Some(text) = said {
             self.note(id, text);
@@ -1442,7 +1395,11 @@ impl Room {
         if !self.rng.chance(p) {
             return Goods::Gold(u32::from(level) * (2 + self.rng.below(5) as u32));
         }
-        let bases: Vec<Base> = crate::item::Base::ALL.iter().copied().filter(|b| b.made() && !b.recipe().mechanic_only).collect();
+        let bases: Vec<Base> = crate::item::Base::ALL
+            .iter()
+            .copied()
+            .filter(|b| b.made() && !b.recipe().mechanic_only)
+            .collect();
         let base = bases[self.rng.below(bases.len())];
         let r = self.rng.unit();
         let grade = match r {
@@ -1461,7 +1418,9 @@ impl Room {
             return;
         };
         for who in self.party_heroes(leader) {
-            let Some(a) = self.actors.get_mut(&who) else { continue };
+            let Some(a) = self.actors.get_mut(&who) else {
+                continue;
+            };
             if a.body.pos.distance(at) > 45.0 {
                 continue;
             }
@@ -1515,6 +1474,7 @@ impl Room {
         self.hero_attacks();
         self.think_beasts();
         self.run_turrets();
+        self.rain();
         self.fly();
         self.down_the_fallen();
         self.recover();
@@ -1540,12 +1500,7 @@ impl Room {
             self.remove_human(id);
         }
         self.loot.retain(|_, l| l.until > now);
-        let regrown: Vec<(ChunkKey, u16)> = self
-            .opened
-            .iter()
-            .filter(|(_, until)| **until <= now)
-            .map(|(k, _)| *k)
-            .collect();
+        let regrown: Vec<(ChunkKey, u16)> = self.opened.iter().filter(|(_, until)| **until <= now).map(|(k, _)| *k).collect();
         for k in regrown {
             self.opened.remove(&k);
         }
@@ -1558,7 +1513,9 @@ impl Room {
 
     fn take_inputs(&mut self) {
         for (id, h) in &mut self.humans {
-            let Some(a) = self.actors.get_mut(id) else { continue };
+            let Some(a) = self.actors.get_mut(id) else {
+                continue;
+            };
             match h.inputs.pop_front() {
                 Some(input) => {
                     h.ack = input.tick;
@@ -1619,7 +1576,12 @@ impl Room {
                 }
             }
             a.body = body;
-            let rack = map.route.valleys.values().map(|v| v.rack()).find(|r| r.distance(body.pos) < crate::world::RACK_REACH);
+            let rack = map
+                .route
+                .valleys
+                .values()
+                .map(|v| v.rack())
+                .find(|r| r.distance(body.pos) < crate::world::RACK_REACH);
             if let Kind::Hero(h) = &mut a.kind {
                 if let Some(r) = rack
                     && a.status == Status::Alive
@@ -1664,11 +1626,7 @@ impl Room {
     /// one is put behind the one it ran to.
     fn rush_on(&mut self) {
         let now = self.now;
-        let runs: Vec<(ActorId, crate::actor::Rush)> = self
-            .actors
-            .values()
-            .filter_map(|a| Some((a.id, a.hero()?.rush?)))
-            .collect();
+        let runs: Vec<(ActorId, crate::actor::Rush)> = self.actors.values().filter_map(|a| Some((a.id, a.hero()?.rush?))).collect();
         for (id, r) in runs {
             let one_party = self.party_of(id).is_some() && self.party_of(id) == self.party_of(r.to);
             if !self.actors.get(&id).is_some_and(Actor::alive) || !self.reachable(id, r.to) || !one_party {
@@ -1703,7 +1661,10 @@ impl Room {
             took = Some(h.pack.add_item(Item::plain(Base::FlyingRobe, level), h.slots()));
         });
         match took {
-            Some(true) => self.note(id, format!("You take a level {level} Flying Robe from the rack. Step off any high place and it opens.")),
+            Some(true) => self.note(
+                id,
+                format!("You take a level {level} Flying Robe from the rack. Step off any high place and it opens."),
+            ),
             Some(false) if arrived => self.note(id, "Your backpack is full: no room for a Flying Robe."),
             _ => {}
         }
@@ -1764,11 +1725,7 @@ impl Room {
     fn pick_up(&mut self) {
         let mut taken = Vec::new();
         for (&lid, l) in &self.loot {
-            let reaches = |a: &&Actor| {
-                a.alive()
-                    && a.body.pos.distance(l.pos) < 1.6
-                    && self.map().height(l.pos).is_none_or(|g| (a.body.z - g).abs() < 2.0)
-            };
+            let reaches = |a: &&Actor| a.alive() && a.body.pos.distance(l.pos) < 1.6 && self.map().height(l.pos).is_none_or(|g| (a.body.z - g).abs() < 2.0);
             let player = self.humans.keys().filter_map(|id| self.actors.get(id)).find(reaches).map(|a| (a.id, a.id));
             let picker = player.or_else(|| {
                 self.actors.values().filter(reaches).find_map(|a| {
@@ -1781,7 +1738,9 @@ impl Room {
             }
         }
         for (lid, finder, keeper) in taken {
-            let Some(l) = self.loot.get(&lid) else { continue };
+            let Some(l) = self.loot.get(&lid) else {
+                continue;
+            };
             let goods = l.goods.clone();
             let mut ok = true;
             let mut what = String::new();
@@ -1873,9 +1832,8 @@ impl Room {
         if let Some(map) = self.map.as_mut() {
             map.slain.extend(1..=reached);
         }
-        self.actors.retain(|_, a| {
-            !matches!(&a.kind, Kind::Beast(b) if b.guards.is_some_and(|t| t <= reached))
-        });
+        self.actors
+            .retain(|_, a| !matches!(&a.kind, Kind::Beast(b) if b.guards.is_some_and(|t| t <= reached)));
     }
 
     pub(crate) fn guardian_fell(&mut self, town: u16, at: Vec2) {
@@ -1892,11 +1850,15 @@ impl Room {
         let ids: Vec<ActorId> = self.humans.keys().copied().collect();
         let mut wanted: BTreeSet<ChunkKey> = BTreeSet::new();
         for id in ids {
-            let Some(pos) = self.actors.get(&id).map(|a| a.body.pos) else { continue };
+            let Some(pos) = self.actors.get(&id).map(|a| a.body.pos) else {
+                continue;
+            };
             let here = ChunkKey::of(pos);
             let near = here.around(SEND_RINGS);
             wanted.extend(near.iter().copied());
-            let Some(conn) = self.humans.get(&id).and_then(|h| h.conn) else { continue };
+            let Some(conn) = self.humans.get(&id).and_then(|h| h.conn) else {
+                continue;
+            };
             let map = self.map.as_mut().expect("checked in tick");
             let mut sent = 0;
             let mut fresh = Vec::new();
@@ -1914,11 +1876,7 @@ impl Room {
             }
             for k in &fresh {
                 let chunk = map.ensure(*k).clone();
-                let opened: Vec<u16> = self
-                    .opened
-                    .range((*k, 0)..=(*k, u16::MAX))
-                    .map(|((_, i), _)| *i)
-                    .collect();
+                let opened: Vec<u16> = self.opened.range((*k, 0)..=(*k, u16::MAX)).map(|((_, i), _)| *i).collect();
                 step.one(
                     conn,
                     &ServerMsg::Chunk {
@@ -1929,12 +1887,7 @@ impl Room {
             }
             let h = self.humans.get_mut(&id).expect("listed");
             h.known.extend(fresh);
-            let far: Vec<ChunkKey> = h
-                .known
-                .iter()
-                .filter(|k| k.ring(here) > FORGET_RINGS)
-                .copied()
-                .collect();
+            let far: Vec<ChunkKey> = h.known.iter().filter(|k| k.ring(here) > FORGET_RINGS).copied().collect();
             for k in far {
                 h.known.remove(&k);
                 step.one(conn, &ServerMsg::Forget(k));
@@ -1942,12 +1895,7 @@ impl Room {
         }
         // The room keeps what someone is near, and anything another
         // player has been sent and may still walk into.
-        let keep: BTreeSet<ChunkKey> = self
-            .humans
-            .values()
-            .flat_map(|h| h.known.iter().copied())
-            .chain(wanted)
-            .collect();
+        let keep: BTreeSet<ChunkKey> = self.humans.values().flat_map(|h| h.known.iter().copied()).chain(wanted).collect();
         if let Some(map) = self.map.as_mut() {
             map.retain(|k| keep.contains(&k));
         }
@@ -1964,18 +1912,11 @@ impl Room {
         for k in &here {
             want.extend(k.around(WAKE_RINGS));
         }
-        let asleep: Vec<ChunkKey> = self
-            .awake
-            .keys()
-            .filter(|k| here.iter().all(|h| h.ring(**k) > SLEEP_RINGS))
-            .copied()
-            .collect();
+        let asleep: Vec<ChunkKey> = self.awake.keys().filter(|k| here.iter().all(|h| h.ring(**k) > SLEEP_RINGS)).copied().collect();
         for k in asleep {
             if let Some(ids) = self.awake.remove(&k) {
                 for id in ids {
-                    let keep = self.actors.get(&id).is_some_and(|a| {
-                        a.hero().is_some_and(|h| h.owner.is_some())
-                    });
+                    let keep = self.actors.get(&id).is_some_and(|a| a.hero().is_some_and(|h| h.owner.is_some()));
                     if !keep {
                         self.actors.remove(&id);
                     }
@@ -1994,32 +1935,16 @@ impl Room {
             let cleared = self.cleared.contains_key(&k);
             for (i, s) in spawns.into_iter().enumerate() {
                 match s {
-                    crate::world::Spawn::Pack {
-                        species,
-                        count,
-                        level,
-                        at,
-                    } if !cleared => {
+                    crate::world::Spawn::Pack { species, count, level, at } if !cleared => {
                         for _ in 0..count {
                             ids.push(self.spawn_beast(species, level, at, k, None));
                         }
                     }
-                    crate::world::Spawn::Guardian {
-                        species,
-                        town,
-                        level,
-                        at,
-                    } => {
+                    crate::world::Spawn::Guardian { species, town, level, at } => {
                         if !self.map().slain.contains(&town) {
                             ids.push(self.spawn_beast(species, level, at, k, Some(town)));
                             for _ in 0..2 {
-                                ids.push(self.spawn_beast(
-                                    species.escort(),
-                                    level.saturating_sub(1).max(1),
-                                    at,
-                                    k,
-                                    None,
-                                ));
+                                ids.push(self.spawn_beast(species.escort(), level.saturating_sub(1).max(1), at, k, None));
                             }
                         }
                     }
@@ -2057,14 +1982,7 @@ impl Room {
             .map_or(world, |(_, human)| human.saturating_sub(jitter).clamp(1, MAX_LEVEL))
     }
 
-    pub(crate) fn spawn_beast(
-        &mut self,
-        species: crate::beast::Species,
-        level: u8,
-        at: Vec2,
-        chunk: ChunkKey,
-        guards: Option<u16>,
-    ) -> ActorId {
+    pub(crate) fn spawn_beast(&mut self, species: crate::beast::Species, level: u8, at: Vec2, chunk: ChunkKey, guards: Option<u16>) -> ActorId {
         let id = self.fresh_id();
         let pos = at + Vec2::new(self.rng.range(-2.5, 2.5), self.rng.range(-2.5, 2.5));
         let mut a = Actor {
@@ -2109,9 +2027,7 @@ impl Room {
         let now = self.now;
         if let Some(list) = self.awake.get_mut(&chunk) {
             list.retain(|x| *x != id);
-            let beasts_left = list
-                .iter()
-                .any(|x| self.actors.get(x).is_some_and(|a| a.beast().is_some()));
+            let beasts_left = list.iter().any(|x| self.actors.get(x).is_some_and(|a| a.beast().is_some()));
             if !beasts_left {
                 self.cleared.insert(chunk, now + RESPAWN_TICKS);
             }
@@ -2123,7 +2039,9 @@ impl Room {
     fn roster(&self) -> (Option<ActorId>, Vec<Member>) {
         let mut members = Vec::new();
         for (id, h) in &self.humans {
-            let Some(a) = self.actors.get(id) else { continue };
+            let Some(a) = self.actors.get(id) else {
+                continue;
+            };
             let Some(hero) = a.hero() else { continue };
             let leader = self.party_of(*id).unwrap_or(*id);
             members.push(Member {
@@ -2136,7 +2054,9 @@ impl Room {
                 online: h.conn.is_some(),
             });
             for c in self.companions_of(*id) {
-                let Some(ch) = self.actors.get(&c).and_then(Actor::hero) else { continue };
+                let Some(ch) = self.actors.get(&c).and_then(Actor::hero) else {
+                    continue;
+                };
                 members.push(Member {
                     id: c,
                     name: crate::world::hero_name(ch.name).to_string(),
@@ -2195,15 +2115,9 @@ impl Room {
             max_hp: a.max_hp(),
             blood: a.blood,
             max_blood: a.max_blood(),
-            cooldowns: [
-                tenths(a.skill_ready[0]),
-                tenths(a.skill_ready[1]),
-                tenths(a.skill_ready[2]),
-            ],
+            cooldowns: [tenths(a.skill_ready[0]), tenths(a.skill_ready[1]), tenths(a.skill_ready[2])],
             blessed: (a.bless_until.saturating_sub(now) / TICK_HZ).min(u32::from(u16::MAX)) as u16,
-            leap: (a.leap_until.saturating_sub(now) * 10)
-                .div_ceil(TICK_HZ)
-                .min(u32::from(u16::MAX)) as u16,
+            leap: (a.leap_until.saturating_sub(now) * 10).div_ceil(TICK_HZ).min(u32::from(u16::MAX)) as u16,
             poisoned: a
                 .hero()
                 .and_then(|h| h.poison)
@@ -2275,18 +2189,17 @@ impl Room {
         let notices = std::mem::take(&mut self.notices);
         let ids: Vec<ActorId> = self.humans.keys().copied().collect();
         for id in ids {
-            let Some(conn) = self.humans.get(&id).and_then(|h| h.conn) else { continue };
+            let Some(conn) = self.humans.get(&id).and_then(|h| h.conn) else {
+                continue;
+            };
             for (_, text) in notices.iter().filter(|(w, _)| *w == id) {
                 step.one(conn, &ServerMsg::Notice(text.clone()));
             }
-            let Some(me) = self.actors.get(&id) else { continue };
+            let Some(me) = self.actors.get(&id) else {
+                continue;
+            };
             let pos = me.body.pos;
-            let party: BTreeSet<ActorId> = self
-                .party_of(id)
-                .map(|l| self.party_heroes(l))
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
+            let party: BTreeSet<ActorId> = self.party_of(id).map(|l| self.party_heroes(l)).unwrap_or_default().into_iter().collect();
             let actors = self
                 .actors
                 .values()
@@ -2386,11 +2299,7 @@ fn bot_attr(class: Class, a: &crate::stats::Attributes) -> Attr {
         Class::Archer => Attr::Dexterity,
         Class::Mechanic => Attr::Dexterity,
     };
-    if a.vit * 2 < a.get(main) {
-        Attr::Vitality
-    } else {
-        main
-    }
+    if a.vit * 2 < a.get(main) { Attr::Vitality } else { main }
 }
 
 fn companion_save(c: &Companion) -> CharacterSave {

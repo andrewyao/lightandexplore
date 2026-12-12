@@ -108,7 +108,10 @@ const KITS: [Kit; 11] = [
     kit(Base::Sword),
     kit(Base::Axe),
     kit(Base::Blade),
-    Kit { weapon: Base::Sword, shielded: true },
+    Kit {
+        weapon: Base::Sword,
+        shielded: true,
+    },
     kit(Base::Staff),
     kit(Base::Bow),
     kit(Base::Gun),
@@ -151,7 +154,8 @@ impl Stage {
                 instances: &instances,
                 models: &models,
                 figures: &[f],
-                wedges: &[], veils: &[],
+                wedges: &[],
+                veils: &[],
                 lights: light.as_slice(),
                 env: self.env,
                 seconds: 0.0,
@@ -187,7 +191,10 @@ impl Stage {
         Shot {
             rgba,
             size: WINDOW,
-            from: [(x as u32).saturating_sub(w / 2).min(WINDOW[0] - w), (y as u32).saturating_sub(h / 2).min(WINDOW[1] - h)],
+            from: [
+                (x as u32).saturating_sub(w / 2).min(WINDOW[0] - w),
+                (y as u32).saturating_sub(h / 2).min(WINDOW[1] - h),
+            ],
             zoom: ZOOM,
         }
     }

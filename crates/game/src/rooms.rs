@@ -85,9 +85,7 @@ mod tests {
 
     #[test]
     fn empty_rooms_are_hidden_but_count_toward_the_cap() {
-        let mut live: Vec<Listed> = (0..MAX_ROOMS - 1)
-            .map(|i| listed(&format!("r{i}"), 1))
-            .collect();
+        let mut live: Vec<Listed> = (0..MAX_ROOMS - 1).map(|i| listed(&format!("r{i}"), 1)).collect();
         live.push(listed("empty", 0));
         let l = Listing::new(live);
         assert!(l.full);

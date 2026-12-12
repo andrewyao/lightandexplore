@@ -13,9 +13,7 @@ use tokio::net::TcpListener;
 async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt().init();
     let port: u16 = match env::var("PORT") {
-        Ok(p) => p
-            .parse()
-            .map_err(|_| std::io::Error::other(format!("PORT is not a port: {p}")))?,
+        Ok(p) => p.parse().map_err(|_| std::io::Error::other(format!("PORT is not a port: {p}")))?,
         Err(_) => 8080,
     };
     if let Ok(dir) = env::var("LIGHTEXPLORE_CONTENT") {

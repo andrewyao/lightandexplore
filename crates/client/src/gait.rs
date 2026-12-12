@@ -30,7 +30,9 @@ const AIR_FULL: f32 = 0.6;
 pub fn character(look: Look) -> Option<Character> {
     let packed = |c: Character| engine::figure::loaded(c).then_some(c);
     Some(match look {
-        Look::Beast(Species::GiantSpider | Species::Spiderling | Species::BroodMother) => return packed(Character::Spider),
+        Look::Beast(Species::GiantSpider | Species::Spiderling | Species::BroodMother) => {
+            return packed(Character::Spider);
+        }
         Look::Hero { female: true, .. } => Character::Woman,
         Look::Hero { .. } => Character::Man,
         Look::Beast(Species::Wolf | Species::DireWolf | Species::SnowLeopard | Species::GreatLeopard) => Character::Wolf,
@@ -329,11 +331,7 @@ impl Gaits {
         let dt_ms = (now_ms - self.at_ms).clamp(0.0, MAX_GAP_MS);
         self.at_ms = now_ms;
         let actors: Vec<&ActorState> = actors.collect();
-        let beasts: Vec<Vec2> = actors
-            .iter()
-            .filter(|a| a.is_beast() && !a.downed())
-            .map(|a| a.body.pos)
-            .collect();
+        let beasts: Vec<Vec2> = actors.iter().filter(|a| a.is_beast() && !a.downed()).map(|a| a.body.pos).collect();
         let mut seen = BTreeSet::new();
         for a in actors {
             let ch = character(a.look);
@@ -347,7 +345,11 @@ impl Gaits {
                 ..Gait::at(a.body.pos, now_ms)
             });
             let swimming = game::physics::swimming(map, a.body);
-            let doing = Doing { fallen, swimming, gliding: a.body.gliding };
+            let doing = Doing {
+                fallen,
+                swimming,
+                gliding: a.body.gliding,
+            };
             g.step(ch, scale(a.look), a.body.pos, doing, now_ms);
             // Afloat, the water bears it up as the land would.
             let land = map.height(a.body.pos).unwrap_or(a.body.z);
@@ -441,11 +443,26 @@ mod tests {
         let mut map = Map::new(7);
         let river = *map.route.rivers.values().next().expect("a river");
         let town = map.route.towns[0];
-        for k in game::world::ChunkKey::of(river.center).around(1).into_iter().chain(game::world::ChunkKey::of(town).around(1)) {
+        for k in game::world::ChunkKey::of(river.center)
+            .around(1)
+            .into_iter()
+            .chain(game::world::ChunkKey::of(town).around(1))
+        {
             map.ensure(k);
         }
         let float = game::physics::float_at(&map, river.center).expect("deep enough to swim");
-        let mut a = actor(1, Look::Hero { class: Class::Fighter, female: false, weapon: None, shield: false, weapon_glow: 0, wheels: false }, river.center);
+        let mut a = actor(
+            1,
+            Look::Hero {
+                class: Class::Fighter,
+                female: false,
+                weapon: None,
+                shield: false,
+                weapon_glow: 0,
+                wheels: false,
+            },
+            river.center,
+        );
         a.body.z = float;
         let mut gaits = Gaits::default();
         let mut t = 0.0;
@@ -513,18 +530,45 @@ mod tests {
         let every = f64::from(Base::Bow.attack().every) * 1000.0;
         assert_eq!(shooting(RELEASE_MS / 2.0, false).1, Arrow::None, "just loosed");
         assert!(matches!(shooting(RELEASE_MS + FETCH_MS * 0.75, false).1, Arrow::Fetched(_)));
-        let Hands::Bow { fetch, .. } = shooting(RELEASE_MS + FETCH_MS / 2.0, false).0 else { panic!() };
+        let Hands::Bow { fetch, .. } = shooting(RELEASE_MS + FETCH_MS / 2.0, false).0 else {
+            panic!()
+        };
         assert!(fetch > 0.99, "at the quiver, {fetch}");
         assert_eq!(shooting(RELEASE_MS + FETCH_MS + 10.0, false).1, Arrow::Nocked);
-        let (Hands::Bow { raise, pull, .. }, Arrow::Nocked) = shooting(every - 10.0, false) else { panic!() };
+        let (Hands::Bow { raise, pull, .. }, Arrow::Nocked) = shooting(every - 10.0, false) else {
+            panic!()
+        };
         assert!(raise > 0.99 && pull > 0.99, "at full draw for the next shot, {raise} {pull}");
-        let Hands::Bow { raise, pull, .. } = shooting(5000.0, false).0 else { panic!() };
+        let Hands::Bow { raise, pull, .. } = shooting(5000.0, false).0 else {
+            panic!()
+        };
         assert_eq!((raise, pull), RELAXED, "eased to a ready");
         let mut last = shooting(RELEASE_MS, true).0;
-        assert_eq!(last, Hands::Bow { raise: 0.0, pull: 0.0, fetch: 0.0 }, "the first arrow starts from a carried bow");
+        assert_eq!(
+            last,
+            Hands::Bow {
+                raise: 0.0,
+                pull: 0.0,
+                fetch: 0.0
+            },
+            "the first arrow starts from a carried bow"
+        );
         for ms in (RELEASE_MS as u32..3000).step_by(16) {
-            let (Hands::Bow { raise: r0, pull: p0, fetch: f0 }, (Hands::Bow { raise, pull, fetch }, _)) = (last, shooting(f64::from(ms), true)) else { panic!() };
-            assert!((raise - r0).abs() < 0.15 && (pull - p0).abs() < 0.15 && (fetch - f0).abs() < 0.2, "a jump at {ms}");
+            let (
+                Hands::Bow {
+                    raise: r0,
+                    pull: p0,
+                    fetch: f0,
+                },
+                (Hands::Bow { raise, pull, fetch }, _),
+            ) = (last, shooting(f64::from(ms), true))
+            else {
+                panic!()
+            };
+            assert!(
+                (raise - r0).abs() < 0.15 && (pull - p0).abs() < 0.15 && (fetch - f0).abs() < 0.2,
+                "a jump at {ms}"
+            );
             last = Hands::Bow { raise, pull, fetch };
         }
     }

@@ -39,14 +39,17 @@ const RINGS: usize = 16;
 pub fn build(shape: Shape) -> MeshData {
     match shape {
         Shape::Box => cube(),
-        Shape::Cylinder => lathe(SIDES, &[
-            [0.0, 0.5, 0.0, 1.0],
-            [0.5, 0.5, 0.0, 1.0],
-            [0.5, 0.5, 1.0, 0.0],
-            [0.5, -0.5, 1.0, 0.0],
-            [0.5, -0.5, 0.0, -1.0],
-            [0.0, -0.5, 0.0, -1.0],
-        ]),
+        Shape::Cylinder => lathe(
+            SIDES,
+            &[
+                [0.0, 0.5, 0.0, 1.0],
+                [0.5, 0.5, 0.0, 1.0],
+                [0.5, 0.5, 1.0, 0.0],
+                [0.5, -0.5, 1.0, 0.0],
+                [0.5, -0.5, 0.0, -1.0],
+                [0.0, -0.5, 0.0, -1.0],
+            ],
+        ),
         Shape::Sphere => lathe(SEGMENTS, &arc(0.0, PI, RINGS, 0.0)),
         Shape::Capsule => {
             let mut profile = arc(0.0, FRAC_PI_2, RINGS / 2, 0.5);
@@ -56,12 +59,10 @@ pub fn build(shape: Shape) -> MeshData {
         Shape::Cone => {
             // The slant's outward normal: (height, radius) normalised.
             let (nr, ny) = (1.0 / 1.25f32.sqrt(), 0.5 / 1.25f32.sqrt());
-            lathe(SIDES, &[
-                [0.0, 0.5, nr, ny],
-                [0.5, -0.5, nr, ny],
-                [0.5, -0.5, 0.0, -1.0],
-                [0.0, -0.5, 0.0, -1.0],
-            ])
+            lathe(
+                SIDES,
+                &[[0.0, 0.5, nr, ny], [0.5, -0.5, nr, ny], [0.5, -0.5, 0.0, -1.0], [0.0, -0.5, 0.0, -1.0]],
+            )
         }
         Shape::Torus => ring(TORUS_RING, TORUS_TUBE),
         Shape::Ring => ring(RING_RING, RING_TUBE),
@@ -162,10 +163,7 @@ fn blob() -> MeshData {
         (Vec3::new(-0.6, -0.5, -0.3), 0.09),
     ];
     let radius = |d: Vec3| {
-        let lumpy: f32 = lumps
-            .iter()
-            .map(|&(at, w)| w * d.dot(at.normalize()).max(0.0).powi(3))
-            .sum();
+        let lumpy: f32 = lumps.iter().map(|&(at, w)| w * d.dot(at.normalize()).max(0.0).powi(3)).sum();
         let ripple = 0.035 * (7.0 * d.x).sin() * (6.0 * d.y + 1.0).sin() * (8.0 * d.z + 2.0).sin();
         1.0 + lumpy + ripple
     };
@@ -213,11 +211,7 @@ fn prism() -> MeshData {
         let [bx, by] = corners[(i + 1) % 3];
         let n = Vec3::new(by - ay, ax - bx, 0.0).normalize();
         // Corners run counter-clockwise seen from +Z, so (dy, -dx) points out.
-        quad(
-            [[ax, ay, 0.5], [ax, ay, -0.5], [bx, by, -0.5], [bx, by, 0.5]],
-            n.to_array(),
-            &mut vertices,
-        );
+        quad([[ax, ay, 0.5], [ax, ay, -0.5], [bx, by, -0.5], [bx, by, 0.5]], n.to_array(), &mut vertices);
     }
     for (z, order) in [(0.5f32, [0usize, 1, 2]), (-0.5, [0, 2, 1])] {
         let base = vertices.len() as u16;
@@ -312,11 +306,7 @@ pub fn terrain(t: &Terrain) -> MeshData {
     for z in 0..n - 1 {
         for x in 0..n - 1 {
             let (a, b, c, d) = (t.at(x, z), t.at(x + 1, z), t.at(x + 1, z + 1), t.at(x, z + 1));
-            let mid = Vec3::new(
-                o.x + (x as f32 + 0.5) * s,
-                (a + b + c + d) / 4.0,
-                o.y + (z as f32 + 0.5) * s,
-            );
+            let mid = Vec3::new(o.x + (x as f32 + 0.5) * s, (a + b + c + d) / 4.0, o.y + (z as f32 + 0.5) * s);
             let slope = up((b - a + c - d) / (2.0 * s), (d - a + c - b) / (2.0 * s));
             let m = vertices.len() as u16;
             vertices.push(vertex(mid, slope));
@@ -387,10 +377,7 @@ mod tests {
                     continue;
                 }
                 real += 1;
-                let n: Vec3 = t
-                    .iter()
-                    .map(|&i| Vec3::from_slice(&m.vertices[i as usize][3..]))
-                    .sum();
+                let n: Vec3 = t.iter().map(|&i| Vec3::from_slice(&m.vertices[i as usize][3..])).sum();
                 assert!(face.dot(n) > 0.0, "{shape:?} triangle {t:?}");
             }
             assert!(real >= 8, "{shape:?}");
@@ -422,11 +409,7 @@ mod tests {
     #[test]
     fn every_shape_lies_within_its_reach() {
         for shape in Shape::ALL {
-            let far = build(shape)
-                .vertices
-                .iter()
-                .map(|v| pos(v).length())
-                .fold(0.0, f32::max);
+            let far = build(shape).vertices.iter().map(|v| pos(v).length()).fold(0.0, f32::max);
             assert!(far <= crate::draw::SHAPE_REACH + 1e-5, "{shape:?} {far}");
         }
     }
@@ -459,10 +442,7 @@ mod tests {
                 *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
             }
         }
-        assert!(
-            edges.values().all(|&n| n == 2),
-            "every edge joins two faces"
-        );
+        assert!(edges.values().all(|&n| n == 2), "every edge joins two faces");
         assert!(m.vertices.len() < u16::MAX as usize);
     }
 }

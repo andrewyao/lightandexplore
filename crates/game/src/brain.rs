@@ -33,12 +33,7 @@ const CLOSE: f32 = 1.0;
 
 impl Room {
     pub(crate) fn think_heroes(&mut self) {
-        let ids: Vec<ActorId> = self
-            .actors
-            .values()
-            .filter(|a| a.hero().is_some_and(|h| !h.human))
-            .map(|a| a.id)
-            .collect();
+        let ids: Vec<ActorId> = self.actors.values().filter(|a| a.hero().is_some_and(|h| !h.human)).map(|a| a.id).collect();
         for id in ids {
             let input = self.bot_input(id);
             if let Some(a) = self.actors.get_mut(&id) {
@@ -90,16 +85,12 @@ impl Room {
             return input;
         }
 
-        let skill_ok = |k: usize| {
-            now >= ready[k] && blood >= u32::from(class.skills()[k].cost())
-        };
+        let skill_ok = |k: usize| now >= ready[k] && blood >= u32::from(class.skills()[k].cost());
 
         // Healers mend before they fight.
         if class == Class::Healer {
             let allies = self.allies_near(id, body.pos, 14.0);
-            let downed = allies
-                .iter()
-                .any(|x| self.actors.get(x).is_some_and(|x| !x.alive()));
+            let downed = allies.iter().any(|x| self.actors.get(x).is_some_and(|x| !x.alive()));
             if downed && skill_ok(2) {
                 input.skill = 3;
                 return input;
@@ -121,11 +112,7 @@ impl Room {
         }
 
         let anchor = leader.map_or(body.pos, |l| l.pos);
-        let radius = if owner.is_some() {
-            GUARD_RADIUS
-        } else {
-            WILD_RADIUS
-        };
+        let radius = if owner.is_some() { GUARD_RADIUS } else { WILD_RADIUS };
         let threat = self
             .foes_near(body.pos, radius)
             .into_iter()
@@ -155,14 +142,10 @@ impl Room {
                 Class::Fighter if crowd >= 2 && skill_ok(0) => input.skill = 1,
                 Class::Fighter if hp_frac < 0.5 && skill_ok(1) => input.skill = 2,
                 Class::Fighter if dist > 4.0 && dist < 8.0 && skill_ok(2) => input.skill = 3,
-                Class::Archer if self.foes_near(t.body.pos, 4.0).len() >= 2 && skill_ok(1) => {
-                    input.skill = 2
-                }
+                Class::Archer if self.foes_near(t.body.pos, 4.0).len() >= 2 && skill_ok(1) => input.skill = 2,
                 Class::Archer if skill_ok(0) => input.skill = 1,
                 Class::Mechanic if skill_ok(0) => input.skill = 1,
-                Class::Mechanic if dist < 9.0 && self.foes_near(t.body.pos, 3.5).len() >= 2 && skill_ok(1) => {
-                    input.skill = 2
-                }
+                Class::Mechanic if dist < 9.0 && self.foes_near(t.body.pos, 3.5).len() >= 2 && skill_ok(1) => input.skill = 2,
                 Class::Mechanic if hp_frac < 0.5 && skill_ok(2) => input.skill = 3,
                 _ => {}
             }
@@ -206,27 +189,20 @@ impl Room {
 
     pub(crate) fn think_beasts(&mut self) {
         let now = self.now;
-        let ids: Vec<ActorId> = self
-            .actors
-            .values()
-            .filter(|a| a.beast().is_some())
-            .map(|a| a.id)
-            .collect();
+        let ids: Vec<ActorId> = self.actors.values().filter(|a| a.beast().is_some()).map(|a| a.id).collect();
         for id in ids {
             self.beast_step(id, now);
         }
     }
 
     fn beast_step(&mut self, id: ActorId, now: u32) {
-        let Some(a) = self.actors.get(&id) else { return };
+        let Some(a) = self.actors.get(&id) else {
+            return;
+        };
         let Some(b) = a.beast() else { return };
         let spec = b.species.spec();
         let body = a.body;
-        let leash = if b.guards.is_some() {
-            GUARDIAN_LEASH
-        } else {
-            LEASH
-        };
+        let leash = if b.guards.is_some() { GUARDIAN_LEASH } else { LEASH };
         let home = b.home;
         let herder = b.herd.and_then(|p| self.actors.get(&p)).map(|p| p.body);
         if let Some(lead) = herder
@@ -237,14 +213,13 @@ impl Room {
         }
         // Past the leash it turns for home and keeps on until it is there,
         // so it does not dither at the leash's edge, turning each tick.
-        let homing =
-            herder.is_none() && (b.homing || body.pos.distance(home) > leash) && body.pos.distance(home) > HOME;
+        let homing = herder.is_none() && (b.homing || body.pos.distance(home) > leash) && body.pos.distance(home) > HOME;
 
         // Keep a target that is still up and near; else look for one.
         let mut target = b.target.filter(|t| {
-            self.actors.get(t).is_some_and(|x| {
-                x.alive() && x.friendly() && x.body.pos.distance(body.pos) < spec.aggro * 2.5
-            })
+            self.actors
+                .get(t)
+                .is_some_and(|x| x.alive() && x.friendly() && x.body.pos.distance(body.pos) < spec.aggro * 2.5)
         });
         if homing || herder.is_some() {
             target = None;
@@ -255,12 +230,7 @@ impl Room {
                 .values()
                 .filter(|x| x.alive() && x.prey())
                 .filter(|x| x.body.pos.distance(body.pos) <= spec.aggro)
-                .min_by(|p, q| {
-                    p.body
-                        .pos
-                        .distance(body.pos)
-                        .total_cmp(&q.body.pos.distance(body.pos))
-                })
+                .min_by(|p, q| p.body.pos.distance(body.pos).total_cmp(&q.body.pos.distance(body.pos)))
                 .map(|x| x.id);
         }
 
@@ -304,7 +274,9 @@ impl Room {
         }
 
         let map = self.map.as_ref().expect("a room with beasts has a map");
-        let Some(a) = self.actors.get_mut(&id) else { return };
+        let Some(a) = self.actors.get_mut(&id) else {
+            return;
+        };
         if let Kind::Beast(b) = &mut a.kind {
             // A deer keeps what it flees, or at the edge of its fright it
             // would turn back each tick.
@@ -323,7 +295,9 @@ impl Room {
         }
         if let Some(t) = bite {
             let goal = self.actors.get(&t).map(|x| x.body.pos);
-            let Some(a) = self.actors.get_mut(&id) else { return };
+            let Some(a) = self.actors.get_mut(&id) else {
+                return;
+            };
             let Some(g) = goal else { return };
             let want = yaw_toward(g - a.body.pos);
             a.body.yaw = turn(a.body.yaw, want, BEAST_TURN / TICK_HZ as f32);

@@ -8,25 +8,15 @@ use crate::wire::NewHero;
 fn hello(name: &str, class: Class) -> Vec<u8> {
     wire::encode(&ClientMsg::Hello {
         name: name.into(),
-        hero: NewHero {
-            class,
-            female: false,
-        },
+        hero: NewHero { class, female: false },
         save: None,
-        world: Some(WorldSave {
-            seed: 77,
-            reached: 0,
-        }),
+        world: Some(WorldSave { seed: 77, reached: 0 }),
         resume: None,
     })
 }
 
 fn welcomed(step: &Step, conn: ConnId) -> ActorId {
-    let first = step
-        .send
-        .iter()
-        .find(|(to, _)| *to == To::One(conn))
-        .expect("a welcome");
+    let first = step.send.iter().find(|(to, _)| *to == To::One(conn)).expect("a welcome");
     match wire::decode_server(first.1.as_bytes()) {
         Ok(ServerMsg::Welcome { you, .. }) => you,
         other => panic!("expected a welcome, got {other:?}"),
@@ -45,8 +35,7 @@ fn ticks(room: &mut Room, n: u32) {
 }
 
 fn act(room: &mut Room, conn: u64, a: Action) {
-    room.frame(ConnId(conn), &wire::encode(&ClientMsg::Act(a)))
-        .expect("a valid action");
+    room.frame(ConnId(conn), &wire::encode(&ClientMsg::Act(a))).expect("a valid action");
 }
 
 fn put_beast(room: &mut Room, species: Species, level: u8, at: Vec2) -> ActorId {
@@ -116,8 +105,7 @@ fn a_fighter_kills_a_wolf_for_experience_and_loot() {
             attack: true,
             ..Input::default()
         };
-        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input)))
-            .expect("input");
+        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input))).expect("input");
         room.tick();
         t += 1;
     }
@@ -161,10 +149,7 @@ fn a_revive_potion_brings_back_an_ally() {
     room.actors.get_mut(&b).expect("b").hp = 0;
     act(&mut room, 1, Action::Drink(Potion::Revive));
     assert!(room.actors[&b].alive());
-    assert_eq!(
-        room.actors[&a].hero().expect("hero").pack.potions(Potion::Revive),
-        0
-    );
+    assert_eq!(room.actors[&a].hero().expect("hero").pack.potions(Potion::Revive), 0);
 }
 
 #[test]
@@ -187,14 +172,7 @@ fn the_guardian_keeps_town_two_shut_until_it_falls() {
     assert_eq!(room.actors[&a].hero().expect("hero").saved_town, 0);
     let s = room.actors[&a].striker(room.now);
     room.actors.get_mut(&guardian).expect("g").hp = 1;
-    room.strike(
-        crate::actor::Striker {
-            attack: 10_000,
-            ..s
-        },
-        guardian,
-        1.0,
-    );
+    room.strike(crate::actor::Striker { attack: 10_000, ..s }, guardian, 1.0);
     assert!(room.map().slain.contains(&1));
     ticks(&mut room, 2);
     assert_eq!(room.actors[&a].hero().expect("hero").saved_town, 1);
@@ -397,9 +375,7 @@ fn a_ninth_player_is_turned_away() {
     for i in 0..MAX_PLAYERS as u64 {
         join(&mut room, i + 1, "P", Class::Fighter);
     }
-    let step = room
-        .join(ConnId(99), &hello("Late", Class::Fighter))
-        .expect("answers");
+    let step = room.join(ConnId(99), &hello("Late", Class::Fighter)).expect("answers");
     assert!(step.close.contains(&ConnId(99)));
 }
 
@@ -414,12 +390,7 @@ fn a_mechanic_gathers_ore_but_a_fighter_cannot() {
         'outer: for r in 0..60 {
             for k in ChunkKey::new(0, 0).around(r).into_iter().filter(|k| k.ring(ChunkKey::new(0, 0)) == r as u32) {
                 let c = map.ensure(k);
-                if let Some((i, p)) = c
-                    .props
-                    .iter()
-                    .enumerate()
-                    .find(|(_, p)| matches!(p.kind, PropKind::Ore(_)))
-                {
+                if let Some((i, p)) = c.props.iter().enumerate().find(|(_, p)| matches!(p.kind, PropKind::Ore(_))) {
                     found = Some((k, i as u16, p.pos));
                     break 'outer;
                 }
@@ -431,16 +402,7 @@ fn a_mechanic_gathers_ore_but_a_fighter_cannot() {
         room.place(who, pos + Vec2::new(1.0, 0.0));
     }
     act(&mut room, 2, Action::Use { chunk: key, prop: index });
-    let total = |room: &Room, who: ActorId| -> u32 {
-        room.actors[&who]
-            .hero()
-            .expect("hero")
-            .pack
-            .materials
-            .values()
-            .map(|n| u32::from(*n))
-            .sum()
-    };
+    let total = |room: &Room, who: ActorId| -> u32 { room.actors[&who].hero().expect("hero").pack.materials.values().map(|n| u32::from(*n)).sum() };
     assert_eq!(total(&room, b), 0);
     act(&mut room, 1, Action::Use { chunk: key, prop: index });
     assert!(total(&room, a) > 0);
@@ -561,11 +523,7 @@ fn fire_once(room: &mut Room, stags: &[ActorId]) -> usize {
         room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input))).expect("input");
         room.tick();
     }
-    stags
-        .iter()
-        .zip(full)
-        .filter(|(s, hp)| room.actors.get(s).is_none_or(|a| a.hp < *hp))
-        .count()
+    stags.iter().zip(full).filter(|(s, hp)| room.actors.get(s).is_none_or(|a| a.hp < *hp)).count()
 }
 
 #[test]
@@ -764,7 +722,12 @@ impl Mirror {
         for f in frames {
             replica.receive(&f, 0.0).expect("frame");
         }
-        Mirror { room, replica, now: 0.0, numbered: 0 }
+        Mirror {
+            room,
+            replica,
+            now: 0.0,
+            numbered: 0,
+        }
     }
 
     fn deliver(&mut self) {
@@ -914,8 +877,7 @@ fn a_bundle_of_inputs_is_taken_one_per_tick() {
             ..Input::default()
         })
         .collect();
-    room.frame(ConnId(1), &wire::encode(&ClientMsg::Inputs(bundle)))
-        .expect("a valid bundle");
+    room.frame(ConnId(1), &wire::encode(&ClientMsg::Inputs(bundle))).expect("a valid bundle");
     for t in 1..=INPUT_BUNDLE as u32 {
         room.tick();
         assert_eq!(room.humans[&a].ack, Tick(t));
@@ -967,11 +929,7 @@ fn bot_and_beast_kinds_are_drawn_from_world_spawns() {
     let mut room = Room::new(16);
     join(&mut room, 1, "Ann", Class::Fighter);
     ticks(&mut room, 5);
-    let bots = room
-        .actors
-        .values()
-        .filter(|a| a.hero().is_some_and(|h| !h.human))
-        .count();
+    let bots = room.actors.values().filter(|a| a.hero().is_some_and(|h| !h.human)).count();
     assert!(bots >= 3, "town 1's tavern");
     for a in room.actors.values() {
         if let Kind::Beast(b) = &a.kind {
@@ -987,8 +945,7 @@ fn walk(room: &mut Room, conn: u64, tick: u32) {
         yaw: 0.0,
         ..Input::default()
     };
-    room.frame(ConnId(conn), &wire::encode(&ClientMsg::Input(input)))
-        .expect("a valid input");
+    room.frame(ConnId(conn), &wire::encode(&ClientMsg::Input(input))).expect("a valid input");
 }
 
 #[test]
@@ -1001,7 +958,13 @@ fn a_reloaded_client_moves_at_once_though_it_counts_inputs_from_one_again() {
     }
     let mut again = hello("Ann", Class::Fighter);
     if let Ok(ClientMsg::Hello { name, hero, save, world, .. }) = wire::decode_client(&again) {
-        again = wire::encode(&ClientMsg::Hello { name, hero, save, world, resume: Some(a) });
+        again = wire::encode(&ClientMsg::Hello {
+            name,
+            hero,
+            save,
+            world,
+            resume: Some(a),
+        });
     }
     let step = room.join(ConnId(2), &again).expect("resumes");
     assert_eq!(welcomed(&step, ConnId(2)), a);
@@ -1076,32 +1039,29 @@ fn hello_from(name: &str, world: WorldSave) -> Vec<u8> {
 #[test]
 fn a_room_takes_the_furthest_progress_any_joiner_brings() {
     let mut room = Room::new(11);
-    room.join(ConnId(1), &hello_from("Ann", WorldSave { seed: 77, reached: 1 }))
-        .expect("joins");
+    room.join(ConnId(1), &hello_from("Ann", WorldSave { seed: 77, reached: 1 })).expect("joins");
     // A guardian for town 3 already stands at its gate.
     let gate = room.map().route.towns[3];
     let guardian = room.spawn_beast(Species::Guardian, 10, gate, ChunkKey::of(gate), Some(3));
     room.tick();
     assert_eq!(room.reached, 1);
 
-    room.join(ConnId(2), &hello_from("Bo", WorldSave { seed: 77, reached: 3 }))
-        .expect("joins");
+    room.join(ConnId(2), &hello_from("Bo", WorldSave { seed: 77, reached: 3 })).expect("joins");
     assert_eq!(room.reached, 3);
     assert!((1..=3).all(|t| room.map().gate_open(t)));
     assert!(!room.actors.contains_key(&guardian), "a guardian of an open gate is gone");
 
-    room.join(ConnId(3), &hello_from("Cy", WorldSave { seed: 77, reached: 2 }))
-        .expect("joins");
+    room.join(ConnId(3), &hello_from("Cy", WorldSave { seed: 77, reached: 2 })).expect("joins");
     assert_eq!(room.reached, 3, "less progress never lowers it");
 
-    room.join(ConnId(4), &hello_from("Di", WorldSave { seed: 5, reached: 6 }))
-        .expect("joins");
+    room.join(ConnId(4), &hello_from("Di", WorldSave { seed: 5, reached: 6 })).expect("joins");
     assert_eq!(room.reached, 3, "another world's progress doesn't count");
 
     let step = room.tick();
-    let told = step.send.iter().any(|(_, f)| {
-        matches!(wire::decode_server(f.as_bytes()), Ok(ServerMsg::World(w)) if w.reached == 3)
-    });
+    let told = step
+        .send
+        .iter()
+        .any(|(_, f)| matches!(wire::decode_server(f.as_bytes()), Ok(ServerMsg::World(w)) if w.reached == 3));
     assert!(told, "everyone's browser learns the new furthest town");
 }
 
@@ -1450,8 +1410,7 @@ fn swing_at_a_wolf(up: f32) -> (bool, bool) {
             attack: true,
             ..Input::default()
         };
-        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input)))
-            .expect("input");
+        room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input))).expect("input");
         room.tick();
         for (_, e) in &room.events {
             if let Event::Hit { target, .. } | Event::Dodged { target } = *e {
@@ -1490,8 +1449,7 @@ fn one_blow(at: &[Vec2]) -> (Vec<bool>, bool) {
         attack: true,
         ..Input::default()
     };
-    room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input)))
-        .expect("input");
+    room.frame(ConnId(1), &wire::encode(&ClientMsg::Input(input))).expect("input");
     room.tick();
     let reached = |w: ActorId| {
         room.events
@@ -1682,11 +1640,12 @@ fn lava_burns_a_hero_who_wades_in_and_the_road_beside_it_does_not() {
     }
     let lava = lava.expect("lava beside the road");
     let full = room.actors[&a].max_hp();
-    // Alone: the lava guardians would muddle the count.
+    // Alone, under a clear sky: guardians and fireballs would muddle the count.
     let alone = |room: &mut Room| {
         for _ in 0..2 * TICK_HZ {
             room.actors.retain(|_, x| x.beast().is_none());
             room.tick();
+            room.flights.clear();
         }
     };
     room.place(a, mid);
@@ -1701,8 +1660,7 @@ fn lava_burns_a_hero_who_wades_in_and_the_road_beside_it_does_not() {
 
 fn at_waystone(reached: u16) -> (Room, ActorId) {
     let mut room = Room::new(31);
-    room.join(ConnId(1), &hello_from("Ann", WorldSave { seed: 77, reached }))
-        .expect("joins");
+    room.join(ConnId(1), &hello_from("Ann", WorldSave { seed: 77, reached })).expect("joins");
     let a = room.host.expect("host");
     room.place(a, room.map().route.towns[0]);
     room.tick();
@@ -1841,10 +1799,17 @@ fn a_hero_hands_an_item_to_another_beside_it_but_not_across_the_field() {
     act(&mut room, 1, Action::Give { item: 0, to: b });
     assert!(room.actors[&a].hero().expect("hero").pack.items.is_empty());
     let bo = room.actors[&b].hero().expect("hero");
-    assert_eq!(bo.pack.items.iter().map(|i| i.base).collect::<Vec<_>>(), vec![Base::Bow], "a player keeps it in its pack");
+    assert_eq!(
+        bo.pack.items.iter().map(|i| i.base).collect::<Vec<_>>(),
+        vec![Base::Bow],
+        "a player keeps it in its pack"
+    );
 
     act(&mut room, 1, Action::Give { item: 0, to: a });
-    assert!(room.actors[&a].hero().expect("hero").pack.items.is_empty(), "no giving to yourself, nor what you lack");
+    assert!(
+        room.actors[&a].hero().expect("hero").pack.items.is_empty(),
+        "no giving to yourself, nor what you lack"
+    );
 }
 
 #[test]
@@ -1895,7 +1860,9 @@ fn a_companion_widens_the_basket_and_its_leaving_keeps_what_overflows() {
     room.tick();
     assert_eq!(room.sheet(a).map(|s| s.slots), Some(30));
     assert_eq!(basket(&room, a).len(), 60, "nothing over the cap is lost");
-    room.with_hero(a, |h| assert!(!h.pack.add_item(Item::plain(Base::Cap, 1), h.slots()), "but nothing more goes in"));
+    room.with_hero(a, |h| {
+        assert!(!h.pack.add_item(Item::plain(Base::Cap, 1), h.slots()), "but nothing more goes in")
+    });
 }
 
 #[test]
@@ -2008,7 +1975,10 @@ fn swimming_wears_a_hero_down_slowly_but_never_drowns_it() {
     alone(&mut room, TICK_HZ);
     assert!(crate::physics::swimming(room.map(), room.actors[&a].body), "{:?}", room.actors[&a].body);
     let (_, afloat) = mend(&mut room, false);
-    assert!(half < afloat && afloat < ashore, "a calm swimmer mends, slower than ashore: {half} -> {afloat}, ashore {ashore}");
+    assert!(
+        half < afloat && afloat < ashore,
+        "a calm swimmer mends, slower than ashore: {half} -> {afloat}, ashore {ashore}"
+    );
     let (_, fighting) = mend(&mut room, true);
     assert!(fighting < half, "in a fight the water wears it down: {half} -> {fighting}");
 
@@ -2024,7 +1994,10 @@ fn swimming_wears_a_hero_down_slowly_but_never_drowns_it() {
 fn bitten(room: &mut Room, a: ActorId, species: Species, level: u8) -> (f32, u16, u32) {
     let at = room.actors[&a].body.pos + Vec2::new(1.0, 0.0);
     let spider = put_beast(room, species, level, at);
-    let bite = crate::actor::Striker { attack: 1, ..room.actors[&spider].striker(room.now) };
+    let bite = crate::actor::Striker {
+        attack: 1,
+        ..room.actors[&spider].striker(room.now)
+    };
     let before = room.actors[&a].hero().expect("hero").poison;
     for _ in 0..100 {
         if room.actors[&a].hero().expect("hero").poison != before {
@@ -2052,7 +2025,11 @@ fn a_spiders_bite_poisons_slowing_and_numbing_the_more_the_stronger_the_spider()
     let whole = room.actors[&a].hero().expect("hero").derived;
 
     let (slow, dex, hp) = bitten(&mut room, a, Species::Spiderling, 1);
-    assert!(slow < whole.speed && slow > whole.speed * 0.9, "a spiderling slows a little: {slow} of {}", whole.speed);
+    assert!(
+        slow < whole.speed && slow > whole.speed * 0.9,
+        "a spiderling slows a little: {slow} of {}",
+        whole.speed
+    );
     assert!(dex < whole.attrs.dex, "and numbs: {dex} of {}", whole.attrs.dex);
     alone(&mut room, 10 * TICK_HZ);
     assert!(room.actors[&a].hp < hp, "poison drains and nothing heals: {} of {hp}", room.actors[&a].hp);
@@ -2065,7 +2042,11 @@ fn a_spiders_bite_poisons_slowing_and_numbing_the_more_the_stronger_the_spider()
     alone(&mut room, (crate::actor::POISON_SECONDS + 1) * TICK_HZ);
     let h = room.actors[&a].hero().expect("hero");
     assert!(h.poison.is_none(), "it wears off");
-    assert_eq!((h.derived.speed, h.derived.attrs.dex), (whole.speed, whole.attrs.dex), "and the hero is whole again");
+    assert_eq!(
+        (h.derived.speed, h.derived.attrs.dex),
+        (whole.speed, whole.attrs.dex),
+        "and the hero is whole again"
+    );
     assert_eq!(room.vitals(a).expect("vitals").poisoned, 0);
     let hp = room.actors[&a].hp;
     alone(&mut room, 2 * TICK_HZ);
@@ -2137,11 +2118,18 @@ fn a_low_robe_ties_the_hands_and_numbs_aloft_and_a_high_one_far_less() {
     let gliding: Vec<_> = aloft.iter().filter(|t| t.0).collect();
     assert!(gliding.len() > 2 * TICK_HZ as usize);
     assert!(gliding.iter().all(|t| !t.1), "no shot from a level 1 robe");
-    assert!(gliding.iter().all(|t| t.2 < whole * 3 / 4), "numbed to about half: {:?} of {whole}", gliding[0].2);
+    assert!(
+        gliding.iter().all(|t| t.2 < whole * 3 / 4),
+        "numbed to about half: {:?} of {whole}",
+        gliding[0].2
+    );
     assert!(aloft.iter().filter(|t| !t.0).any(|t| t.1), "it shoots while falling, before the robe opens");
     assert_eq!(room.actors[&a].hero().expect("hero").derived.attrs.dex, whole, "whole again on the ground");
     ticks(&mut room, 2 * TICK_HZ);
-    assert!(room.actors[&a].pulse & flag::SWING != 0 || room.actors[&a].ready > room.now, "and it shoots again");
+    assert!(
+        room.actors[&a].pulse & flag::SWING != 0 || room.actors[&a].ready > room.now,
+        "and it shoots again"
+    );
 
     give_robe(&mut room, a, 30);
     let (_, aloft) = glide_down(&mut room, a, 20.0);
@@ -2237,9 +2225,7 @@ fn a_full_backpack_leaves_the_rack_empty_handed_and_says_so_once() {
     let mut room = Room::new(10);
     let a = join(&mut room, 1, "Ann", Class::Fighter);
     room.tick();
-    room.with_hero(a, |h| {
-        while h.pack.add_item(Item::plain(Base::Cap, 1), h.slots()) {}
-    });
+    room.with_hero(a, |h| while h.pack.add_item(Item::plain(Base::Cap, 1), h.slots()) {});
     let v = *room.map().route.valleys.values().next().expect("a valley on the road");
     room.place(a, v.rack() - v.ahead * 3.0);
     let said = told(&mut room, 1);
@@ -2323,7 +2309,12 @@ fn a_wolf_turned_away_swings_round_slower_than_a_snap_and_bites_only_once_it_fac
         room.actors.get_mut(&wolf).expect("the wolf lives").body.pos = at;
         room.tick();
         yaws.push(room.actors[&wolf].body.yaw);
-        if bitten_at.is_none() && room.events.iter().any(|(_, e)| matches!(*e, Event::Hit { target, .. } | Event::Dodged { target } if target == a)) {
+        if bitten_at.is_none()
+            && room
+                .events
+                .iter()
+                .any(|(_, e)| matches!(*e, Event::Hit { target, .. } | Event::Dodged { target } if target == a))
+        {
             bitten_at = Some(t);
         }
     }
@@ -2362,12 +2353,20 @@ fn a_fighter_holding_attack_circles_a_wolf_and_cuts_it_from_its_flanks_and_back(
             m.room.frame(ConnId(1), f.as_bytes()).expect("input");
         }
         m.deliver();
-        if m.room.events.iter().any(|(_, e)| matches!(*e, Event::Hit { target, .. } | Event::Dodged { target } if target == wolf)) {
+        if m.room
+            .events
+            .iter()
+            .any(|(_, e)| matches!(*e, Event::Hit { target, .. } | Event::Dodged { target } if target == wolf))
+        {
             let w = m.room.actors[&wolf].body;
             let to_me = m.room.actors[&you].body.pos - w.pos;
             let off = crate::geom::facing(w.yaw).dot(to_me.normalize_or_zero());
-            if off < 0.5 { flank += 1; }
-            if off < -0.5 { back += 1; }
+            if off < 0.5 {
+                flank += 1;
+            }
+            if off < -0.5 {
+                back += 1;
+            }
         }
     }
     assert!(flank >= 3, "cut it where it was not looking, {flank} times");
@@ -2540,4 +2539,50 @@ fn a_wound_breaks_the_cargo_and_a_waystone_ends_it_too() {
     act(&mut room, 1, Action::Travel(1));
     assert!(room.errands.is_empty(), "the waystone is no road");
     assert_eq!(room.actors[&a].hero().expect("hero").errands, 0);
+}
+
+/// What fell on `a` standing at `at` for a minute, beasts kept away and
+/// health kept full: the looks that fell, and how many times it was hit.
+fn under_the_sky(room: &mut Room, a: ActorId, at: Vec2) -> (Vec<crate::item::ShotLook>, usize) {
+    room.place(a, at);
+    room.flights.clear();
+    let mut looks = Vec::new();
+    let mut hits = 0;
+    for _ in 0..60 * TICK_HZ {
+        room.actors.retain(|_, x| x.beast().is_none());
+        let full = room.actors[&a].max_hp();
+        room.actors.get_mut(&a).expect("hero").hp = full;
+        room.tick();
+        looks.extend(room.flights.iter().map(|f| f.look));
+        hits += room
+            .events
+            .iter()
+            .filter(|(_, e)| matches!(*e, Event::Hit { target, .. } if target == a))
+            .count();
+    }
+    looks.dedup();
+    (looks, hits)
+}
+
+#[test]
+fn fire_falls_on_a_lava_cave_and_ice_on_an_ice_cave_but_not_in_town_or_elsewhere() {
+    use crate::item::ShotLook;
+    use crate::world::Theme;
+    let mut room = Room::new(6);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let route = room.map().route.clone();
+    let mid = |theme: Theme| {
+        let n = route.legs.iter().position(|t| *t == theme).expect("a leg of each cave");
+        route.path[4 * (n - 1) + 2]
+    };
+    let (fell, hits) = under_the_sky(&mut room, a, mid(Theme::LavaCave));
+    assert_eq!(fell, vec![ShotLook::Fireball]);
+    assert!(hits >= 3, "a minute on a lava cave's road is hit {hits} times");
+    let (fell, hits) = under_the_sky(&mut room, a, mid(Theme::IceCave));
+    assert_eq!(fell, vec![ShotLook::Hailstone]);
+    assert!(hits >= 3, "a minute on an ice cave's road is hit {hits} times");
+    let lava_town = route.legs.iter().position(|t| *t == Theme::LavaCave).expect("a lava leg");
+    assert_eq!(under_the_sky(&mut room, a, route.towns[lava_town]), (vec![], 0), "a town is safe");
+    assert!(!route.legs[1].cave());
+    assert_eq!(under_the_sky(&mut room, a, route.path[2]).0, vec![], "the first leg is clear");
 }

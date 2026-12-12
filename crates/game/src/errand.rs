@@ -137,7 +137,9 @@ impl Room {
         let Some(kind) = self.errand_offer(id) else {
             return self.note(id, "No errand waits for you here.");
         };
-        let Some(me) = self.actors.get(&id) else { return };
+        let Some(me) = self.actors.get(&id) else {
+            return;
+        };
         let (pos, yaw) = (me.body.pos, me.body.yaw);
         let from = self.in_town(pos).unwrap_or(0);
         let to = from + 1;
@@ -204,20 +206,26 @@ impl Room {
             return Some(Err("You fell."));
         };
         match &run.task {
-            Task::Escort(w) if !self.actors.get(w).is_some_and(Actor::alive) => return Some(Err("She fell.")),
+            Task::Escort(w) if !self.actors.get(w).is_some_and(Actor::alive) => {
+                return Some(Err("She fell."));
+            }
             Task::Herd(deer) if !deer.iter().all(|d| self.actors.contains_key(d)) => {
                 return Some(Err("A deer was killed."));
             }
             // Poison and the water wear a hero without wounding it, so
             // only a blow, a fall, or a burn breaks the goods.
-            Task::Cargo if me.hurt_at == self.now => return Some(Err("You were hurt and the cargo broke.")),
+            Task::Cargo if me.hurt_at == self.now => {
+                return Some(Err("You were hurt and the cargo broke."));
+            }
             _ => {}
         }
         (self.in_town(me.body.pos) == Some(run.to)).then_some(Ok(()))
     }
 
     fn pay_errand(&mut self, id: ActorId) {
-        let Some(run) = self.end_errand(id) else { return };
+        let Some(run) = self.end_errand(id) else {
+            return;
+        };
         let (xp, gold) = Errand::reward(run.to);
         let pos = self.actors.get(&id).map_or(Vec2::ZERO, |a| a.body.pos);
         self.with_hero(id, |h| {

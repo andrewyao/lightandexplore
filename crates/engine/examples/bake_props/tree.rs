@@ -24,9 +24,7 @@ pub(crate) enum Species {
 
 impl Species {
     pub(crate) fn named(name: &str) -> Option<Species> {
-        [Species::Birch, Species::Broadleaf, Species::Spruce]
-            .into_iter()
-            .find(|s| s.name() == name)
+        [Species::Birch, Species::Broadleaf, Species::Spruce].into_iter().find(|s| s.name() == name)
     }
 
     fn name(self) -> &'static str {
@@ -302,8 +300,7 @@ pub(crate) fn tree(species: Species, variant: u64, far: bool, layers: &mut Layer
             tube(&mut out, &b.rings, sides, tl.bark)?;
         } else if b.order == 0 || b.order < shape.orders.len() {
             let last = b.rings.len() - 1;
-            let rings: Vec<(Vec3, f32)> =
-                b.rings.iter().enumerate().filter(|&(i, _)| i % 2 == 0 || i == last).map(|(_, r)| *r).collect();
+            let rings: Vec<(Vec3, f32)> = b.rings.iter().enumerate().filter(|&(i, _)| i % 2 == 0 || i == last).map(|(_, r)| *r).collect();
             tube(&mut out, &rings, sides.saturating_sub(2).max(3), tl.bark)?;
         }
     }
@@ -312,11 +309,7 @@ pub(crate) fn tree(species: Species, variant: u64, far: bool, layers: &mut Layer
         Leaves::Clusters { size, per_bough } => {
             // Far off, one bigger cluster where `per_bough` would be,
             // kept inside the crown they fill.
-            let (per_bough, size, step) = if far {
-                (1, size * 1.5, 0.0)
-            } else {
-                (per_bough, size, 0.2)
-            };
+            let (per_bough, size, step) = if far { (1, size * 1.5, 0.0) } else { (per_bough, size, 0.2) };
             for &p in &parents {
                 for k in 0..per_bough {
                     let t = 1.0 - step * k as f32 - if far { 0.15 } else { 0.0 };
@@ -450,7 +443,12 @@ mod tests {
                 assert!((600..3500).contains(&triangles), "{species:?} {variant}: {triangles} triangles");
                 let again = tree(species, variant, false, &mut layers).unwrap();
                 assert_eq!(t.indices, again.indices);
-                assert!(t.vertices.iter().zip(&again.vertices).all(|(a, b)| a.position == b.position && a.normal == b.normal));
+                assert!(
+                    t.vertices
+                        .iter()
+                        .zip(&again.vertices)
+                        .all(|(a, b)| a.position == b.position && a.normal == b.normal)
+                );
                 let other = tree(species, variant + 1, false, &mut layers).unwrap();
                 assert!(other.vertices.len() != t.vertices.len() || other.vertices[0].position != t.vertices[0].position);
                 let top = t.vertices.iter().map(|v| v.position[1]).fold(0.0, f32::max);

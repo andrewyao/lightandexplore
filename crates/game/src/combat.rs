@@ -23,6 +23,22 @@ pub(crate) const REACH_HIGH: f32 = 1.8;
 /// Shots leave this far over the shooter's feet.
 const SHOT_HEIGHT: f32 = 1.25;
 
+/// Each hero out on a lava or ice cave's leg draws a falling ball about
+/// this often, in seconds.
+const RAIN_EVERY: f32 = 3.0;
+/// Falling balls land within this of the hero they fell toward.
+const RAIN_SPREAD: f32 = 4.0;
+/// They drop from this high over where they land...
+const RAIN_HEIGHT: f32 = 16.0;
+/// ...this many metres down for each metre across...
+const RAIN_STEEP: f32 = 4.0;
+/// ...at this many metres a second across.
+const RAIN_SPEED: f32 = 3.5;
+/// Their burst's reach.
+const RAIN_BURST: f32 = 2.0;
+/// The attack of a falling ball on a level-1 leg; it grows like a beast's.
+const RAIN_ATTACK: f32 = 10.0;
+
 /// Where a shot goes: along `yaw`, rising `rise` metres per metre.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) struct Aim {
@@ -78,14 +94,7 @@ impl Room {
             // A turret's shots draw the beast to whoever set it.
             b.target.get_or_insert(s.by);
         }
-        self.events.push((
-            pos,
-            Event::Hit {
-                target,
-                amount,
-                crit,
-            },
-        ));
+        self.events.push((pos, Event::Hit { target, amount, crit }));
         if self.actors.get(&target).is_some_and(|t| t.hp == 0) {
             self.felled(target, s.by);
         }
@@ -160,10 +169,18 @@ impl Room {
             // leaves the metal it is made of.
             let m = match species {
                 Species::LavaGuardian | Species::LavaTitan => {
-                    if self.rng.chance(0.6) { Material::RedCopper } else { Material::BlackIron }
+                    if self.rng.chance(0.6) {
+                        Material::RedCopper
+                    } else {
+                        Material::BlackIron
+                    }
                 }
                 Species::IceSoldier | Species::IceKnight => {
-                    if self.rng.chance(0.6) { Material::ColdCopper } else { Material::DarkCrystal }
+                    if self.rng.chance(0.6) {
+                        Material::ColdCopper
+                    } else {
+                        Material::DarkCrystal
+                    }
                 }
                 _ if self.rng.chance(0.6) => Material::Hide,
                 _ => Material::Bone,
@@ -202,35 +219,19 @@ impl Room {
     /// Heroes within `reach` of `pos` in `id`'s party, and the charges of
     /// its players' errands.
     pub(crate) fn allies_near(&self, id: ActorId, pos: Vec2, reach: f32) -> Vec<ActorId> {
-        let party = self
-            .party_of_hero(id)
-            .map(|l| self.party_heroes(l))
-            .unwrap_or_else(|| vec![id]);
-        let charges = self
-            .actors
-            .values()
-            .filter(|x| x.charge_of().is_some_and(|p| party.contains(&p)))
-            .map(|x| x.id);
+        let party = self.party_of_hero(id).map(|l| self.party_heroes(l)).unwrap_or_else(|| vec![id]);
+        let charges = self.actors.values().filter(|x| x.charge_of().is_some_and(|p| party.contains(&p))).map(|x| x.id);
         party
             .iter()
             .copied()
             .chain(charges)
-            .filter(|a| {
-                self.actors
-                    .get(a)
-                    .is_some_and(|x| x.body.pos.distance(pos) <= reach)
-            })
+            .filter(|a| self.actors.get(a).is_some_and(|x| x.body.pos.distance(pos) <= reach))
             .collect()
     }
 
     /// Every hero's attack button and skill keys.
     pub(crate) fn hero_attacks(&mut self) {
-        let ids: Vec<ActorId> = self
-            .actors
-            .values()
-            .filter(|a| a.hero().is_some() && a.alive())
-            .map(|a| a.id)
-            .collect();
+        let ids: Vec<ActorId> = self.actors.values().filter(|a| a.hero().is_some() && a.alive()).map(|a| a.id).collect();
         for id in ids {
             let Some(a) = self.actors.get(&id) else {
                 continue;
@@ -344,17 +345,7 @@ impl Room {
     }
 
     #[allow(clippy::too_many_arguments, reason = "one shot's whole description")]
-    pub(crate) fn shoot(
-        &mut self,
-        s: Striker,
-        from: Body,
-        aim: Aim,
-        speed: f32,
-        range: f32,
-        power: f32,
-        look: ShotLook,
-        impact: Impact,
-    ) {
+    pub(crate) fn shoot(&mut self, s: Striker, from: Body, aim: Aim, speed: f32, range: f32, power: f32, look: ShotLook, impact: Impact) {
         let id = self.next_flight();
         self.flights.push(Flight {
             id,
@@ -512,12 +503,7 @@ impl Room {
             }
             Skill::Turret => {
                 let tid = self.fresh_id();
-                let pos = crate::physics::slide(
-                    body.pos,
-                    body.pos + facing(body.yaw) * 1.5,
-                    0.5,
-                    self.map(),
-                );
+                let pos = crate::physics::slide(body.pos, body.pos + facing(body.yaw) * 1.5, 0.5, self.map());
                 self.actors.insert(
                     tid,
                     Actor {
@@ -581,14 +567,11 @@ impl Room {
 
     pub(crate) fn run_turrets(&mut self) {
         let now = self.now;
-        let ids: Vec<ActorId> = self
-            .actors
-            .values()
-            .filter(|a| matches!(a.kind, Kind::Turret(_)))
-            .map(|a| a.id)
-            .collect();
+        let ids: Vec<ActorId> = self.actors.values().filter(|a| matches!(a.kind, Kind::Turret(_))).map(|a| a.id).collect();
         for id in ids {
-            let Some(t) = self.actors.get(&id) else { continue };
+            let Some(t) = self.actors.get(&id) else {
+                continue;
+            };
             if now < t.ready {
                 continue;
             }
@@ -603,7 +586,9 @@ impl Room {
                 yaw: yaw_toward(goal.body.pos - body.pos),
                 rise: rise_to(body, goal),
             };
-            let Some(t) = self.actors.get_mut(&id) else { continue };
+            let Some(t) = self.actors.get_mut(&id) else {
+                continue;
+            };
             t.ready = now + TICK_HZ / 2;
             t.body.yaw = aim.yaw;
             t.pulse |= flag::SWING;
@@ -625,8 +610,7 @@ impl Room {
                 let z = f.z + f.rise * d;
                 travelled += d;
                 f.left -= d;
-                let blocked = !crate::physics::clear_line(f.pos, next, self.map())
-                    || self.map().height(next).is_some_and(|g| g > z);
+                let blocked = !crate::physics::clear_line(f.pos, next, self.map()) || self.map().height(next).is_some_and(|g| g > z);
                 f.pos = next;
                 f.z = z;
                 if blocked {
@@ -666,9 +650,64 @@ impl Room {
         self.flights = kept;
     }
 
+    /// Drops fire on heroes out on a lava cave's leg, and ice on an ice
+    /// cave's; a town's safe circle keeps them off.
+    pub(crate) fn rain(&mut self) {
+        use crate::world::Theme;
+        let map = self.map();
+        let under: Vec<(Vec2, ShotLook)> = self
+            .actors
+            .values()
+            .filter(|a| a.hero().is_some() && a.alive() && map.route.town_at(a.body.pos).is_none())
+            .filter_map(|a| match map.route.theme_at(a.body.pos) {
+                Theme::LavaCave => Some((a.body.pos, ShotLook::Fireball)),
+                Theme::IceCave => Some((a.body.pos, ShotLook::Hailstone)),
+                _ => None,
+            })
+            .collect();
+        for (pos, look) in under {
+            if !self.rng.chance(1.0 / (RAIN_EVERY * TICK_HZ as f32)) {
+                continue;
+            }
+            let tau = std::f32::consts::TAU;
+            let at = pos + facing(self.rng.range(0.0, tau)) * (self.rng.unit().sqrt() * RAIN_SPREAD);
+            let yaw = self.rng.range(0.0, tau);
+            let Some(floor) = self.map().height(at) else {
+                continue;
+            };
+            // `shoot` sets out 0.6 m along `aim`, `SHOT_HEIGHT` up.
+            let across = RAIN_HEIGHT / RAIN_STEEP;
+            let from = Body {
+                pos: at - facing(yaw) * (across + 0.6),
+                z: floor + RAIN_HEIGHT - SHOT_HEIGHT + RAIN_STEEP * 0.6,
+                yaw,
+                ..Body::default()
+            };
+            let level = self.map().route.level_at(at);
+            let s = Striker {
+                by: ActorId(0),
+                attack: (RAIN_ATTACK * Species::scale(level)).round() as u32,
+                crit: 0.0,
+                hero: false,
+                venom: 0.0,
+            };
+            let aim = Aim { yaw, rise: -RAIN_STEEP };
+            self.shoot(s, from, aim, RAIN_SPEED, across + 2.0, 1.0, look, Impact::Burst(RAIN_BURST));
+        }
+    }
+
+    /// Strikes everyone within `radius` of `at` that `s` would strike.
     fn burst(&mut self, s: Striker, at: Vec2, radius: f32, power: f32) {
         self.events.push((at, Event::Burst { at, radius }));
-        for (t, _) in self.foes_near(at, radius) {
+        let mut near: Vec<(ActorId, f32)> = self
+            .actors
+            .values()
+            .filter(|a| a.friendly() != s.hero && a.alive())
+            .map(|a| (a.id, a.body.pos.distance(at)))
+            .filter(|(_, d)| *d <= radius)
+            .collect();
+        near.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        for (t, _) in near {
             self.strike(s, t, power);
         }
     }
@@ -685,9 +724,7 @@ impl Room {
         let now = self.now;
         for a in self.actors.values_mut() {
             if a.hero().is_some() && a.alive() && a.hp == 0 {
-                a.status = Status::Downed {
-                    until: now + DOWNED_TICKS,
-                };
+                a.status = Status::Downed { until: now + DOWNED_TICKS };
                 a.guard_until = 0;
                 self.events.push((a.body.pos, Event::Downed { who: a.id }));
             }

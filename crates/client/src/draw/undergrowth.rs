@@ -5,8 +5,8 @@
 
 use engine::Placed;
 use engine::model::Model;
-use game::world::{Biome, CHUNK, Chunk, PropKind, ROAD_WIDTH};
 use game::Vec2;
+use game::world::{Biome, CHUNK, Chunk, PropKind, ROAD_WIDTH};
 use glam::Vec3;
 
 /// How far from the hero undergrowth is drawn. Past it a clump is a
@@ -192,11 +192,7 @@ pub fn grow(c: &Chunk, tint: [f32; 3]) -> Vec<Placed> {
                 let mut roll = Roll(hash([c.key.x, c.key.z, gx, gz, kind as i32]));
                 let p = c.key.origin() + Vec2::new((gx as f32 + roll.unit()) * cell, (gz as f32 + roll.unit()) * cell);
                 let tree = nearest_tree(p);
-                if roll.unit() > patches(p, g.patch)
-                    || !bare(c, p)
-                    || tree < TRUNK_CLEAR
-                    || g.by_trees.is_some_and(|r| tree > r)
-                {
+                if roll.unit() > patches(p, g.patch) || !bare(c, p) || tree < TRUNK_CLEAR || g.by_trees.is_some_and(|r| tree > r) {
                     continue;
                 }
                 let model = g.models[(roll.unit() * g.models.len() as f32) as usize % g.models.len()];
@@ -351,8 +347,12 @@ mod tests {
         let map = map(4);
         let mut kept = std::collections::BTreeMap::<String, usize>::new();
         for c in map.chunks() {
-            let trees: Vec<Vec2> =
-                c.props.iter().filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_))).map(|p| p.pos).collect();
+            let trees: Vec<Vec2> = c
+                .props
+                .iter()
+                .filter(|p| matches!(p.kind, PropKind::Tree(_) | PropKind::Pine(_)))
+                .map(|p| p.pos)
+                .collect();
             for g in grow(c, [1.0; 3]) {
                 let p = Vec2::new(g.at.x, g.at.z);
                 let tree = trees.iter().map(|t| t.distance(p)).fold(f32::INFINITY, f32::min);

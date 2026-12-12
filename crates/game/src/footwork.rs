@@ -149,7 +149,9 @@ impl Fight {
             return mine;
         }
         if let Some(f) = &self.on
-            && !view.actor(f.foe).is_some_and(|b| live(b) && b.body.pos.distance(me.body.pos) < Footwork::ring(range, radius(b)) + LOSE)
+            && !view
+                .actor(f.foe)
+                .is_some_and(|b| live(b) && b.body.pos.distance(me.body.pos) < Footwork::ring(range, radius(b)) + LOSE)
         {
             self.on = None;
         }
@@ -164,7 +166,9 @@ impl Fight {
                 .map(|(b, _)| Footwork::engage(b.id, b.body.pos, me.body.pos));
         }
         let Some(f) = &mut self.on else { return mine };
-        let Some(foe) = view.actor(f.foe) else { return mine };
+        let Some(foe) = view.actor(f.foe) else {
+            return mine;
+        };
         if me.flags & flag::SWING != 0 {
             f.struck();
         }

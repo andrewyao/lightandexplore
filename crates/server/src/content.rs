@@ -11,9 +11,7 @@ use game::content::{self, Content, Files};
 const POLL: Duration = Duration::from_secs(1);
 
 fn ron_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
-        .map(|e| e.map(|e| e.path()))
-        .collect::<io::Result<_>>()?;
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?.map(|e| e.map(|e| e.path())).collect::<io::Result<_>>()?;
     files.retain(|p| p.extension().is_some_and(|e| e == "ron"));
     files.sort();
     Ok(files)

@@ -112,12 +112,7 @@ fn main() -> Result<()> {
         }
     }
     std::fs::write(out, &bytes)?;
-    println!(
-        "{out}: {} colours, {} models, {} KiB",
-        palette.colours.len(),
-        models.len(),
-        bytes.len() / 1024
-    );
+    println!("{out}: {} colours, {} models, {} KiB", palette.colours.len(), models.len(), bytes.len() / 1024);
     Ok(())
 }
 
@@ -239,9 +234,9 @@ struct Model {
 
 impl Model {
     fn bounds(&self) -> (Vec3, Vec3) {
-        self.vertices.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), v| {
-            (lo.min(v.position), hi.max(v.position))
-        })
+        self.vertices
+            .iter()
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), v| (lo.min(v.position), hi.max(v.position)))
     }
 
     fn push(&mut self, position: Vec3, normal: Vec3, cell: u8, material: u8) -> Result<u16> {
@@ -310,11 +305,7 @@ impl Palette {
 
 fn to_srgb(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
+    let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
     (s * 255.0).round() as u8
 }
 
@@ -519,12 +510,7 @@ impl Kit<'_> {
             for s in 0..STEPS {
                 let t = s as f32 / STEPS as f32;
                 let (t2, t3) = (t * t, t * t * t);
-                points.push(
-                    0.5 * (2.0 * p1
-                        + (p2 - p0) * t
-                        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-                        + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3),
-                );
+                points.push(0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3));
             }
         }
         points.push(*path.last().ok_or("an empty path")?);
@@ -576,10 +562,34 @@ fn flamethrower(palette: &mut Palette) -> Result<Model> {
     // The pistol grip the hand closes on, raked back.
     k.slab(&[[-0.035, -0.1], [0.0, -0.105], [0.03, 0.03], [-0.012, 0.03]], 0.0, 0.032, 0.006, RUBBER, PLAIN)?;
     // Trigger guard.
-    k.tube(&[Vec3::new(0.02, 0.025, 0.0), Vec3::new(0.035, -0.03, 0.0), Vec3::new(0.08, -0.03, 0.0), Vec3::new(0.09, 0.025, 0.0)], 0.005, DARK, METAL)?;
+    k.tube(
+        &[
+            Vec3::new(0.02, 0.025, 0.0),
+            Vec3::new(0.035, -0.03, 0.0),
+            Vec3::new(0.08, -0.03, 0.0),
+            Vec3::new(0.09, 0.025, 0.0),
+        ],
+        0.005,
+        DARK,
+        METAL,
+    )?;
     // Receiver and stock.
-    k.slab(&[[-0.16, 0.025], [0.2, 0.025], [0.22, 0.06], [0.2, 0.125], [-0.13, 0.125], [-0.16, 0.095]], 0.0, 0.062, 0.01, PAINT, METAL)?;
-    k.slab(&[[-0.42, -0.03], [-0.38, -0.04], [-0.15, 0.04], [-0.15, 0.11], [-0.42, 0.085]], 0.0, 0.045, 0.008, DARK, PLAIN)?;
+    k.slab(
+        &[[-0.16, 0.025], [0.2, 0.025], [0.22, 0.06], [0.2, 0.125], [-0.13, 0.125], [-0.16, 0.095]],
+        0.0,
+        0.062,
+        0.01,
+        PAINT,
+        METAL,
+    )?;
+    k.slab(
+        &[[-0.42, -0.03], [-0.38, -0.04], [-0.15, 0.04], [-0.15, 0.11], [-0.42, 0.085]],
+        0.0,
+        0.045,
+        0.008,
+        DARK,
+        PLAIN,
+    )?;
     // Fuel tank slung under the barrel, capped round, with two bands and a gauge.
     let tank = Vec3::new(0.07, -0.035, 0.0);
     let mut profile = vec![(0.0, 0.0)];
@@ -593,34 +603,106 @@ fn flamethrower(palette: &mut Palette) -> Result<Model> {
     }
     k.lathe(tank, Vec3::X, &profile, BRASS, METAL)?;
     for t in [0.08, 0.27] {
-        k.lathe(tank + Vec3::X * t, Vec3::X, &[(0.0, 0.0), (0.0, 0.059), (0.0, 0.059), (0.018, 0.059), (0.018, 0.059), (0.018, 0.0)], DARK, METAL)?;
+        k.lathe(
+            tank + Vec3::X * t,
+            Vec3::X,
+            &[(0.0, 0.0), (0.0, 0.059), (0.0, 0.059), (0.018, 0.059), (0.018, 0.059), (0.018, 0.0)],
+            DARK,
+            METAL,
+        )?;
     }
     let gauge = tank + Vec3::new(0.17, 0.0, 0.05);
-    k.lathe(gauge, Vec3::Z, &[(0.0, 0.0), (0.0, 0.02), (0.0, 0.02), (0.014, 0.02), (0.014, 0.02), (0.014, 0.0)], IRON, METAL)?;
-    k.lathe(gauge + Vec3::Z * 0.0135, Vec3::Z, &[(0.0, 0.015), (0.001, 0.015), (0.001, 0.0)], 0xece6d2, PLAIN)?;
+    k.lathe(
+        gauge,
+        Vec3::Z,
+        &[(0.0, 0.0), (0.0, 0.02), (0.0, 0.02), (0.014, 0.02), (0.014, 0.02), (0.014, 0.0)],
+        IRON,
+        METAL,
+    )?;
+    k.lathe(
+        gauge + Vec3::Z * 0.0135,
+        Vec3::Z,
+        &[(0.0, 0.015), (0.001, 0.015), (0.001, 0.0)],
+        0xece6d2,
+        PLAIN,
+    )?;
     // Feed hose from the tank's front up into the barrel.
-    k.tube(&[tank + Vec3::X * 0.355, Vec3::new(0.46, -0.04, 0.0), Vec3::new(0.49, 0.02, 0.0), Vec3::new(0.47, 0.07, 0.0)], 0.013, RUBBER, PLAIN)?;
+    k.tube(
+        &[
+            tank + Vec3::X * 0.355,
+            Vec3::new(0.46, -0.04, 0.0),
+            Vec3::new(0.49, 0.02, 0.0),
+            Vec3::new(0.47, 0.07, 0.0),
+        ],
+        0.013,
+        RUBBER,
+        PLAIN,
+    )?;
     // Barrel with a finned heat shield, then the flared nozzle.
     let bore = Vec3::new(0.2, 0.075, 0.0);
-    k.lathe(bore, Vec3::X, &[(0.0, 0.0), (0.0, 0.02), (0.0, 0.02), (0.42, 0.02), (0.42, 0.02), (0.42, 0.0)], IRON, METAL)?;
+    k.lathe(
+        bore,
+        Vec3::X,
+        &[(0.0, 0.0), (0.0, 0.02), (0.0, 0.02), (0.42, 0.02), (0.42, 0.02), (0.42, 0.0)],
+        IRON,
+        METAL,
+    )?;
     let mut fins = vec![(0.03, 0.0), (0.03, 0.028), (0.03, 0.028)];
     for i in 0..10 {
         let t = 0.04 + i as f32 * 0.024;
-        fins.extend([(t, 0.028), (t, 0.036), (t, 0.036), (t + 0.008, 0.036), (t + 0.008, 0.036), (t + 0.008, 0.028), (t + 0.008, 0.028)]);
+        fins.extend([
+            (t, 0.028),
+            (t, 0.036),
+            (t, 0.036),
+            (t + 0.008, 0.036),
+            (t + 0.008, 0.036),
+            (t + 0.008, 0.028),
+            (t + 0.008, 0.028),
+        ]);
     }
     fins.extend([(0.29, 0.028), (0.29, 0.028), (0.29, 0.0)]);
     k.lathe(bore, Vec3::X, &fins, 0x6c6c72, METAL)?;
     k.lathe(
         bore + Vec3::X * 0.4,
         Vec3::X,
-        &[(0.0, 0.0), (0.0, 0.024), (0.0, 0.024), (0.05, 0.03), (0.08, 0.036), (0.08, 0.036), (0.08, 0.026), (0.08, 0.026), (0.06, 0.02), (0.06, 0.0)],
+        &[
+            (0.0, 0.0),
+            (0.0, 0.024),
+            (0.0, 0.024),
+            (0.05, 0.03),
+            (0.08, 0.036),
+            (0.08, 0.036),
+            (0.08, 0.026),
+            (0.08, 0.026),
+            (0.06, 0.02),
+            (0.06, 0.0),
+        ],
         DARK,
         METAL,
     )?;
     // The pilot light under the nozzle, burning.
-    k.tube(&[bore + Vec3::new(0.36, -0.02, 0.0), bore + Vec3::new(0.42, -0.04, 0.0), bore + Vec3::new(0.47, -0.04, 0.0)], 0.006, IRON, METAL)?;
+    k.tube(
+        &[
+            bore + Vec3::new(0.36, -0.02, 0.0),
+            bore + Vec3::new(0.42, -0.04, 0.0),
+            bore + Vec3::new(0.47, -0.04, 0.0),
+        ],
+        0.006,
+        IRON,
+        METAL,
+    )?;
     k.ball(bore + Vec3::new(0.485, -0.04, 0.0), 0.012, 0xff9a2e, GLOW)?;
     // Carry handle over the receiver.
-    k.tube(&[Vec3::new(-0.08, 0.12, 0.0), Vec3::new(-0.06, 0.17, 0.0), Vec3::new(0.08, 0.17, 0.0), Vec3::new(0.1, 0.12, 0.0)], 0.009, DARK, METAL)?;
+    k.tube(
+        &[
+            Vec3::new(-0.08, 0.12, 0.0),
+            Vec3::new(-0.06, 0.17, 0.0),
+            Vec3::new(0.08, 0.17, 0.0),
+            Vec3::new(0.1, 0.12, 0.0),
+        ],
+        0.009,
+        DARK,
+        METAL,
+    )?;
     Ok(k.model)
 }

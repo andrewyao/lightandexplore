@@ -28,10 +28,7 @@ mod headless;
 pub use headless::{Offscreen, TARGET_FORMAT, write_png};
 
 pub use camera::{FollowCamera, OrbitCamera, View};
-pub use draw::{
-    AVATAR_HEIGHT, Environment, FogCut, Grade, Instance, MAX_LIGHTS, Material, PointLight, SceneDraw,
-    Shape, Terrain, Veil, Wedge, facing,
-};
+pub use draw::{AVATAR_HEIGHT, Environment, FogCut, Grade, Instance, MAX_LIGHTS, Material, PointLight, SceneDraw, Shape, Terrain, Veil, Wedge, facing};
 pub use model::{Model, Placed};
 pub use post::hdr_supported;
 pub use render::{Output, Renderer};
@@ -74,18 +71,9 @@ fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
 
 impl Gpu {
     /// Picks WebGPU when the browser exposes it and WebGL2 otherwise.
-    pub async fn new(
-        target: impl Into<wgpu::SurfaceTarget<'static>>,
-        width: u32,
-        height: u32,
-    ) -> Result<Gpu, InitError> {
-        let instance = wgpu::util::new_instance_with_webgpu_detection(
-            wgpu::InstanceDescriptor::new_without_display_handle(),
-        )
-        .await;
-        let surface = instance
-            .create_surface(target)
-            .map_err(InitError::Surface)?;
+    pub async fn new(target: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32) -> Result<Gpu, InitError> {
+        let instance = wgpu::util::new_instance_with_webgpu_detection(wgpu::InstanceDescriptor::new_without_display_handle()).await;
+        let surface = instance.create_surface(target).map_err(InitError::Surface)?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 compatible_surface: Some(&surface),
@@ -116,10 +104,7 @@ impl Gpu {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub async fn from_canvas(
-        canvas: web_sys::HtmlCanvasElement,
-        _: assets::Installed,
-    ) -> Result<Gpu, InitError> {
+    pub async fn from_canvas(canvas: web_sys::HtmlCanvasElement, _: assets::Installed) -> Result<Gpu, InitError> {
         let (w, h) = (canvas.width(), canvas.height());
         Gpu::new(wgpu::SurfaceTarget::Canvas(canvas), w, h).await
     }
@@ -173,8 +158,7 @@ impl Gpu {
     /// ready, or it was stale and has been reconfigured.
     fn acquire(&self) -> Option<wgpu::SurfaceTexture> {
         match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
                 None
@@ -187,11 +171,7 @@ impl Gpu {
     pub fn draw(&mut self, view: &View, scene: &SceneDraw<'_>) {
         let Some(frame) = self.acquire() else { return };
         let target = frame.texture.create_view(&Default::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("frame"),
-            });
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         self.renderer.render(
             &self.device,
             &self.queue,

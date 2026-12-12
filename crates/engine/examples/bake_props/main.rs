@@ -64,10 +64,7 @@ fn main() -> Result<()> {
         let (name, without) = rest.split_once('!').unwrap_or((rest, ""));
         let path = PathBuf::from(path);
         let name = if name.is_empty() {
-            path.file_stem()
-                .and_then(|s| s.to_str())
-                .ok_or("a model path with no name")?
-                .to_owned()
+            path.file_stem().and_then(|s| s.to_str()).ok_or("a model path with no name")?.to_owned()
         } else {
             name.to_owned()
         };
@@ -122,11 +119,7 @@ fn main() -> Result<()> {
 }
 
 fn report(name: &str, model: &Model) {
-    println!(
-        "{name}: {} vertices, {} triangles",
-        model.vertices.len(),
-        model.indices.len() / 3
-    );
+    println!("{name}: {} vertices, {} triangles", model.vertices.len(), model.indices.len() / 3);
 }
 
 #[derive(Clone, Copy)]
@@ -183,10 +176,7 @@ impl Layers {
             .ok_or("a material with no base colour texture")?
             .texture()
             .source();
-        let name = image
-            .name()
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("image {}", image.index()));
+        let name = image.name().map(str::to_owned).unwrap_or_else(|| format!("image {}", image.index()));
         let opaque = material.alpha_mode() == gltf::material::AlphaMode::Opaque;
         let key = format!("{name}{}", if opaque { "" } else { " cut" });
         if let Some(&layer) = self.by_name.get(&key) {
@@ -210,16 +200,12 @@ impl Layers {
 /// Every primitive in `doc` but those whose material is named `without`.
 fn read_model(doc: &Gltf, layers: &mut Layers, without: &str) -> Result<Model> {
     let bin = doc.blob.as_deref().ok_or("no binary chunk")?;
-    let scene = doc
-        .default_scene()
-        .or_else(|| doc.scenes().next())
-        .ok_or("no scene")?;
+    let scene = doc.default_scene().or_else(|| doc.scenes().next()).ok_or("no scene")?;
     let mut out = Model {
         vertices: Vec::new(),
         indices: Vec::new(),
     };
-    let mut stack: Vec<(gltf::Node<'_>, Mat4)> =
-        scene.nodes().map(|n| (n, Mat4::IDENTITY)).collect();
+    let mut stack: Vec<(gltf::Node<'_>, Mat4)> = scene.nodes().map(|n| (n, Mat4::IDENTITY)).collect();
     while let Some((node, parent)) = stack.pop() {
         let world = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         stack.extend(node.children().map(|c| (c, world)));
@@ -238,16 +224,9 @@ fn read_model(doc: &Gltf, layers: &mut Layers, without: &str) -> Result<Model> {
             let reader = prim.reader(|b| (b.index() == 0).then_some(bin));
             let positions: Vec<[f32; 3]> = reader.read_positions().ok_or("no positions")?.collect();
             let normals: Vec<[f32; 3]> = reader.read_normals().ok_or("no normals")?.collect();
-            let uvs: Vec<[f32; 2]> = reader
-                .read_tex_coords(0)
-                .ok_or("no texture coordinates")?
-                .into_f32()
-                .collect();
+            let uvs: Vec<[f32; 2]> = reader.read_tex_coords(0).ok_or("no texture coordinates")?.into_f32().collect();
             let shades: Vec<f32> = match reader.read_colors(0) {
-                Some(c) => c
-                    .into_rgb_f32()
-                    .map(|[r, g, b]| (r + g + b) / 3.0)
-                    .collect(),
+                Some(c) => c.into_rgb_f32().map(|[r, g, b]| (r + g + b) / 3.0).collect(),
                 None => vec![1.0; positions.len()],
             };
             let base = u16::try_from(out.vertices.len())?;
@@ -260,8 +239,7 @@ fn read_model(doc: &Gltf, layers: &mut Layers, without: &str) -> Result<Model> {
                     normal: snorm(n),
                     uv: *uvs.get(i).ok_or("short texture coordinates")?,
                     layer,
-                    shade: (shades.get(i).copied().unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round()
-                        as u8,
+                    shade: (shades.get(i).copied().unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round() as u8,
                     material,
                 });
             }
@@ -289,7 +267,10 @@ fn simplified(model: &Model, budget: usize) -> Model {
     let mut layers: Vec<u8> = model.vertices.iter().map(|v| v.layer).collect();
     layers.sort_unstable();
     layers.dedup();
-    let mut out = Model { vertices: Vec::new(), indices: Vec::new() };
+    let mut out = Model {
+        vertices: Vec::new(),
+        indices: Vec::new(),
+    };
     for layer in layers {
         let part: Vec<u16> = model
             .indices
@@ -323,7 +304,10 @@ fn simplified_part(model: &Model, indices: &[u16], budget: usize) -> Model {
     // Each corner splits again into the copy that faces most nearly as its
     // new triangle does, so facets stay crisp and keep their texture.
     let mut remap: BTreeMap<u16, u16> = BTreeMap::new();
-    let mut out = Model { vertices: Vec::new(), indices: Vec::with_capacity(kept.len()) };
+    let mut out = Model {
+        vertices: Vec::new(),
+        indices: Vec::with_capacity(kept.len()),
+    };
     for tri in kept.chunks_exact(3) {
         let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(positions[tri[k] as usize]));
         let face = (b - a).cross(c - a).normalize_or(Vec3::Y);
@@ -358,9 +342,7 @@ fn embedded<'a>(doc: &'a Gltf, image: gltf::Image<'_>) -> Result<&'a [u8]> {
         return Err(format!("a {mime_type} texture, not PNG").into());
     }
     let bin = doc.blob.as_deref().ok_or("no binary chunk")?;
-    Ok(bin
-        .get(view.offset()..view.offset() + view.length())
-        .ok_or("texture out of range")?)
+    Ok(bin.get(view.offset()..view.offset() + view.length()).ok_or("texture out of range")?)
 }
 
 /// An sRGB image, four bytes a texel.
@@ -393,15 +375,9 @@ fn decode_png(bytes: &[u8]) -> Result<Rgba> {
     let texels = (info.width * info.height) as usize;
     let pixels = match info.color_type {
         png::ColorType::Rgba => buf[..texels * 4].to_vec(),
-        png::ColorType::Rgb => buf[..texels * 3]
-            .chunks_exact(3)
-            .flat_map(|c| [c[0], c[1], c[2], 255])
-            .collect(),
+        png::ColorType::Rgb => buf[..texels * 3].chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         png::ColorType::Grayscale => buf[..texels].iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf[..texels * 2]
-            .chunks_exact(2)
-            .flat_map(|c| [c[0], c[0], c[0], c[1]])
-            .collect(),
+        png::ColorType::GrayscaleAlpha => buf[..texels * 2].chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
         other => return Err(format!("a {other:?} texture").into()),
     };
     Ok(Rgba {
@@ -413,20 +389,12 @@ fn decode_png(bytes: &[u8]) -> Result<Rgba> {
 
 fn to_linear(c: u8) -> f32 {
     let c = f32::from(c) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
 fn to_srgb(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
+    let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
     (s * 255.0).round() as u8
 }
 
@@ -455,12 +423,7 @@ fn resample(image: &Rgba, size: u32) -> Rgba {
             }
             let a = alpha / n.max(1.0);
             let w = alpha.max(1e-6);
-            pixels.extend([
-                to_srgb(rgb[0] / w),
-                to_srgb(rgb[1] / w),
-                to_srgb(rgb[2] / w),
-                (a * 255.0).round() as u8,
-            ]);
+            pixels.extend([to_srgb(rgb[0] / w), to_srgb(rgb[1] / w), to_srgb(rgb[2] / w), (a * 255.0).round() as u8]);
         }
     }
     Rgba {

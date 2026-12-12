@@ -112,10 +112,7 @@ fn scene_target(hdr: bool, output: wgpu::TextureFormat, layer: Layer) -> wgpu::C
         (false, Layer::Lit) => (output, None),
         (false, Layer::Marking) => (output, Some(wgpu::BlendState::ALPHA_BLENDING)),
         (true, Layer::Lit) => (HDR_FORMAT, None),
-        (true, Layer::Marking) => (
-            OVERLAY_FORMAT,
-            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-        ),
+        (true, Layer::Marking) => (OVERLAY_FORMAT, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
     };
     wgpu::ColorTargetState {
         format,
@@ -187,12 +184,7 @@ pub struct Renderer {
 impl Renderer {
     /// `output` is the format of the views `render` will draw into. `hdr`
     /// draws the scene into an HDR target first; pass `hdr_supported`.
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        output: wgpu::TextureFormat,
-        hdr: bool,
-    ) -> Renderer {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, output: wgpu::TextureFormat, hdr: bool) -> Renderer {
         let post = hdr.then(|| Post::new(device, output));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
@@ -370,20 +362,12 @@ impl Renderer {
         });
         let figure_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("figure"),
-            bind_group_layouts: &[
-                Some(&globals_layout),
-                Some(&shadow_layout),
-                Some(&skeleton_layout),
-            ],
+            bind_group_layouts: &[Some(&globals_layout), Some(&shadow_layout), Some(&skeleton_layout)],
             immediate_size: 0,
         });
         let figure_caster_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("figure shadow"),
-            bind_group_layouts: &[
-                Some(&globals_layout),
-                Some(&cascade_layout),
-                Some(&skeleton_layout),
-            ],
+            bind_group_layouts: &[Some(&globals_layout), Some(&cascade_layout), Some(&skeleton_layout)],
             immediate_size: 0,
         });
 
@@ -410,30 +394,16 @@ impl Renderer {
         });
         let model_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("model"),
-            bind_group_layouts: &[
-                Some(&globals_layout),
-                Some(&shadow_layout),
-                Some(&library_layout),
-            ],
+            bind_group_layouts: &[Some(&globals_layout), Some(&shadow_layout), Some(&library_layout)],
             immediate_size: 0,
         });
         let model_caster_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("model shadow"),
-            bind_group_layouts: &[
-                Some(&globals_layout),
-                Some(&cascade_layout),
-                Some(&library_layout),
-            ],
+            bind_group_layouts: &[Some(&globals_layout), Some(&cascade_layout), Some(&library_layout)],
             immediate_size: 0,
         });
 
-        let lit = |layout: &wgpu::PipelineLayout,
-                   label,
-                   vs,
-                   fs,
-                   buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
-                   cull,
-                   layer: Layer| {
+        let lit = |layout: &wgpu::PipelineLayout, label, vs, fs, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], cull, layer: Layer| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -466,10 +436,7 @@ impl Renderer {
                 cache: None,
             })
         };
-        let pipeline =
-            |label, vs, fs, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], cull, layer| {
-                lit(&layout, label, vs, fs, buffers, cull, layer)
-            };
+        let pipeline = |label, vs, fs, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], cull, layer| lit(&layout, label, vs, fs, buffers, cull, layer);
 
         let solid_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 7 => Float32x3];
         let instance_attrs = wgpu::vertex_attr_array![
@@ -487,14 +454,7 @@ impl Renderer {
                 attributes: &instance_attrs,
             }),
         ];
-        let solid = pipeline(
-            "solid",
-            "vs_solid",
-            "fs_lit",
-            &solid_buffers,
-            Some(wgpu::Face::Back),
-            Layer::Lit,
-        );
+        let solid = pipeline("solid", "vs_solid", "fs_lit", &solid_buffers, Some(wgpu::Face::Back), Layer::Lit);
         let skin_attrs = wgpu::vertex_attr_array![
             0 => Float32x3, 1 => Snorm8x4, 2 => Unorm16x2, 3 => Uint8x4, 4 => Unorm8x4
         ];
@@ -548,13 +508,7 @@ impl Renderer {
             })
         };
         let shadow = caster("shadow", &caster_layout, "vs_shadow", None, &solid_buffers);
-        let figure_shadow = caster(
-            "figure shadow",
-            &figure_caster_layout,
-            "vs_figure_shadow",
-            None,
-            &skin_buffers,
-        );
+        let figure_shadow = caster("figure shadow", &figure_caster_layout, "vs_figure_shadow", None, &skin_buffers);
         let model_attrs = wgpu::vertex_attr_array![
             0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Uint8x4
         ];
@@ -574,22 +528,8 @@ impl Renderer {
             }),
         ];
         // Both faces: leaves are single cards.
-        let model = lit(
-            &model_layout,
-            "model",
-            "vs_model",
-            "fs_model",
-            &model_buffers,
-            None,
-            Layer::Lit,
-        );
-        let model_shadow = caster(
-            "model shadow",
-            &model_caster_layout,
-            "vs_model_shadow",
-            Some("fs_model_shadow"),
-            &model_buffers,
-        );
+        let model = lit(&model_layout, "model", "vs_model", "fs_model", &model_buffers, None, Layer::Lit);
+        let model_shadow = caster("model shadow", &model_caster_layout, "vs_model_shadow", Some("fs_model_shadow"), &model_buffers);
         let ground = pipeline("ground", "vs_ground", "fs_ground", &[], None, Layer::Lit);
         // Behind everything: drawn first, it neither tests nor writes depth.
         let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -658,8 +598,7 @@ impl Renderer {
             let data = mesh::build(shape);
             Mesh::new(device, &data.vertices, &data.indices)
         });
-        let characters: Vec<Option<(Dressed, wgpu::TextureView)>> =
-            Character::ALL.iter().map(|&c| dress(device, queue, c)).collect();
+        let characters: Vec<Option<(Dressed, wgpu::TextureView)>> = Character::ALL.iter().map(|&c| dress(device, queue, c)).collect();
         let lib = model::library();
         let library = Mesh::new32(device, &lib.vertices, &lib.indices);
         let library_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -668,25 +607,19 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&layers_view(
-                        device,
-                        queue,
-                        &lib.mips(),
-                    )),
+                    resource: wgpu::BindingResource::TextureView(&layers_view(device, queue, &lib.mips())),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&device.create_sampler(
-                        &wgpu::SamplerDescriptor {
-                            label: Some("models"),
-                            address_mode_u: wgpu::AddressMode::Repeat,
-                            address_mode_v: wgpu::AddressMode::Repeat,
-                            mag_filter: wgpu::FilterMode::Linear,
-                            min_filter: wgpu::FilterMode::Linear,
-                            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                            ..Default::default()
-                        },
-                    )),
+                    resource: wgpu::BindingResource::Sampler(&device.create_sampler(&wgpu::SamplerDescriptor {
+                        label: Some("models"),
+                        address_mode_u: wgpu::AddressMode::Repeat,
+                        address_mode_v: wgpu::AddressMode::Repeat,
+                        mag_filter: wgpu::FilterMode::Linear,
+                        min_filter: wgpu::FilterMode::Linear,
+                        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                        ..Default::default()
+                    })),
                 },
             ],
         });
@@ -700,19 +633,10 @@ impl Renderer {
         let align = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(1);
         let skeleton_stride = SKELETON_BYTES.div_ceil(align) * align;
         let skeletons = uniform_buffer(device, skeleton_stride * 8);
-        let skeleton_groups = skeleton_groups(
-            device,
-            &skeleton_layout,
-            &skeletons,
-            &characters,
-            &albedo_sampler,
-        );
+        let skeleton_groups = skeleton_groups(device, &skeleton_layout, &skeletons, &characters, &albedo_sampler);
         let fan: Vec<[f32; 2]> = (0..FAN_SEGMENTS)
             .flat_map(|i| {
-                let (a, b) = (
-                    i as f32 / FAN_SEGMENTS as f32,
-                    (i + 1) as f32 / FAN_SEGMENTS as f32,
-                );
+                let (a, b) = (i as f32 / FAN_SEGMENTS as f32, (i + 1) as f32 / FAN_SEGMENTS as f32);
                 [[0.5, 0.0], [a, 1.0], [b, 1.0]]
             })
             .collect();
@@ -814,12 +738,7 @@ impl Renderer {
     /// Takes away the land `set_terrain` laid down as `id`.
     /// Loads a pack of bodies (see `figure::load_pack`) onto the GPU and
     /// says which they are.
-    pub fn load_pack(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        bytes: &[u8],
-    ) -> Result<Vec<Character>, figure::BadAsset> {
+    pub fn load_pack(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bytes: &[u8]) -> Result<Vec<Character>, figure::BadAsset> {
         let loaded = figure::load_pack(bytes)?;
         for &c in &loaded {
             self.characters[c as usize] = dress(device, queue, c);
@@ -844,13 +763,7 @@ impl Renderer {
     }
 
     fn regroup(&mut self, device: &wgpu::Device) {
-        self.skeleton_groups = skeleton_groups(
-            device,
-            &self.skeleton_layout,
-            &self.skeletons,
-            &self.characters,
-            &self.albedo_sampler,
-        );
+        self.skeleton_groups = skeleton_groups(device, &self.skeleton_layout, &self.skeletons, &self.characters, &self.albedo_sampler);
     }
 
     pub fn drop_terrain(&mut self, id: u64) {
@@ -870,18 +783,10 @@ impl Renderer {
         let env = &scene.env;
         let sky = env.sky.map(to_linear);
         let under = glam::Vec2::new(view.eye.x, view.eye.z);
-        let ground = self
-            .terrain
-            .values()
-            .find_map(|l| l.terrain.height(under))
-            .unwrap_or(0.0);
+        let ground = self.terrain.values().find_map(|l| l.terrain.height(under)).unwrap_or(0.0);
         let suns = CASCADES.map(|half| sun_view_proj(view, env.sun, half, ground));
         for (i, m) in suns.iter().enumerate() {
-            queue.write_buffer(
-                &self.cascades,
-                i as u64 * self.cascade_stride,
-                bytemuck::cast_slice(&m.to_cols_array()),
-            );
+            queue.write_buffer(&self.cascades, i as u64 * self.cascade_stride, bytemuck::cast_slice(&m.to_cols_array()));
         }
         let globals = Globals {
             view_proj: view.view_proj().to_cols_array_2d(),
@@ -926,17 +831,17 @@ impl Renderer {
                 v[..16].copy_from_slice(&i.model.to_cols_array());
                 v[16..].copy_from_slice(&linear4(i.color, i.material.id()));
                 let kind = i.shape as usize;
-                Item { gpu: v, kind, far: kind, bound: i.bound(), underfoot: false }
+                Item {
+                    gpu: v,
+                    kind,
+                    far: kind,
+                    bound: i.bound(),
+                    underfoot: false,
+                }
             })
             .collect();
         let runs = sort_into_runs::<{ Shape::ALL.len() }>(&mut self.staging, &sights, &instances);
-        upload(
-            device,
-            queue,
-            &mut self.instances,
-            "instances",
-            &self.staging,
-        );
+        upload(device, queue, &mut self.instances, "instances", &self.staging);
         let models: Vec<Item> = scene
             .models
             .iter()
@@ -946,17 +851,17 @@ impl Renderer {
                 v[..16].copy_from_slice(&m.matrix().to_cols_array());
                 // The tint's alpha says whether its edges are forged.
                 v[16..].copy_from_slice(&linear4(m.tint, if m.forged { 2.0 } else { 1.0 }));
-                Item { gpu: v, kind: m.model.index(), far: m.model.far().index(), bound: m.bound(), underfoot: m.model.underfoot() }
+                Item {
+                    gpu: v,
+                    kind: m.model.index(),
+                    far: m.model.far().index(),
+                    bound: m.bound(),
+                    underfoot: m.model.underfoot(),
+                }
             })
             .collect();
         let model_runs = sort_into_runs::<{ Model::ALL.len() }>(&mut self.model_staging, &sights, &models);
-        upload(
-            device,
-            queue,
-            &mut self.model_instances,
-            "models",
-            &self.model_staging,
-        );
+        upload(device, queue, &mut self.model_instances, "models", &self.model_staging);
         let wedges: Vec<GpuWedge> = scene
             .wedges
             .iter()
@@ -998,11 +903,7 @@ impl Renderer {
         );
         self.upload_skeletons(device, queue);
 
-        if self
-            .depth
-            .as_ref()
-            .is_none_or(|(_, size)| *size != out.size)
-        {
+        if self.depth.as_ref().is_none_or(|(_, size)| *size != out.size) {
             self.depth = Some((depth_view(device, out.size), out.size));
         }
         for (i, layer) in self.shadow_layers.iter().enumerate() {
@@ -1068,11 +969,7 @@ impl Renderer {
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0),
                     // The overlay pass tests its markings against it.
-                    store: if post.is_some() {
-                        wgpu::StoreOp::Store
-                    } else {
-                        wgpu::StoreOp::Discard
-                    },
+                    store: if post.is_some() { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
                 }),
                 stencil_ops: None,
             }),
@@ -1146,8 +1043,12 @@ impl Renderer {
     fn scene_triangles(&self, runs: &[u32; Shape::ALL.len()], model_runs: &[u32; Model::ALL.len()]) -> u64 {
         let land: u64 = self.terrain.values().filter(|l| l.shown).map(|l| u64::from(l.mesh.count)).sum();
         let shapes: u64 = self.meshes.iter().zip(runs).map(|(m, &n)| u64::from(m.count) * u64::from(n)).sum();
-        let models: u64 =
-            model::library().models.iter().zip(model_runs).map(|(m, &n)| u64::from(m.count) * u64::from(n)).sum();
+        let models: u64 = model::library()
+            .models
+            .iter()
+            .zip(model_runs)
+            .map(|(m, &n)| u64::from(m.count) * u64::from(n))
+            .sum();
         let figures: u64 = self
             .figures
             .iter()
@@ -1219,13 +1120,7 @@ impl Renderer {
         if bytes.len() as u64 > self.skeletons.size() {
             let size = (bytes.len() as u64).next_power_of_two();
             self.skeletons = uniform_buffer(device, size);
-            self.skeleton_groups = skeleton_groups(
-                device,
-                &self.skeleton_layout,
-                &self.skeletons,
-                &self.characters,
-                &self.albedo_sampler,
-            );
+            self.skeleton_groups = skeleton_groups(device, &self.skeleton_layout, &self.skeletons, &self.characters, &self.albedo_sampler);
         }
         if !bytes.is_empty() {
             queue.write_buffer(&self.skeletons, 0, &bytes);
@@ -1342,20 +1237,12 @@ fn dress(device: &wgpu::Device, queue: &wgpu::Queue, c: Character) -> Option<(Dr
         Mesh::new(device, &m.vertices, &m.indices)
     };
     let own = Outfit::ALL.map(|o| body.wears(o).then(|| upload(o)));
-    let dressed = Outfit::ALL.map(|o| {
-        own[body.drawn(o) as usize]
-            .clone()
-            .expect("a body wears the outfit it is drawn in")
-    });
+    let dressed = Outfit::ALL.map(|o| own[body.drawn(o) as usize].clone().expect("a body wears the outfit it is drawn in"));
     Some((dressed, albedo_view(device, queue, &body.albedo)))
 }
 
 /// `image` with its mips, as an sRGB texture.
-fn albedo_view(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    image: &figure::Image,
-) -> wgpu::TextureView {
+fn albedo_view(device: &wgpu::Device, queue: &wgpu::Queue, image: &figure::Image) -> wgpu::TextureView {
     let mips = image.mips();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("albedo"),
@@ -1403,11 +1290,7 @@ fn array_layers(n: usize) -> u32 {
 }
 
 /// `layers`, each with its mips, as one sRGB texture array.
-fn layers_view(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    layers: &[Vec<figure::Image>],
-) -> wgpu::TextureView {
+fn layers_view(device: &wgpu::Device, queue: &wgpu::Queue, layers: &[Vec<figure::Image>]) -> wgpu::TextureView {
     let side = layers.first().and_then(|l| l.first()).map_or(1, |i| i.size);
     let levels = layers.first().map_or(1, Vec::len) as u32;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1430,11 +1313,7 @@ fn layers_view(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
                     mip_level: level as u32,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: z as u32,
-                    },
+                    origin: wgpu::Origin3d { x: 0, y: 0, z: z as u32 },
                     aspect: wgpu::TextureAspect::All,
                 },
                 &mip.pixels,
@@ -1489,23 +1368,12 @@ fn shadow_focus(view: &View, half: f32, ground: f32) -> Vec3 {
 /// crawl.
 fn sun_view_proj(view: &View, sun: Vec3, half: f32, ground: f32) -> Mat4 {
     let toward = sun.normalize_or(Vec3::Y);
-    let up = if toward.y.abs() > 0.99 {
-        Vec3::Z
-    } else {
-        Vec3::Y
-    };
+    let up = if toward.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let light = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, -toward, up);
     let c = light.transform_point3(shadow_focus(view, half, ground));
     let texel = 2.0 * half / SHADOW_RES as f32;
     let (x, y) = ((c.x / texel).round() * texel, (c.y / texel).round() * texel);
-    let proj = glam::camera::rh::proj::directx::orthographic(
-        x - half,
-        x + half,
-        y - half,
-        y + half,
-        -c.z - SHADOW_DEPTH,
-        -c.z + SHADOW_DEPTH,
-    );
+    let proj = glam::camera::rh::proj::directx::orthographic(x - half, x + half, y - half, y + half, -c.z - SHADOW_DEPTH, -c.z + SHADOW_DEPTH);
     proj * light
 }
 
@@ -1538,7 +1406,11 @@ impl Sight {
             let n = p.truncate().length();
             if n > 1e-6 { p / n } else { glam::Vec4::W }
         });
-        Sight { planes, underfoot: true, far: None }
+        Sight {
+            planes,
+            underfoot: true,
+            far: None,
+        }
     }
 
     /// Whether any of the sphere at `center` of radius `reach` lies inside.
@@ -1566,9 +1438,16 @@ const FAR: f32 = 35.0;
 /// their far twins'.
 fn sights(view: &View, suns: &[Mat4; CASCADES.len()]) -> [Sight; PASSES] {
     std::array::from_fn(|p| match p {
-        0 => Sight { far: Some((view.eye, FAR)), ..Sight::of(view.view_proj()) },
+        0 => Sight {
+            far: Some((view.eye, FAR)),
+            ..Sight::of(view.view_proj())
+        },
         1 => Sight::of(suns[0]),
-        _ => Sight { underfoot: false, far: Some((view.eye, 0.0)), ..Sight::of(suns[p - 1]) },
+        _ => Sight {
+            underfoot: false,
+            far: Some((view.eye, 0.0)),
+            ..Sight::of(suns[p - 1])
+        },
     })
 }
 
@@ -1588,11 +1467,7 @@ struct Item {
 /// `items` into `staging`: pass by pass and, within a pass, kind by kind,
 /// each pass keeping what it draws. Returns how many of each of the `N`
 /// kinds each pass draws.
-fn sort_into_runs<const N: usize>(
-    staging: &mut Vec<GpuInstance>,
-    sights: &[Sight; PASSES],
-    items: &[Item],
-) -> [[u32; N]; PASSES] {
+fn sort_into_runs<const N: usize>(staging: &mut Vec<GpuInstance>, sights: &[Sight; PASSES], items: &[Item]) -> [[u32; N]; PASSES] {
     staging.clear();
     let mut runs = [[0u32; N]; PASSES];
     let mut drawn: Vec<(usize, GpuInstance)> = Vec::with_capacity(items.len());
@@ -1609,13 +1484,7 @@ fn sort_into_runs<const N: usize>(
 }
 
 /// Writes `items` to the front of `buffer`, growing it first if needed.
-fn upload<T: Pod>(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    buffer: &mut wgpu::Buffer,
-    label: &str,
-    items: &[T],
-) {
+fn upload<T: Pod>(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &mut wgpu::Buffer, label: &str, items: &[T]) {
     let bytes: &[u8] = bytemuck::cast_slice(items);
     if bytes.len() as u64 > buffer.size() {
         *buffer = vertex_buffer(device, label, (bytes.len() as u64).next_power_of_two());
@@ -1645,11 +1514,7 @@ fn depth_view(device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
 }
 
 fn to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
 /// The `MAX_LIGHTS` lights nearest `eye`, as `Globals` takes them; unused
@@ -1677,9 +1542,9 @@ mod tests {
     use naga::back::glsl;
 
     use super::{CASCADES, Item, MAX_LIGHTS, SCENE_WGSL, SHADOW_RES, Sight, nearest_lights, sights, sort_into_runs, sun_view_proj};
-    use crate::draw::Shape;
-    use crate::draw::PointLight;
     use crate::camera::{FollowCamera, View};
+    use crate::draw::PointLight;
+    use crate::draw::Shape;
     use crate::post::{BLOOM_WGSL, POST_WGSL};
 
     const SUN: Vec3 = Vec3::new(0.45, 1.0, 0.3);
@@ -1727,7 +1592,13 @@ mod tests {
     fn ground_cover_casts_only_into_the_finest_shadow_map() {
         let view = FollowCamera::new(Vec3::new(0.0, 1.0, 0.0), 0.0).view(1.5);
         let suns = CASCADES.map(|half| sun_view_proj(&view, SUN, half, 0.0));
-        let at = |kind, underfoot| Item { gpu: [0.0; 20], kind, far: kind, bound: (Vec3::new(0.0, 0.2, 2.0), 0.3), underfoot };
+        let at = |kind, underfoot| Item {
+            gpu: [0.0; 20],
+            kind,
+            far: kind,
+            bound: (Vec3::new(0.0, 0.2, 2.0), 0.3),
+            underfoot,
+        };
         let items = [at(0, true), at(1, false)];
         let runs = sort_into_runs::<2>(&mut Vec::new(), &sights(&view, &suns), &items);
         assert_eq!(runs, [[1, 1], [1, 1], [0, 1], [0, 1]]);
@@ -1741,7 +1612,13 @@ mod tests {
         let view = FollowCamera::new(Vec3::new(0.0, 1.0, 0.0), 0.0).view(1.5);
         let ahead = view.view.inverse().transform_vector3(Vec3::NEG_Z);
         let suns = CASCADES.map(|half| sun_view_proj(&view, SUN, half, 0.0));
-        let tree = |d: f32| Item { gpu: [0.0; 20], kind: 0, far: 1, bound: (view.eye + ahead * d, 5.0), underfoot: false };
+        let tree = |d: f32| Item {
+            gpu: [0.0; 20],
+            kind: 0,
+            far: 1,
+            bound: (view.eye + ahead * d, 5.0),
+            underfoot: false,
+        };
         let near = sort_into_runs::<2>(&mut Vec::new(), &sights(&view, &suns), &[tree(8.0)]);
         assert_eq!(near, [[1, 0], [1, 0], [0, 1], [0, 1]]);
         let far = sort_into_runs::<2>(&mut Vec::new(), &sights(&view, &suns), &[tree(60.0)]);
@@ -1767,11 +1644,7 @@ mod tests {
         for half in CASCADES {
             assert!(holds(&view, half, target), "{half} m cascade");
             let top = clip(&view, half, target + Vec3::Y * 60.0);
-            assert!(
-                (0.0..=1.0).contains(&top.z),
-                "{half} m cascade: depth {}",
-                top.z
-            );
+            assert!((0.0..=1.0).contains(&top.z), "{half} m cascade: depth {}", top.z);
         }
         for half in &CASCADES[1..] {
             let p = target + Vec3::X * 20.0;
@@ -1876,11 +1749,7 @@ mod tests {
     /// so every other test here, does not.
     #[test]
     fn no_expression_mixes_bitwise_and_arithmetic_operators_unparenthesised() {
-        for (name, source) in [
-            ("scene", SCENE_WGSL),
-            ("post", POST_WGSL),
-            ("bloom", BLOOM_WGSL),
-        ] {
+        for (name, source) in [("scene", SCENE_WGSL), ("post", POST_WGSL), ("bloom", BLOOM_WGSL)] {
             operators_parenthesised(name, source);
         }
     }
@@ -1900,19 +1769,13 @@ mod tests {
                     ')' if levels.len() > 1 => {
                         levels.pop();
                     }
-                    ',' | ';' | '{' | '}' | '=' => {
-                        *levels.last_mut().expect("never empty") = (false, false)
-                    }
+                    ',' | ';' | '{' | '}' | '=' => *levels.last_mut().expect("never empty") = (false, false),
                     '*' | '/' | '%' => levels.last_mut().expect("never empty").0 = true,
                     '^' | '|' | '&' if lone => levels.last_mut().expect("never empty").1 = true,
                     _ => {}
                 }
                 let &(arith, bits) = levels.last().expect("never empty");
-                assert!(
-                    !(arith && bits),
-                    "{name} shader line {}: parenthesise: {line}",
-                    n + 1
-                );
+                assert!(!(arith && bits), "{name} shader line {}: parenthesise: {line}", n + 1);
             }
         }
     }
@@ -1928,12 +1791,9 @@ mod tests {
 
     fn translates_to_glsl_es_300(source: &str, entry_points: usize) {
         let module = naga::front::wgsl::parse_str(source).unwrap();
-        let info = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
-        )
-        .validate(&module)
-        .unwrap();
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+            .validate(&module)
+            .unwrap();
         let options = glsl::Options {
             version: glsl::Version::new_gles(300),
             ..Default::default()
@@ -1946,16 +1806,9 @@ mod tests {
                 multiview: None,
             };
             let mut out = String::new();
-            glsl::Writer::new(
-                &mut out,
-                &module,
-                &info,
-                &options,
-                &pipeline,
-                naga::proc::BoundsCheckPolicies::default(),
-            )
-            .and_then(|mut w| w.write())
-            .unwrap_or_else(|e| panic!("{}: {e}", ep.name));
+            glsl::Writer::new(&mut out, &module, &info, &options, &pipeline, naga::proc::BoundsCheckPolicies::default())
+                .and_then(|mut w| w.write())
+                .unwrap_or_else(|e| panic!("{}: {e}", ep.name));
         }
     }
 }

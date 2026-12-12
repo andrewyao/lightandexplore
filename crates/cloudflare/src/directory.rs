@@ -10,9 +10,7 @@ use std::collections::BTreeMap;
 
 use game::rooms::{Listed, Listing, MAX_ROOMS, Summary};
 use worker::js_sys::Date;
-use worker::{
-    DurableObject, Env, Method, Request, RequestInit, Response, Result, State, durable_object,
-};
+use worker::{DurableObject, Env, Method, Request, RequestInit, Response, Result, State, durable_object};
 
 /// How often a running room reports even when nothing changed.
 pub const HEARTBEAT_MS: f64 = 10_000.0;
@@ -183,8 +181,7 @@ fn stub(env: &Env) -> Result<worker::Stub> {
 
 async fn post(env: &Env, verb: &str, room: &str, body: Option<String>) -> Result<Response> {
     let mut init = RequestInit::new();
-    init.with_method(Method::Post)
-        .with_body(body.map(|b| b.into()));
+    init.with_method(Method::Post).with_body(body.map(|b| b.into()));
     let req = Request::new_with_init(&format!("https://directory/{verb}/{room}"), &init)?;
     stub(env)?.fetch_with_request(req).await
 }
@@ -246,12 +243,7 @@ mod tests {
         }
         reg.report("r0", summary(1), STALE_MS - 1.0);
         assert!(reg.claim("late", STALE_MS));
-        let names: Vec<_> = reg
-            .listing(STALE_MS)
-            .rooms
-            .into_iter()
-            .map(|r| r.name)
-            .collect();
+        let names: Vec<_> = reg.listing(STALE_MS).rooms.into_iter().map(|r| r.name).collect();
         assert_eq!(names, ["r0"]);
     }
 }

@@ -44,15 +44,13 @@ pub fn install(sh: &Shared) {
     c.forget();
 
     let s = sh.clone();
-    let c = Closure::<dyn Fn(f64, f64, f64, JsValue)>::new(
-        move |fwd: f64, strafe: f64, yaw: f64, attack: JsValue| {
-            s.borrow_mut().controls.script(Some(Script {
-                mv: Vec2::new(fwd as f32, strafe as f32),
-                yaw: yaw as f32,
-                attack: attack.is_truthy(),
-            }));
-        },
-    );
+    let c = Closure::<dyn Fn(f64, f64, f64, JsValue)>::new(move |fwd: f64, strafe: f64, yaw: f64, attack: JsValue| {
+        s.borrow_mut().controls.script(Some(Script {
+            mv: Vec2::new(fwd as f32, strafe as f32),
+            yaw: yaw as f32,
+            attack: attack.is_truthy(),
+        }));
+    });
     set(&hook, "input", c.as_ref());
     c.forget();
 
@@ -72,14 +70,12 @@ pub fn install(sh: &Shared) {
     c.forget();
 
     let s = sh.clone();
-    let c = Closure::<dyn Fn(String) -> bool>::new(move |json: String| {
-        match serde_json::from_str::<Action>(&json) {
-            Ok(a) => {
-                s.borrow().act(a);
-                true
-            }
-            Err(_) => false,
+    let c = Closure::<dyn Fn(String) -> bool>::new(move |json: String| match serde_json::from_str::<Action>(&json) {
+        Ok(a) => {
+            s.borrow().act(a);
+            true
         }
+        Err(_) => false,
     });
     set(&hook, "act", c.as_ref());
     c.forget();

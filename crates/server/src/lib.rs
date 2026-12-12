@@ -95,12 +95,7 @@ impl Server {
                 .await
         });
         info!(%addr, "listening");
-        Ok(Server {
-            addr,
-            rooms,
-            stop,
-            http,
-        })
+        Ok(Server { addr, rooms, stop, http })
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -131,9 +126,7 @@ impl<S: Send + Sync> FromRequestParts<S> for RoomName {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let Path(raw) = Path::<String>::from_request_parts(parts, state)
-            .await
-            .map_err(IntoResponse::into_response)?;
+        let Path(raw) = Path::<String>::from_request_parts(parts, state).await.map_err(IntoResponse::into_response)?;
         RoomName::parse(&raw).ok_or_else(|| {
             warn!(room = raw, "rejected room name");
             (StatusCode::BAD_REQUEST, "room must match ^[a-z0-9-]{1,64}$").into_response()
@@ -178,10 +171,7 @@ async fn serve_socket(socket: WebSocket, room: RoomName, app: App) {
         Ok(joined) => joined,
         Err(why) => {
             if why == Refused::Full {
-                warn!(
-                    room = room.as_str(),
-                    "room limit reached, refusing a new room"
-                );
+                warn!(room = room.as_str(), "room limit reached, refusing a new room");
                 let full = Bytes::copy_from_slice(game::rooms::full().as_bytes());
                 let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Binary(full))).await;
             }
