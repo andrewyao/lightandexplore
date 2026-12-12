@@ -466,7 +466,7 @@ impl Play {
         let cam = match view.me {
             Some(me) => {
                 let dt = self.eye.map_or(0.0, |e| now - e.1);
-                let eye = draw::ease_eye(self.eye.map(|e| e.0), me.body.z, dt);
+                let eye = lightrender::scene::ease_eye(self.eye.map(|e| e.0), me.body.z, dt);
                 self.eye = Some((eye, now));
                 self.under = draw::ease_under(self.under, game::physics::swimming(view.map, me.body), dt);
                 // While your hero circles a beast the camera holds where the

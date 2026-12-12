@@ -45,7 +45,7 @@ pub fn lying(kind: LootKind, place: Mat4, out: &mut Vec<Instance>, marks: &mut V
         color: [r, g, b, 0.25],
     });
     if grade >= Grade::Fine {
-        out.push(along(floor, floor + Vec3::Y * 3.0, 0.05, [r, g, b], Material::Glow));
+        out.push(along(Shape::Cylinder, floor, floor + Vec3::Y * 3.0, 0.05, [r, g, b], Material::Glow));
     }
 }
 
@@ -176,7 +176,7 @@ fn cap() -> Vec<Instance> {
 fn helm() -> Vec<Instance> {
     vec![
         shape(Shape::Sphere, Vec3::Y * 0.04, Vec3::new(0.28, 0.3, 0.28), 0.0, STEEL, Material::Metal),
-        along(Vec3::ZERO, Vec3::Y * 0.05, 0.285, IRON, Material::Metal),
+        along(Shape::Cylinder, Vec3::ZERO, Vec3::Y * 0.05, 0.285, IRON, Material::Metal),
         shape(Shape::Torus, Vec3::Y * 0.05, Vec3::new(0.3, 0.2, 0.3), 0.0, BRASS, Material::Metal),
         part(
             Shape::Torus,
@@ -358,8 +358,8 @@ fn glove(hand: f32, color: [f32; 3], m: Material, armoured: bool) -> Vec<Instanc
 fn pick() -> Vec<Instance> {
     let tip = Vec3::new(0.3, 0.015, 0.0);
     vec![
-        along(Vec3::new(-0.02, 0.015, 0.0), tip, 0.026, DARK, Material::Metal),
-        along(Vec3::new(-0.02, 0.015, 0.0), Vec3::new(0.11, 0.015, 0.0), 0.034, LEATHER, Material::Fabric),
+        along(Shape::Cylinder, Vec3::new(-0.02, 0.015, 0.0), tip, 0.026, DARK, Material::Metal),
+        along(Shape::Cylinder, Vec3::new(-0.02, 0.015, 0.0), Vec3::new(0.11, 0.015, 0.0), 0.034, LEATHER, Material::Fabric),
         block(tip, Vec3::new(0.04, 0.03, 0.05), IRON, Material::Metal),
         rod(tip, tip + Vec3::new(-0.03, 0.0, -0.09), [0.016, 0.022], STEEL, Material::Metal),
         part(
@@ -378,7 +378,7 @@ fn pick() -> Vec<Instance> {
 /// A boot standing, toe to +X; a shin plate and knee cop if `armoured`.
 fn boot(color: [f32; 3], m: Material, armoured: bool) -> Vec<Instance> {
     let mut parts = vec![
-        along(Vec3::new(-0.03, 0.03, 0.0), Vec3::new(-0.03, 0.24, 0.0), 0.1, color, m),
+        along(Shape::Cylinder, Vec3::new(-0.03, 0.03, 0.0), Vec3::new(-0.03, 0.24, 0.0), 0.1, color, m),
         shape(Shape::Torus, Vec3::new(-0.03, 0.24, 0.0), Vec3::new(0.11, 0.15, 0.11), 0.0, color, m),
         part(
             Shape::Capsule,
@@ -475,7 +475,7 @@ pub(super) fn fire_wheel(spin: f32, flicker: f32) -> Vec<Instance> {
 fn ring(stone: [f32; 3]) -> Vec<Instance> {
     vec![
         shape(Shape::Torus, Vec3::Y * 0.04, Vec3::new(0.2, 0.27, 0.2), 0.0, GOLD, Material::Metal),
-        along(Vec3::new(0.08, 0.03, 0.0), Vec3::new(0.08, 0.085, 0.0), 0.06, GOLD, Material::Metal),
+        along(Shape::Cylinder, Vec3::new(0.08, 0.03, 0.0), Vec3::new(0.08, 0.085, 0.0), 0.06, GOLD, Material::Metal),
         shape(
             Shape::Sphere,
             Vec3::new(0.08, 0.09, 0.0),
@@ -599,10 +599,10 @@ fn bottle(liquid: [f32; 3]) -> Vec<Instance> {
     vec![
         shape(Shape::Sphere, Vec3::Y * 0.105, Vec3::splat(0.22), 0.0, liquid, Material::Glow),
         shape(Shape::Sphere, Vec3::Y * 0.17, Vec3::splat(0.18), 0.0, GLASS, Material::Plain),
-        along(Vec3::Y * 0.23, Vec3::Y * 0.33, 0.062, GLASS, Material::Plain),
+        along(Shape::Cylinder, Vec3::Y * 0.23, Vec3::Y * 0.33, 0.062, GLASS, Material::Plain),
         shape(Shape::Torus, Vec3::Y * 0.33, Vec3::new(0.08, 0.12, 0.08), 0.0, GLASS, Material::Plain),
-        along(Vec3::Y * 0.31, Vec3::Y * 0.37, 0.05, [0.62, 0.45, 0.28], Material::Wood),
-        along(Vec3::Y * 0.36, Vec3::Y * 0.39, 0.058, [0.62, 0.45, 0.28], Material::Wood),
+        along(Shape::Cylinder, Vec3::Y * 0.31, Vec3::Y * 0.37, 0.05, [0.62, 0.45, 0.28], Material::Wood),
+        along(Shape::Cylinder, Vec3::Y * 0.36, Vec3::Y * 0.39, 0.058, [0.62, 0.45, 0.28], Material::Wood),
         shape(
             Shape::Sphere,
             Vec3::new(0.045, 0.2, 0.05),
@@ -722,9 +722,9 @@ fn logs() -> Vec<Instance> {
     let mut parts = Vec::new();
     for (y, z) in [(w / 2.0, -w * 0.52), (w / 2.0, w * 0.52), (w * 1.38, 0.0)] {
         let at = |x: f32| Vec3::new(x, y, z);
-        parts.push(along(at(-half), at(half), w, bark, Material::Bark));
+        parts.push(along(Shape::Cylinder, at(-half), at(half), w, bark, Material::Bark));
         for end in [-1.0, 1.0] {
-            parts.push(along(at(end * (half - 0.01)), at(end * (half + 0.008)), w * 0.88, grain, Material::Plain));
+            parts.push(along(Shape::Cylinder, at(end * (half - 0.01)), at(end * (half + 0.008)), w * 0.88, grain, Material::Plain));
         }
     }
     for x in [-0.12, 0.12] {
