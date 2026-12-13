@@ -203,8 +203,8 @@ impl Ui {
             banner: RwSignal::new(None),
             system: RwSignal::new(None),
             hurt: RwSignal::new(0),
-            sound: RwSignal::new(crate::store::sound_on()),
-            music: RwSignal::new(crate::store::music_on()),
+            sound: RwSignal::new(true),
+            music: RwSignal::new(true),
             perf: RwSignal::new(String::new()),
         }
     }
@@ -280,6 +280,9 @@ async fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
 
 impl Play {
     pub fn new(ui: Ui, session: Session) -> Play {
+        let audio = Audio::new();
+        ui.sound.set(audio.sound_on());
+        ui.music.set(audio.music_on());
         Play {
             ui,
             session,
@@ -307,7 +310,7 @@ impl Play {
             voice: ui::SystemVoice::default(),
             systems: 0,
             system_until: 0.0,
-            audio: Audio::new(),
+            audio,
             learned: crate::store::learned(),
             intensity: Intensity::default(),
             packs: Packs::default(),
