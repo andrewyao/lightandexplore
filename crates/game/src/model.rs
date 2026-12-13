@@ -11,9 +11,7 @@ pub const TICK_HZ: u32 = 20;
 /// A replica sends its inputs this many ticks to a frame.
 pub const INPUT_BUNDLE: usize = 3;
 
-/// One socket. The shell numbers them.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct ConnId(pub u64);
+pub use lightrooms::ConnId;
 
 /// Anything in the world that moves: a hero, a beast, a turret.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
