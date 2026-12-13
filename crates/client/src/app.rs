@@ -390,7 +390,7 @@ fn RoomView(room: String) -> impl IntoView {
         spawn_local(async move {
             gpu_sh.borrow_mut().gpu_status = "loading models".into();
             play::sync(&gpu_sh);
-            let status = match crate::assets::ready().await {
+            let status = match art::ready().await {
                 Err(e) => format!("models unavailable: {e}"),
                 Ok(installed) => match lightrender::Gpu::from_canvas(el, installed).await {
                     Ok(gpu) => {

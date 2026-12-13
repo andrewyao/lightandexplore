@@ -3,8 +3,6 @@
 #[cfg(target_arch = "wasm32")]
 mod app;
 #[cfg(target_arch = "wasm32")]
-mod assets;
-#[cfg(target_arch = "wasm32")]
 mod audio;
 #[cfg(target_arch = "wasm32")]
 mod collab;
@@ -19,7 +17,7 @@ mod store;
 fn main() {
     console_error_panic_hook::set_once();
     store::migrate();
-    assets::start();
+    art::fetch();
     leptos::mount::mount_to_body(app::App);
 }
 

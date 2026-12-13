@@ -24,17 +24,6 @@ pub struct Files<T> {
     pub weapons: T,
 }
 
-impl<T> Files<T> {
-    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> Files<U> {
-        Files {
-            figures: f(self.figures),
-            beasts: f(self.beasts),
-            props: f(self.props),
-            weapons: f(self.weapons),
-        }
-    }
-}
-
 /// Where the web client fetches each asset, relative to the page.
 pub const URLS: Files<&str> = Files {
     figures: env!("LIGHTSEEK_URL_FIGURES"),
@@ -42,6 +31,22 @@ pub const URLS: Files<&str> = Files {
     props: env!("LIGHTSEEK_URL_PROPS"),
     weapons: env!("LIGHTSEEK_URL_WEAPONS"),
 };
+
+/// The web client's downloads, in `ready`'s order.
+#[cfg(target_arch = "wasm32")]
+const ORDER: [&str; 4] = [URLS.figures, URLS.beasts, URLS.props, URLS.weapons];
+
+/// Starts the web client's downloads, as the page opens.
+#[cfg(target_arch = "wasm32")]
+pub fn fetch() {
+    lightrender::web::start(&ORDER);
+}
+
+/// The fetched assets, installed: what a web `Gpu` waits on.
+#[cfg(target_arch = "wasm32")]
+pub async fn ready() -> Result<Installed, lightrender::web::LoadError> {
+    lightrender::web::ready(ORDER, |[figures, beasts, props, weapons]| install(Files { figures, beasts, props, weapons })).await
+}
 
 /// Parses the assets into lightrender, once.
 pub fn install(files: Files<&[u8]>) -> Result<Installed, BadAsset> {
