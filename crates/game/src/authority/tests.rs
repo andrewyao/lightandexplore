@@ -379,25 +379,51 @@ fn a_ninth_player_is_turned_away() {
     assert!(step.close.contains(&ConnId(99)));
 }
 
+/// The prop of a kind `want` takes nearest the origin, by chunk rings.
+fn nearest_prop(room: &mut Room, want: impl Fn(PropKind) -> bool) -> (ChunkKey, u16, Vec2) {
+    let map = room.map.as_mut().expect("map");
+    for r in 0..60 {
+        for k in ChunkKey::new(0, 0).around(r).into_iter().filter(|k| k.ring(ChunkKey::new(0, 0)) == r as u32) {
+            let c = map.ensure(k);
+            if let Some((i, p)) = c.props.iter().enumerate().find(|(_, p)| want(p.kind)) {
+                return (k, i as u16, p.pos);
+            }
+        }
+    }
+    panic!("no such prop near")
+}
+
+#[test]
+fn walking_into_a_chest_opens_it() {
+    let mut room = Room::new(13);
+    let a = join(&mut room, 1, "Ann", Class::Fighter);
+    let (key, index, pos) = nearest_prop(&mut room, |k| k == PropKind::Chest);
+    room.place(a, pos + Vec2::new(4.0, 0.0));
+    ticks(&mut room, 1);
+    assert!(!room.opened.contains_key(&(key, index)), "out of reach");
+    room.place(a, pos + Vec2::new(1.0, 0.0));
+    ticks(&mut room, 1);
+    assert!(room.opened.contains_key(&(key, index)));
+    assert!(room.loot.values().any(|l| l.pos.distance(pos) < 2.0), "its goods spill out");
+}
+
+#[test]
+fn a_mechanic_walking_into_ore_gathers_it() {
+    let mut room = Room::new(13);
+    let a = join(&mut room, 1, "Ann", Class::Mechanic);
+    let (key, index, pos) = nearest_prop(&mut room, |k| matches!(k, PropKind::Ore(_)));
+    room.place(a, pos + Vec2::new(1.0, 0.0));
+    ticks(&mut room, 1);
+    assert!(room.opened.contains_key(&(key, index)));
+    assert!(room.actors[&a].hero().expect("hero").pack.materials.values().any(|n| *n > 0));
+}
+
 #[test]
 fn a_mechanic_gathers_ore_but_a_fighter_cannot() {
     let mut room = Room::new(13);
     let a = join(&mut room, 1, "Ann", Class::Mechanic);
     let b = join(&mut room, 2, "Bo", Class::Fighter);
-    let (key, index, pos) = {
-        let map = room.map.as_mut().expect("map");
-        let mut found = None;
-        'outer: for r in 0..60 {
-            for k in ChunkKey::new(0, 0).around(r).into_iter().filter(|k| k.ring(ChunkKey::new(0, 0)) == r as u32) {
-                let c = map.ensure(k);
-                if let Some((i, p)) = c.props.iter().enumerate().find(|(_, p)| matches!(p.kind, PropKind::Ore(_))) {
-                    found = Some((k, i as u16, p.pos));
-                    break 'outer;
-                }
-            }
-        }
-        found.expect("an ore vein somewhere near")
-    };
+    let (key, index, pos) = nearest_prop(&mut room, |k| matches!(k, PropKind::Ore(_)));
     for who in [a, b] {
         room.place(who, pos + Vec2::new(1.0, 0.0));
     }

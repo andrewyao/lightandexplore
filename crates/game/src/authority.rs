@@ -41,6 +41,8 @@ const CHUNKS_PER_TICK: usize = 4;
 pub const VIEW: f32 = 70.0;
 /// How near another hero must stand to be handed an item.
 pub const GIVE_REACH: f32 = 4.0;
+/// A player this near a chest's, ore's, or log's middle walks into it.
+const GRAB_REACH: f32 = 2.0;
 /// A running hero takes this many steps a tick.
 pub const RUSH_STEPS: u32 = 10;
 /// A run ends this near the one it runs to.
@@ -1477,6 +1479,7 @@ impl Room {
         self.down_the_fallen();
         self.recover();
         self.pick_up();
+        self.grab_props();
         self.visit_towns();
         self.run_errands();
         let mut step = Step::default();
@@ -1770,6 +1773,36 @@ impl Room {
                     format!("+{what}")
                 };
                 self.note(keeper, text);
+            }
+        }
+    }
+
+    /// A player walking into a chest opens it, and a mechanic walking into
+    /// ore or a log gathers it, as `Action::Use` would.
+    fn grab_props(&mut self) {
+        let map = self.map();
+        let mut grabs = Vec::new();
+        for a in self.humans.keys().filter_map(|id| self.actors.get(id)) {
+            let Some(h) = a.hero().filter(|_| a.alive()) else { continue };
+            let pos = a.body.pos;
+            for k in ChunkKey::of(pos).around(1) {
+                let Some(c) = map.get(k) else { continue };
+                for (i, p) in c.props.iter().enumerate() {
+                    let i = i as u16;
+                    let grabbable = match p.kind {
+                        PropKind::Chest => true,
+                        PropKind::Ore(_) | PropKind::Log => h.class == Class::Mechanic,
+                        _ => false,
+                    };
+                    if grabbable && p.pos.distance(pos) < GRAB_REACH && self.opened.get(&(k, i)).is_none_or(|until| *until <= self.now) {
+                        grabs.push((a.id, k, i));
+                    }
+                }
+            }
+        }
+        for (id, k, i) in grabs {
+            if self.opened.get(&(k, i)).is_none_or(|until| *until <= self.now) {
+                self.use_prop(id, k, i);
             }
         }
     }
