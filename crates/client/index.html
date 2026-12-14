@@ -3,12 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>lightandexplore</title>
+    <title>Light &amp; Explore</title>
     <!-- What a shared link shows. share.jpg is rendered by examples/share.rs;
          the image's URL must be absolute, so it names where deploy-web.sh ships. -->
     <meta name="description" content="An endless road of towns. Gather a party, beat the guardians, forge your blade." />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="lightandexplore" />
+    <meta property="og:title" content="Light &amp; Explore" />
     <meta property="og:description" content="An endless road of towns. Gather a party, beat the guardians, forge your blade." />
     <meta property="og:image" content="https://andrewyao.app/explore/share.jpg" />
     <meta property="og:image:width" content="1200" />
@@ -82,10 +82,26 @@
       .class-card.on { background: linear-gradient(#36405a, #262d3e); }
       .saved { background: rgba(79, 167, 133, 0.12); border-left: 3px solid var(--jade); padding: 10px 12px; border-radius: 0 4px 4px 0; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
       .start { margin-top: 14px; padding: 10px 26px; font-family: var(--serif); font-size: 17px; background: linear-gradient(#c79a55, #8d6a35); border-color: var(--bronze-hi); color: #1c1407; }
-      .rooms { list-style: none; margin: 0; padding: 0; }
-      .rooms li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(176,137,79,0.18); }
-      .room-name { font-family: var(--serif); font-size: 15px; }
-      .rooms .join { margin-left: auto; }
+      .you { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: rgba(176,137,79,0.08); border-left: 3px solid var(--bronze); border-radius: 0 4px 4px 0; }
+      .you b { font-family: var(--serif); font-size: 16px; }
+      .you button { margin-left: auto; }
+      .lobby .eyebrow, .room-tile small { margin: 0 0 4px; color: var(--bronze-hi); text-transform: uppercase; font-size: 11px; font-weight: 700; letter-spacing: 0.16em; }
+      .eyebrow::before { content: "✦"; margin-right: 8px; }
+      .lobby h1.choose { font-size: clamp(30px, 5vw, 40px); color: var(--paper); }
+      .availability { margin: 8px 0 18px; color: var(--muted); }
+      .rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 14px; }
+      .lobby .room-tile { aspect-ratio: 1; width: 100%; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; padding: 10px; background: linear-gradient(150deg, rgba(226,194,138,0.07), rgba(226,194,138,0.02)); border: 1px solid rgba(176,137,79,0.35); border-radius: 14px; transition: background .15s, border-color .15s; }
+      .room-tile strong { font: 600 19px var(--serif); }
+      .room-tile strong, .room-tile .host { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .room-tile .host { font-size: 12px; color: var(--muted); }
+      .room-tile small { margin: 0; padding: 4px 9px; border-radius: 99px; color: #9fe0c4; background: rgba(79,167,133,0.22); font-size: 10px; }
+      .lobby .create { color: var(--bronze-hi); border: 2px dashed rgba(226,194,138,0.6); background: rgba(226,194,138,0.03); font-weight: 650; }
+      .create span { font-size: 52px; font-weight: 300; line-height: 1; }
+      .lobby .room-tile:hover:enabled { border-color: var(--bronze-hi); background: rgba(226,194,138,0.1); color: var(--bronze-hi); }
+      .room-tile:disabled { opacity: 0.55; }
+      .room-footer { display: flex; gap: 14px; align-items: center; justify-content: space-between; margin-top: 16px; }
+      .lobby .refused:empty { display: none; }
+      @media (max-width: 440px) { .rooms { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .room-tile strong { font-size: 16px; } }
       .plain { list-style: none; margin: 0; padding: 0; }
       .plain li { padding: 4px 0; }
 

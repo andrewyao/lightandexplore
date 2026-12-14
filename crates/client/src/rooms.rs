@@ -3,7 +3,7 @@
 
 use game::rooms::{Listed, Listing, Stage};
 
-pub use lightrooms::rooms::{clean_room, random_room, room_from_hash};
+pub use lightrooms::rooms::{random_room, room_from_hash};
 
 /// Why Create would be refused for `name` right now.
 pub fn create_blocked(listing: &Listing, name: &str) -> Option<String> {
@@ -16,27 +16,32 @@ pub fn create_blocked(listing: &Listing, name: &str) -> Option<String> {
     }
 }
 
-/// One room in the list, as the home page shows it.
-pub fn room_line(r: &Listed) -> String {
-    let s = &r.summary;
-    let players = match s.players {
-        1 => "1 player".to_owned(),
-        n => format!("{n} players"),
-    };
-    let stage = match s.stage {
-        Stage::Lobby => "in the lobby",
-        Stage::Playing => "playing",
-        Stage::Results => "between rounds",
-    };
-    match &s.host {
-        Some(host) => format!("{players}, {stage}, host {host}"),
-        None => format!("{players}, {stage}"),
+/// A room tile's chip: what the room is doing.
+pub fn stage(r: &Listed) -> &'static str {
+    match r.summary.stage {
+        Stage::Lobby => "Lobby",
+        Stage::Playing => "Playing",
+        Stage::Results => "Between rounds",
     }
 }
 
-/// The room list's heading, with its count against the cap.
-pub fn count_line(listing: &Listing) -> String {
-    format!("Rooms ({}/{})", listing.rooms.len(), listing.max)
+/// A room tile's head count.
+pub fn players(r: &Listed) -> String {
+    match r.summary.players {
+        1 => "1 player".to_owned(),
+        n => format!("{n} players"),
+    }
+}
+
+/// The line under "Choose a room": how many rooms run against the cap.
+pub fn availability(listing: &Listing) -> String {
+    if listing.full {
+        format!("Room limit of {} reached. Join one below.", listing.max)
+    } else if listing.rooms.is_empty() {
+        "No rooms yet. Create the first one!".into()
+    } else {
+        format!("{} of {} rooms in use", listing.rooms.len(), listing.max)
+    }
 }
 
 #[cfg(test)]
@@ -70,8 +75,10 @@ mod tests {
             {"name":"a","players":2,"host":"Ann","stage":"Playing"},
             {"name":"b","players":1,"host":null,"stage":"Lobby"}]}"#;
         let listing: Listing = serde_json::from_str(json).unwrap();
-        let lines: Vec<String> = listing.rooms.iter().map(room_line).collect();
-        assert_eq!(lines, ["2 players, playing, host Ann", "1 player, in the lobby"]);
-        assert_eq!(count_line(&listing), "Rooms (2/20)");
+        let tiles: Vec<(&str, String)> = listing.rooms.iter().map(|r| (stage(r), players(r))).collect();
+        assert_eq!(tiles, [("Playing", "2 players".to_owned()), ("Lobby", "1 player".to_owned())]);
+        assert_eq!(listing.rooms[0].summary.host.as_deref(), Some("Ann"));
+        assert_eq!(availability(&listing), "2 of 20 rooms in use");
+        assert_eq!(availability(&Listing::new(vec![])), "No rooms yet. Create the first one!");
     }
 }
