@@ -6,14 +6,14 @@
 # "No thanks, just take me to the downloads" path, the same requests the
 # page's own buttons make. The Quaternius Asset License forbids
 # redistributing the Fantasy Races assets, so the zips stay in
-# target/quaternius (cached across runs) and elves.bin stays gitignored.
+# ~/lightglts/quaternius (cached across runs) and elves.bin stays gitignored.
 #
 # Needs curl, unzip, and shasum.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CACHE="$ROOT/target/quaternius"
+CACHE="${LIGHTGLTS:-$HOME/lightglts}/quaternius"
 OUT="$ROOT/crates/art/assets/elves.bin"
 UA="Mozilla/5.0 (lightandseek asset fetch)"
 

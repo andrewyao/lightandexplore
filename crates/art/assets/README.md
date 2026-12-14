@@ -39,7 +39,7 @@ belts, buckles, and boots keep their own colours.
 
 `scripts/fetch-elves.sh` downloads the three packs from itch.io (the free
 Standard tiers), checks them against pinned hashes, caches them in
-`target/quaternius`, and runs the bake. By hand, from the repository root,
+`~/lightglts/quaternius`, and runs the bake. By hand, from the repository root,
 with the three Quaternius downloads unzipped:
 
 ```sh
