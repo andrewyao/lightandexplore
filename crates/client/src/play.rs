@@ -145,6 +145,8 @@ pub struct Hud {
     pub errand: Option<String>,
     /// The errand the town you stand in offers.
     pub offer: Option<game::errand::Errand>,
+    /// A weapon in your hand, so a touch screen shows Fire.
+    pub armed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -707,6 +709,7 @@ fn hud(view: &ViewState<'_>) -> Option<Hud> {
                 .collect()
         },
         guardian: ui::guardian(view),
+        armed: matches!(me.look, Look::Hero { weapon: Some(_), .. }),
     })
 }
 

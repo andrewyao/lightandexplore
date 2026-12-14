@@ -662,6 +662,24 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
             <Orb ui kind="blood" label="Blood" read=|h| (h.blood, h.max_blood)/>
         </section>
 
+        {move || (coarse_pointer() && ui.hud.with(|h| h.as_ref().is_some_and(|h| h.armed && h.downed.is_none()))).then(|| {
+            let hold = move |down: bool| sv.with_value(|sh| {
+                let mut p = sh.borrow_mut();
+                p.controls.attack(down);
+                if down {
+                    p.learn(ui::Lesson::Fight);
+                }
+            });
+            view! {
+                <button class="fire" data-testid="fire"
+                    on:pointerdown=move |e| { e.prevent_default(); hold(true) }
+                    on:pointerup=move |_| hold(false)
+                    on:pointercancel=move |_| hold(false)
+                    on:pointerleave=move |_| hold(false)
+                >"Fire"</button>
+            }
+        })}
+
         <p class="prompt" data-testid="prompt">{move || ui.prompt.get()}</p>
         {move || ui.lesson.get().filter(|_| !coarse_pointer()).map(|l| view! {
             <p class="lesson" data-testid="lesson">
