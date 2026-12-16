@@ -361,6 +361,10 @@ impl Play {
             && let Some(r) = self.session.replica()
         {
             let view = r.view(now);
+            let me = view.me.map(|m| m.id);
+            if events.iter().any(|e| matches!(*e, game::Event::Saved { who, .. } if Some(who) == me)) {
+                crate::usage::track("town_reached");
+            }
             for cue in events.iter().filter_map(|e| sound::event(&view, e)) {
                 self.audio.play(cue);
             }
