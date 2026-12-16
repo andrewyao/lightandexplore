@@ -25,7 +25,7 @@ use crate::stats::Class;
 /// Metres along each side of a chunk.
 pub const CHUNK: f32 = 32.0;
 /// Towns along the road. The wild goes on past the last.
-pub const MAX_TOWNS: usize = 64;
+pub const MAX_TOWNS: usize = 1000;
 /// A town's palisade.
 pub const TOWN_RADIUS: f32 = 22.0;
 /// How far a town has come along: each further down the road is built
@@ -592,7 +592,21 @@ pub struct Route {
     pub rivers: BTreeMap<usize, River>,
     /// The valley across each valley leg's road, by leg.
     pub valleys: BTreeMap<usize, Valley>,
+    /// The way the road heads overall. Every town lies further along it
+    /// than the one before, so lookups need only search the nearby legs.
+    ahead: Vec2,
+    /// How far along `ahead` each town lies, rising.
+    marks: Vec<f32>,
+    /// The longest piece of road: a piece's bounding box strays no further
+    /// from it than this.
+    longest: f32,
 }
+
+/// How far a bend in the road strays across `ahead` from its leg's towns.
+const BEND_SLACK: f32 = 24.0;
+/// Room for rounding, far down the road, in how far along `ahead` a
+/// point lies.
+const MARK_SLACK: f32 = 1.0;
 
 /// The nearest piece of road to a point.
 #[derive(Copy, Clone, Debug)]
@@ -664,6 +678,9 @@ impl Route {
             })
             .collect();
         let errands = legs.iter().enumerate().map(|(n, t)| crate::errand::Errand::of(seed, n, *t)).collect();
+        let ahead = facing(base);
+        let marks = towns.iter().map(|t| t.dot(ahead)).collect();
+        let longest = path.windows(2).map(|w| w[0].distance(w[1])).fold(0.0, f32::max);
         Route {
             towns,
             path,
@@ -671,18 +688,48 @@ impl Route {
             errands,
             rivers,
             valleys,
+            ahead,
+            marks,
+            longest,
         }
+    }
+
+    /// The legs any of whose road lies between `lo` and `hi` along `ahead`.
+    fn legs_between(&self, lo: f32, hi: f32) -> std::ops::RangeInclusive<usize> {
+        // Leg j runs from town j - 1 to town j, its bends within BEND_SLACK.
+        let first = self.marks.partition_point(|&m| m + BEND_SLACK < lo).max(1);
+        let last = self.marks.partition_point(|&m| m - BEND_SLACK <= hi).min(self.towns.len() - 1);
+        first..=last
     }
 
     /// The piece of road nearest `p`.
     pub fn piece(&self, p: Vec2) -> Piece {
+        let s = p.dot(self.ahead);
+        let mut near = self.legs_between(s, s);
+        if near.is_empty() {
+            // Before the first town or past the last: the end leg is nearest.
+            let end = if s < self.marks[0] { 1 } else { self.towns.len() - 1 };
+            near = end..=end;
+        }
+        let guess = self.piece_among(p, near).distance + MARK_SLACK;
+        self.piece_among(p, self.legs_between(s - guess, s + guess))
+    }
+
+    /// The piece of road nearest `p` on the legs `legs`.
+    fn piece_among(&self, p: Vec2, legs: std::ops::RangeInclusive<usize>) -> Piece {
         // The path holds four points per leg, so piece i is on leg i / 4 + 1.
         let mut best = Piece {
             leg: 0,
             along: 0.0,
             distance: f32::INFINITY,
         };
-        for (i, w) in self.path.windows(2).enumerate() {
+        let (first, last) = legs.into_inner();
+        if first > last {
+            return best;
+        }
+        let start = 4 * (first - 1);
+        for (i, w) in self.path[start..=4 * last].windows(2).enumerate() {
+            let i = start + i;
             let (a, b) = (w[0], w[1]);
             let ab = b - a;
             let len2 = ab.dot(ab);
@@ -701,7 +748,13 @@ impl Route {
 
     /// The river whose banks hold `p`, if any.
     pub fn river_near(&self, p: Vec2, pad: f32) -> Option<&River> {
-        self.rivers.values().find(|r| r.off_course(p) <= RIVER_HALF + RIVER_BANK + pad)
+        let reach = RIVER_REACH + RIVER_HALF + RIVER_BANK + pad;
+        let s = p.dot(self.ahead);
+        let legs = self.legs_between(s - reach, s + reach);
+        if legs.is_empty() {
+            return None;
+        }
+        self.rivers.range(legs).map(|(_, r)| r).find(|r| r.off_course(p) <= RIVER_HALF + RIVER_BANK + pad)
     }
 
     /// The leg `p` lies on: town `n`'s safe circle keeps the theme of the
@@ -715,7 +768,16 @@ impl Route {
     /// The pieces of road that pass within `pad` of `b`.
     pub fn roads_near(&self, b: Aabb2, pad: f32) -> Vec<Road> {
         let b = b.grow(pad);
-        self.path
+        // A piece counts when its bounding box meets `b`, and that box may
+        // reach `longest` past the piece itself.
+        let corners = [b.min, b.max, Vec2::new(b.min.x, b.max.y), Vec2::new(b.max.x, b.min.y)].map(|c| c.dot(self.ahead));
+        let lo = corners.iter().copied().fold(f32::INFINITY, f32::min) - self.longest;
+        let hi = corners.iter().copied().fold(f32::NEG_INFINITY, f32::max) + self.longest;
+        let (first, last) = self.legs_between(lo, hi).into_inner();
+        if first > last {
+            return Vec::new();
+        }
+        self.path[4 * (first - 1)..=4 * last]
             .windows(2)
             .filter_map(|w| {
                 let (a, c) = (w[0], w[1]);
@@ -730,12 +792,21 @@ impl Route {
 
     /// The nearest town and how far it is.
     pub fn nearest_town(&self, p: Vec2) -> (usize, f32) {
-        self.towns
-            .iter()
-            .enumerate()
-            .map(|(i, t)| (i, t.distance(p)))
+        let at = self.marks.partition_point(|&m| m < p.dot(self.ahead));
+        let guess = [at.saturating_sub(1), at.min(self.towns.len() - 1)]
+            .map(|n| self.towns[n].distance(p))
+            .into_iter()
+            .fold(f32::INFINITY, f32::min);
+        self.towns_near(p, guess)
+            .map(|i| (i, self.towns[i].distance(p)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap_or((0, p.length()))
+    }
+
+    /// Towns that might lie within `reach` of `p`, and none that cannot.
+    pub fn towns_near(&self, p: Vec2, reach: f32) -> std::ops::Range<usize> {
+        let (s, reach) = (p.dot(self.ahead), reach + MARK_SLACK);
+        self.marks.partition_point(|&m| m < s - reach)..self.marks.partition_point(|&m| m <= s + reach)
     }
 
     /// The town whose safe circle holds `p`.
@@ -1357,10 +1428,8 @@ pub fn generate(seed: u64, key: ChunkKey, route: &Route) -> Chunk {
     let road_dist = |p: Vec2| roads.iter().map(|r| r.distance(p)).fold(f32::INFINITY, f32::min);
     let town_clear = |p: Vec2| {
         route
-            .towns
-            .iter()
-            .enumerate()
-            .all(|(n, t)| t.distance(p) > TOWN_RADIUS + 5.0 && route.lair(n).is_none_or(|l| l.distance(p) > 12.0))
+            .towns_near(p, LAIR_OUT + 12.0 + TOWN_RADIUS + 5.0)
+            .all(|n| route.towns[n].distance(p) > TOWN_RADIUS + 5.0 && route.lair(n).is_none_or(|l| l.distance(p) > 12.0))
     };
 
     // A side goal, now and then, away from road and town.
@@ -1751,6 +1820,43 @@ mod tests {
 
     fn sample_pos(c: &Chunk, x: usize, z: usize) -> Vec2 {
         c.key.origin() + Vec2::new(x as f32, z as f32) * HEIGHT_STEP
+    }
+
+    #[test]
+    fn road_lookups_find_what_a_scan_of_every_leg_finds() {
+        for seed in [1, 4, 9] {
+            let r = Route::new(seed);
+            let mut rng = Rng::new(seed);
+            let last = *r.towns.last().expect("towns");
+            for _ in 0..4000 {
+                let along = if rng.chance(0.9) { r.towns[rng.below(r.towns.len())] } else { last * rng.range(-0.2, 1.2) };
+                let p = along + Vec2::new(rng.range(-600.0, 600.0), rng.range(-600.0, 600.0));
+                let scan = r.piece_among(p, 1..=r.towns.len() - 1);
+                let piece = r.piece(p);
+                assert_eq!((piece.leg, piece.along, piece.distance), (scan.leg, scan.along, scan.distance), "piece at {p:?}");
+                let town = r
+                    .towns
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| (i, t.distance(p)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .expect("towns");
+                assert_eq!(r.nearest_town(p), town, "town at {p:?}");
+                let b = Aabb2::centered(p, Vec2::new(16.0, 16.0)).grow(ROAD_WIDTH);
+                let roads: Vec<Road> = r
+                    .path
+                    .windows(2)
+                    .filter(|w| {
+                        let (lo, hi) = (Vec2::new(w[0].x.min(w[1].x), w[0].y.min(w[1].y)), Vec2::new(w[0].x.max(w[1].x), w[0].y.max(w[1].y)));
+                        Aabb2 { min: lo, max: hi }.overlaps(&b)
+                    })
+                    .map(|w| Road { a: w[0], b: w[1] })
+                    .collect();
+                assert_eq!(r.roads_near(Aabb2::centered(p, Vec2::new(16.0, 16.0)), ROAD_WIDTH), roads, "roads at {p:?}");
+                let river = r.rivers.values().find(|v| v.off_course(p) <= RIVER_HALF + RIVER_BANK + 30.0);
+                assert_eq!(r.river_near(p, 30.0), river, "river at {p:?}");
+            }
+        }
     }
 
     #[test]

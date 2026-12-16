@@ -419,8 +419,8 @@ mod tests {
 
     #[test]
     fn a_piece_pinned_past_the_last_leg_is_refused() {
-        let far = "(place: Pinned(leg: 64, along: 0.5, off: 10.0), clear: 5.0)";
-        assert!(with_piece("far", far).expect_err("no leg 64").contains("leg 64"));
+        let far = format!("(place: Pinned(leg: {MAX_TOWNS}, along: 0.5, off: 10.0), clear: 5.0)");
+        assert!(with_piece("far", &far).expect_err("no such leg").contains(&format!("leg {MAX_TOWNS}")));
     }
 
     #[test]
