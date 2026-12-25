@@ -65,7 +65,7 @@ pub fn title(room: &str) -> String {
 /// What the home page says to a player `room` turned away.
 pub fn refusal(why: TurnedAway, room: &str) -> String {
     match why {
-        TurnedAway::RoomFull => "That spot is no longer available. Choose another room or create one.".into(),
+        TurnedAway::RoomFull => "That room is full.".into(),
         TurnedAway::ServerFull => format!(
             "The server is running its limit of {MAX_ROOMS} rooms, so {} could not start. Join one below.",
             title(room)
@@ -139,11 +139,8 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_says_why_and_what_to_do_next() {
-        assert_eq!(
-            refusal(TurnedAway::RoomFull, "room-7005"),
-            "That spot is no longer available. Choose another room or create one."
-        );
+    fn a_refusal_says_why() {
+        assert_eq!(refusal(TurnedAway::RoomFull, "room-7005"), "That room is full.");
         assert_eq!(
             refusal(TurnedAway::ServerFull, "room-0427"),
             "The server is running its limit of 20 rooms, so Room 0427 could not start. Join one below."
