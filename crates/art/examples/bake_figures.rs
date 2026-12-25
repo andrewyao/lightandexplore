@@ -388,7 +388,7 @@ impl Mask {
         let uvs: Vec<[f32; 2]> = reader.read_tex_coords(0).ok_or("no texture coordinates")?.into_f32().collect();
         let indices: Vec<u32> = reader.read_indices().ok_or("no indices")?.into_u32().collect();
         let s = self.side as f32;
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|k| {
                 let [u, v] = uvs[tri[k] as usize];
                 glam::Vec2::new(u * s, v * s)
@@ -439,7 +439,9 @@ const SEAM: f32 = 0.03;
 fn covered(body: &[Vertex], clothes: &Mesh) -> Vec<bool> {
     let tris: Vec<([Vec3; 3], Vec3, Vec3, Vec3)> = clothes
         .1
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter_map(|t| {
             let p = [0, 1, 2].map(|k| clothes.0[usize::from(t[k])].pos);
             let n = (p[1] - p[0]).cross(p[2] - p[0]).try_normalize()?;
@@ -550,7 +552,7 @@ fn dress(bare: &Mesh, rig: &Rig, doc: &Gltf, region: Region) -> Result<Mesh> {
     let mut indices = Vec::new();
     let mut kept: Vec<Option<u16>> = vec![None; bare.0.len()];
     let mut cut = 0;
-    for tri in bare.1.chunks_exact(3) {
+    for tri in bare.1.as_chunks::<3>().0 {
         if tri.iter().all(|&i| hidden[usize::from(i)]) {
             cut += 1;
             continue;
@@ -647,9 +649,9 @@ fn decode_png(bytes: &[u8]) -> Result<Rgba> {
     let texels = (info.width * info.height) as usize;
     let pixels = match info.color_type {
         png::ColorType::Rgba => buf[..texels * 4].to_vec(),
-        png::ColorType::Rgb => buf[..texels * 3].chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        png::ColorType::Rgb => buf[..texels * 3].as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         png::ColorType::Grayscale => buf[..texels].iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf[..texels * 2].chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::GrayscaleAlpha => buf[..texels * 2].as_chunks::<2>().0.iter().flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
         other => return Err(format!("a {other:?} texture").into()),
     };
     Ok(Rgba {
@@ -730,7 +732,7 @@ fn underwear(t: [u8; 4]) -> bool {
 /// texels so their mean luminance is `DYE_LUMA`.
 fn mark_dye(image: &mut Rgba, on: impl Fn(usize, [u8; 4]) -> bool) {
     let mut dyed = Vec::new();
-    for (i, t) in image.pixels.chunks_exact_mut(4).enumerate() {
+    for (i, t) in image.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let on = on(i, [t[0], t[1], t[2], t[3]]);
         t[3] = if on { 255 } else { 0 };
         if on {

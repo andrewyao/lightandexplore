@@ -50,8 +50,10 @@ fn matte(black: &[u8], white: &[u8]) -> Vec<[f32; 4]> {
     // A corner is always background: what the backdrops became once drawn.
     let (k0, w0) = (lin(&black[..4]), lin(&white[..4]));
     black
-        .chunks_exact(4)
-        .zip(white.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(white.as_chunks::<4>().0)
         .map(|(k, w)| {
             let (k, w) = (lin(k), lin(w));
             let through = (0..3).map(|i| (w[i] - k[i]) / (w0[i] - k0[i]).max(1e-3)).sum::<f32>() / 3.0;

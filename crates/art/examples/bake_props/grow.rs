@@ -233,7 +233,7 @@ mod tests {
         let row = |y: u32| {
             let at = (y * LAYER * 4) as usize;
             let row = &image.pixels[at..at + (LAYER * 4) as usize];
-            row.chunks_exact(4).filter(|t| t[3] >= 128).count() as f32 / LAYER as f32
+            row.as_chunks::<4>().0.iter().filter(|t| t[3] >= 128).count() as f32 / LAYER as f32
         };
         // Blades crowd at the root and thin out to a few tips; most of
         // the card is clear.
