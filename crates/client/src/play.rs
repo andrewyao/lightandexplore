@@ -336,12 +336,8 @@ impl Play {
         match self.session.receive(bytes, now) {
             Err(_) => return false,
             Ok(Got::Welcome) => self.align = true,
-            Ok(Got::Full) => {
-                crate::collab::leave_notice(&format!(
-                    "The server is running its limit of {} rooms, so #{} could not start.",
-                    game::rooms::MAX_ROOMS,
-                    self.session.room
-                ));
+            Ok(Got::TurnedAway(why)) => {
+                crate::collab::leave_notice(&client::rooms::refusal(why, &self.session.room));
                 crate::collab::go_home();
                 return true;
             }

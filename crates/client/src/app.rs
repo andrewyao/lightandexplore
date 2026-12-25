@@ -1,5 +1,5 @@
-//! The Leptos chrome around the engine's canvas: the home page, where you
-//! pick a hero and a room, and the room's HUD and panels.
+//! The Leptos chrome around the engine's canvas: the pages where you pick a
+//! hero and a room, and the room's HUD and panels.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,15 +14,17 @@ use game::item::{Base, Grade, Material, Potion, Slot};
 use game::rooms::Listing;
 use game::stats::{Attr, Class};
 use game::{Action, NewHero, Ware};
+use lightaudio::web::Mixer;
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Element, KeyboardEvent, MouseEvent};
 
+use crate::audio::APP;
 use crate::collab::{self, Session};
 use crate::debug;
 use crate::play::{self, Panel, Play, Screen, Shared, Ui, now_ms};
@@ -164,6 +166,8 @@ fn on_mouse(sv: Sv, e: &MouseEvent) {
     });
 }
 
+/// A new player names themselves and picks a hero first. A shared room URL
+/// then opens that room straight away; otherwise the home page does.
 #[component]
 pub fn App() -> impl IntoView {
     let hash = web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default();
@@ -173,10 +177,18 @@ pub fn App() -> impl IntoView {
         }
     });
     on_cleanup(move || hash_change.remove());
-    match rooms::room_from_hash(&hash) {
-        Some(room) if !store::name().is_empty() => view! { <RoomView room/> }.into_any(),
-        Some(room) => view! { <Home pending=Some(room)/> }.into_any(),
-        None => view! { <Home pending=None/> }.into_any(),
+    let target = StoredValue::new(rooms::room_from_hash(&hash));
+    let named = !store::name().trim().is_empty();
+    let naming = RwSignal::new(!named);
+    let entered = RwSignal::new(target.get_value().filter(|_| named));
+    let done = Callback::new(move |()| {
+        naming.set(false);
+        entered.set(target.get_value());
+    });
+    move || match entered.get() {
+        Some(room) => view! { <RoomView room/> }.into_any(),
+        None if naming.get() => view! { <HeroForm done/> }.into_any(),
+        None => view! { <Home naming entered/> }.into_any(),
     }
 }
 
@@ -196,11 +208,12 @@ async fn fetch_listing() -> Option<Listing> {
     serde_json::from_str(&text).ok()
 }
 
-fn go_to(room: &str) {
-    if let Some(w) = web_sys::window() {
-        let _ = w.location().set_hash(room);
-        let _ = w.location().reload();
-    }
+/// Puts `room`'s link in the address bar without reloading. False if the
+/// browser refused.
+fn push_room(room: &str) -> bool {
+    web_sys::window()
+        .and_then(|w| w.history().ok())
+        .is_some_and(|h| h.push_state_with_url(&JsValue::NULL, "", Some(&format!("#{room}"))).is_ok())
 }
 
 fn class_blurb(c: Class) -> &'static str {
@@ -212,176 +225,206 @@ fn class_blurb(c: Class) -> &'static str {
     }
 }
 
-/// Two steps: pick a name and a hero, then a room from the list (or + for a new one).
+/// What the game is, for someone arriving.
 #[component]
-fn Home(pending: Option<String>) -> impl IntoView {
+fn Pitch() -> impl IntoView {
+    view! { <p class="note" data-testid="pitch">"An endless road of towns. Gather a party, beat the guardians, forge your blade."</p> }
+}
+
+/// The sound and music switches before any room: nothing plays yet, so they
+/// only keep the choice in `localStorage`, where the room's speakers read it.
+#[component]
+fn HomeAudio() -> impl IntoView {
+    let mixer = StoredValue::new_local(Mixer::new(APP));
+    let sound = RwSignal::new(mixer.with_value(Mixer::sound_on));
+    let music = RwSignal::new(mixer.with_value(Mixer::music_on));
+    let flip_sound = move |_| {
+        let on = !sound.get_untracked();
+        mixer.update_value(|m| m.set_sound(on));
+        sound.set(on);
+    };
+    let flip_music = move |_| {
+        let on = !music.get_untracked();
+        mixer.update_value(|m| m.set_music(on));
+        music.set(on);
+    };
+    view! {
+        <div class="home-foot">
+            <button type="button" class="quiet" data-testid="sound" aria-pressed=move || sound.get().to_string() on:click=flip_sound>
+                {move || if sound.get() { "🔊 Sound on" } else { "🔇 Sound off" }}
+            </button>
+            <button type="button" class="quiet" data-testid="music" aria-pressed=move || music.get().to_string() on:click=flip_music>
+                {move || if music.get() { "♪ Music on" } else { "♪ Music off" }}
+            </button>
+        </div>
+    }
+}
+
+/// The first page: your name, and the hero who goes by it.
+#[component]
+fn HeroForm(done: Callback<()>) -> impl IntoView {
     let name = RwSignal::new(store::name());
     let (c0, f0) = store::pick();
     let class = RwSignal::new(c0);
     let female = RwSignal::new(f0);
-    let listing = RwSignal::new(None::<Listing>);
-    let unreachable = RwSignal::new(false);
-    let refused = RwSignal::new(collab::take_notice());
+    let blank = move || name.with(|n| n.trim().is_empty());
     let saved = move || {
         let n = name.get();
         (!n.trim().is_empty()).then(|| store::hero(&n)).flatten()
     };
+    view! {
+        <main class="app home">
+            <form class="lobby" data-testid="name-panel" on:submit=move |e| {
+                e.prevent_default();
+                if !blank() {
+                    store::set_name(name.get_untracked().trim());
+                    store::set_pick(class.get_untracked(), female.get_untracked());
+                    done.run(());
+                }
+            }>
+                <p class="eyebrow">"Light & Explore · Multiplayer"</p>
+                <h1 class="ask">"What's your name?"</h1>
+                <Pitch/>
+                <label class="row">
+                    <span class="label">"Name"</span>
+                    <input
+                        data-testid="name"
+                        maxlength="24"
+                        required
+                        autofocus
+                        prop:value=move || name.get()
+                        on:input=move |e| name.set(event_target_value(&e))
+                    />
+                </label>
+                {move || match saved() {
+                    Some(s) => view! {
+                        <p class="saved" data-testid="saved-hero">
+                            {format!(
+                                "Welcome back: level {} {}, {} gold, last at town {}, gates open to town {} in any room.",
+                                s.level, s.class.name(), s.pack.gold, s.town + 1, s.furthest.max(s.town) + 1,
+                            )}
+                            <button type="button" class="small" on:click=move |_| {
+                                store::forget_hero(&name.get_untracked());
+                                name.set(name.get_untracked());
+                            }>"Start over"</button>
+                        </p>
+                    }.into_any(),
+                    None => view! {
+                        <div>
+                            <h2>"Class"</h2>
+                            <div class="classes">
+                                {Class::ALL.into_iter().map(|c| view! {
+                                    <button
+                                        type="button"
+                                        class="class-card"
+                                        class:on=move || class.get() == c
+                                        data-testid=format!("class-{}", c.name().to_lowercase())
+                                        on:click=move |_| class.set(c)
+                                    >
+                                        <span class="crest" style=crest_style(c)>{icon(icons::class(c))}</span>
+                                        <b>{c.name()}</b>
+                                        <span class="blurb">{class_blurb(c)}</span>
+                                    </button>
+                                }).collect_view()}
+                            </div>
+                            <div class="row">
+                                <span class="label">"Body"</span>
+                                <button type="button" class:on=move || !female.get() on:click=move |_| female.set(false)>"Man"</button>
+                                <button type="button" class:on=move || female.get() on:click=move |_| female.set(true)>"Woman"</button>
+                            </div>
+                        </div>
+                    }.into_any(),
+                }}
+                <button class="start wide" data-testid="continue" disabled=blank>"Continue"</button>
+                <HomeAudio/>
+            </form>
+        </main>
+    }
+}
+
+/// The home page: start a game, or join one with a seat free. Browsing opens
+/// no game socket and takes no seat.
+#[component]
+fn Home(naming: RwSignal<bool>, entered: RwSignal<Option<String>>) -> impl IntoView {
+    let listing = RwSignal::new(None::<Listing>);
+    let answered = RwSignal::new(false);
+    let notice = RwSignal::new(collab::take_notice());
+    let asking = StoredValue::new(false);
     let refresh = move || {
+        if asking.get_value() {
+            return;
+        }
+        asking.set_value(true);
         spawn_local(async move {
             let got = fetch_listing().await;
-            unreachable.set(got.is_none());
-            if got.is_some() {
-                listing.set(got);
+            // The player may have entered a room, and dropped this page,
+            // while the list was on its way.
+            if asking.try_set_value(false).is_some() {
+                return;
             }
+            answered.set(true);
+            listing.set(got);
         });
     };
     refresh();
     if let Ok(poll) = set_interval_with_handle(refresh, LIST_EVERY) {
         on_cleanup(move || poll.clear());
     }
-    let ready = move || !name.get().trim().is_empty();
     let enter = move |room: String| {
-        let n = name.get_untracked().trim().to_owned();
-        if n.is_empty() {
-            refused.set(Some("Pick a name first.".into()));
-            return;
-        }
-        store::set_name(&n);
-        store::set_pick(class.get_untracked(), female.get_untracked());
-        go_to(&room);
-    };
-    let create = move || {
-        let room = rooms::random_room((js_sys::Math::random() * 10_000.0) as u32);
-        match listing.get_untracked().and_then(|l| rooms::create_blocked(&l, &room)) {
-            Some(why) => refused.set(Some(why)),
-            None => enter(room),
+        if push_room(&room) {
+            entered.set(Some(room));
+        } else {
+            notice.set(Some("Could not open the room. Please try again.".into()));
         }
     };
-    let choosing_room = RwSignal::new(false);
-    let editing = RwSignal::new(store::name().trim().is_empty());
-    let pending_room = pending.clone();
-    let hero_class = move || saved().map_or_else(|| class.get(), |s| s.class);
-
+    let start = move |_| {
+        if let Some(l) = listing.get_untracked() {
+            enter(rooms::new_room(&l, (js_sys::Math::random() * 10_000.0) as u32));
+        }
+    };
+    // A memo, so a poll that changes nothing leaves the buttons alone.
+    let choices = Memo::new(move |_| listing.with(|l| l.as_ref().map(rooms::Choices::new)));
+    let actions = move || {
+        let Some(c) = choices.get() else {
+            let status = if answered.get() { "Cannot reach the server. Retrying…" } else { "Finding rooms…" };
+            return view! { <p class="availability" data-testid="room-count">{status}</p> }.into_any();
+        };
+        if c.busy() {
+            return view! { <p class="availability" data-testid="room-count">"Every room is busy. Check back in a moment."</p> }.into_any();
+        }
+        view! {
+            <div class="choices" data-testid="rooms">
+                {c.start.then(|| view! {
+                    <button class="start" data-testid="create" on:click=start>{c.start_label()}</button>
+                })}
+                {c.open.into_iter().map(|room| {
+                    let label = format!("Join {}", rooms::title(&room));
+                    view! {
+                        <button class="join" data-testid=format!("room-{room}") on:click=move |_| enter(room.clone())>{label}</button>
+                    }
+                }).collect_view()}
+            </div>
+        }
+        .into_any()
+    };
+    let name = store::name();
+    let hero = match store::hero(&name) {
+        Some(s) => format!("level {} {}", s.level, s.class.name()),
+        None => format!("new {}", store::pick().0.name()),
+    };
     view! {
         <main class="app home">
             <section class="lobby" data-testid="home">
-                <Show when=move || !choosing_room.get()>
-                    <h1>"Light & Explore"</h1>
-                    <p class="note">"An endless road of towns. Gather a party, beat the guardians, forge your blade."</p>
-                    <Show when=move || !editing.get()>
-                        <div class="you" data-testid="you">
-                            <span class="crest small" style=move || crest_style(hero_class())>
-                                {move || icon(icons::class(hero_class()))}
-                            </span>
-                            <b>{move || name.get().trim().to_owned()}</b>
-                            <span class="note">{move || match saved() {
-                                Some(s) => format!("level {} {}, {} gold, gates open to town {}", s.level, s.class.name(), s.pack.gold, s.furthest.max(s.town) + 1),
-                                None => format!("new {}", class.get().name()),
-                            }}</span>
-                            <button class="small" data-testid="change" on:click=move |_| editing.set(true)>"Change"</button>
-                        </div>
-                    </Show>
-                    <Show when=move || editing.get()>
-                        <label class="row">
-                            <span class="label">"Your name"</span>
-                            <input
-                                data-testid="name"
-                                maxlength="24"
-                                prop:value=move || name.get()
-                                on:input=move |e| name.set(event_target_value(&e))
-                            />
-                        </label>
-                        {move || match saved() {
-                            Some(s) => view! {
-                                <p class="saved" data-testid="saved-hero">
-                                    {format!(
-                                        "Welcome back: level {} {}, {} gold, last at town {}, gates open to town {} in any room.",
-                                        s.level, s.class.name(), s.pack.gold, s.town + 1, s.furthest.max(s.town) + 1,
-                                    )}
-                                    <button class="small" on:click=move |_| {
-                                        store::forget_hero(&name.get_untracked());
-                                        name.set(name.get_untracked());
-                                    }>"Start over"</button>
-                                </p>
-                            }.into_any(),
-                            None => view! {
-                                <div>
-                                    <h2>"Class"</h2>
-                                    <div class="classes">
-                                        {Class::ALL.into_iter().map(|c| view! {
-                                            <button
-                                                class="class-card"
-                                                class:on=move || class.get() == c
-                                                data-testid=format!("class-{}", c.name().to_lowercase())
-                                                on:click=move |_| class.set(c)
-                                            >
-                                                <span class="crest" style=crest_style(c)>{icon(icons::class(c))}</span>
-                                                <b>{c.name()}</b>
-                                                <span class="blurb">{class_blurb(c)}</span>
-                                            </button>
-                                        }).collect_view()}
-                                    </div>
-                                    <div class="row">
-                                        <span class="label">"Body"</span>
-                                        <button class:on=move || !female.get() on:click=move |_| female.set(false)>"Man"</button>
-                                        <button class:on=move || female.get() on:click=move |_| female.set(true)>"Woman"</button>
-                                    </div>
-                                </div>
-                            }.into_any(),
-                        }}
-                    </Show>
-                    <div class="row">
-                        {pending_room.clone().map(|room| {
-                            let r = room.clone();
-                            view! {
-                                <button class="start" data-testid="enter" disabled=move || !ready()
-                                    on:click=move |_| enter(r.clone())>
-                                    {format!("Enter #{room}")}
-                                </button>
-                            }
-                        })}
-                        <button class="start" data-testid="to-rooms" disabled=move || !ready()
-                            on:click=move |_| {
-                                refused.set(None);
-                                choosing_room.set(true);
-                            }>
-                            {if pending_room.is_some() { "Other rooms" } else { "Choose a room" }}
-                        </button>
-                    </div>
-                </Show>
-                <Show when=move || choosing_room.get()>
-                    <p class="eyebrow">"Light & Explore"</p>
-                    <h1 class="choose">"Choose a room"</h1>
-                    <p class="availability" data-testid="room-count">{move || match listing.get() {
-                        None if unreachable.get() => "Can't reach the server. Retrying…".to_owned(),
-                        None => "Finding rooms…".to_owned(),
-                        Some(l) => rooms::availability(&l),
-                    }}</p>
-                    <div class="rooms" data-testid="rooms">
-                        <button class="room-tile create" aria-label="New room" data-testid="create"
-                            disabled=move || listing.get().is_none_or(|l| l.full)
-                            on:click=move |_| create()>
-                            <span aria-hidden="true">"+"</span>"New room"
-                        </button>
-                        {move || listing.get().map(|l| l.rooms.into_iter().map(|r| {
-                            let room = r.name.clone();
-                            view! {
-                                <button class="room-tile" data-testid=format!("room-{}", r.name)
-                                    on:click=move |_| enter(room.clone())>
-                                    <small>{rooms::stage(&r)}</small>
-                                    <strong>{format!("#{}", r.name)}</strong>
-                                    <span>{rooms::players(&r)}</span>
-                                    <span class="host">{r.summary.host.clone().map(|h| format!("Host · {h}"))}</span>
-                                </button>
-                            }
-                        }).collect_view())}
-                    </div>
-                    <div class="room-footer">
-                        <span class="note" data-testid="playing-as">{move || format!("Playing as {}", name.get().trim())}</span>
-                        <button class="small" data-testid="back" on:click=move |_| choosing_room.set(false)>"Back"</button>
-                    </div>
-                </Show>
-                <p class="refused" data-testid="home-refused">{move || refused.get()}</p>
+                <h1>"Light & Explore"</h1>
+                <Pitch/>
+                <p class="refused" role="status" data-testid="home-refused">{move || notice.get()}</p>
+                {actions}
+                <div class="home-foot">
+                    <button class="quiet name-chip" data-testid="change-name" title="Change your name or hero" on:click=move |_| naming.set(true)>
+                        {format!("Playing as {} · {hero}", name.trim())}
+                    </button>
+                </div>
+                <HomeAudio/>
             </section>
         </main>
     }
@@ -466,7 +509,8 @@ fn RoomView(room: String) -> impl IntoView {
         }
     };
 
-    let room_label = room.clone();
+    let title = rooms::title(&room);
+    let footer = title.clone();
     view! {
         <main class="app">
             <canvas
@@ -486,7 +530,7 @@ fn RoomView(room: String) -> impl IntoView {
             {move || match ui.screen.get() {
                 Screen::Connecting => view! {
                     <section class="center" data-testid="connecting">
-                        {format!("Connecting to #{room_label}…")}
+                        {format!("Connecting to {title}…")}
                     </section>
                 }.into_any(),
                 Screen::Game => view! { <Hud sv ui/> }.into_any(),
@@ -496,7 +540,7 @@ fn RoomView(room: String) -> impl IntoView {
             </ul>
             <footer class="status" data-testid="gpu-status">
                 <div class="perf" data-testid="perf">{move || ui.perf.get()}</div>
-                {move || format!("#{room} · GPU {}", ui.gpu.get())}
+                {move || format!("{footer} · GPU {}", ui.gpu.get())}
             </footer>
         </main>
     }
@@ -1075,11 +1119,58 @@ fn Players(sv: Sv, ui: Ui) -> impl IntoView {
     }
 }
 
+/// Copies the room's link, for sending to friends.
+#[component]
+fn Invite() -> impl IntoView {
+    let link = web_sys::window().and_then(|w| w.location().href().ok()).unwrap_or_default();
+    let share = link.clone();
+    let copied = RwSignal::new(None);
+    view! {
+        <div class="row invite" data-testid="invite">
+            <button data-testid="copy-invite" on:click=move |_| copy_link(&link, copied)>
+                {move || match copied.get() {
+                    None => "Copy invite link",
+                    Some(true) => "Link copied! Send it to friends",
+                    Some(false) => "Copy the address bar to invite friends",
+                }}
+            </button>
+            <span class="note share">{share}</span>
+        </div>
+    }
+}
+
+/// Puts the room's link on the clipboard and says whether it worked, for
+/// two seconds. Pages served over plain http on a LAN have no clipboard,
+/// so the button sends friends to the address bar instead of claiming a copy.
+fn copy_link(link: &str, copied: RwSignal<Option<bool>>) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let navigator = window.navigator();
+    let has_clipboard = js_sys::Reflect::get(&navigator, &"clipboard".into()).is_ok_and(|c| !c.is_undefined());
+    if !has_clipboard {
+        copied.set(Some(false));
+        return;
+    }
+    let written = navigator.clipboard().write_text(link);
+    spawn_local(async move {
+        let ok = JsFuture::from(written).await.is_ok();
+        copied.try_set(Some(ok));
+        set_timeout(
+            move || {
+                copied.try_set(None);
+            },
+            Duration::from_secs(2),
+        );
+    });
+}
+
 #[component]
 fn PartyPanel(sv: Sv, ui: Ui) -> impl IntoView {
     let act = move |a: Action| sv.with_value(|sh| sh.borrow().act(a));
     view! {
         <Pane ui title="Party".into()>
+            <Invite/>
             {move || ui.hud.get().map(|h| {
                 let lead_is_me = h.party.first().is_some_and(|m| m.you);
                 view! {
@@ -1392,9 +1483,10 @@ fn Options(sv: Sv, ui: Ui) -> impl IntoView {
                     testid="music-switch" on=ui.music.into()
                     set=move |on| sv.with_value(|sh| sh.borrow_mut().set_music(on))/>
             </div>
+            <Invite/>
             <div class="row options-foot">
                 <button class="yes" data-testid="resume" on:click=move |_| ui.panel.set(Panel::None)>"Back to the road"</button>
-                <button data-testid="leave" title="Your hero keeps what it saved at its last town" on:click=move |_| sv.with_value(play::leave_room)>"Leave the room"</button>
+                <button data-testid="leave" title="Your hero keeps what it saved at its last town" on:click=move |_| sv.with_value(play::leave_room)>"Leave room"</button>
             </div>
         </Pane>
     }

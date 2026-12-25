@@ -9,6 +9,9 @@ use lightaudio::web::Mixer;
 
 const HEARD: usize = 32;
 
+/// Names the sound and music switches' keys in `localStorage`.
+pub const APP: &str = "lightandexplore";
+
 #[derive(Debug)]
 pub struct Audio {
     mixer: Mixer,
@@ -19,7 +22,7 @@ pub struct Audio {
 impl Audio {
     pub fn new() -> Audio {
         Audio {
-            mixer: Mixer::new("lightandexplore"),
+            mixer: Mixer::new(APP),
             mood: None,
             heard: VecDeque::with_capacity(HEARD),
         }

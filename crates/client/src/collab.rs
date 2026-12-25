@@ -8,6 +8,7 @@
 //! that storage, so when the room says another socket took the player over,
 //! this tab drops the id and rejoins as someone new instead of taking it back.
 
+use game::rooms::{TurnedAway, turned_away};
 use game::{ActorId, Frame, NewHero, Replica, WireError};
 pub use lightrooms::client::{Socket, go_home, rooms_url, url};
 use lightrooms::client::{Link, Resume};
@@ -30,8 +31,8 @@ pub fn take_notice() -> Option<String> {
 pub enum Got {
     /// A Welcome built a new replica.
     Welcome,
-    /// The server runs its limit of rooms and would not start this one.
-    Full,
+    /// The room or the server has no space, so this session is over.
+    TurnedAway(TurnedAway),
     Frame,
 }
 
@@ -83,11 +84,11 @@ impl Session {
 
     pub fn receive(&mut self, bytes: &[u8], now_ms: f64) -> Result<Got, WireError> {
         match &mut self.replica {
-            None if game::rooms::is_full(bytes) => {
-                self.leaving = true;
-                Ok(Got::Full)
-            }
             None => {
+                if let Some(why) = turned_away(bytes) {
+                    self.leaving = true;
+                    return Ok(Got::TurnedAway(why));
+                }
                 let r = Replica::new(bytes)?;
                 self.resume = Some(r.you());
                 Resume::new(APP, &self.room).save(r.you().0);

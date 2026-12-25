@@ -377,6 +377,8 @@ fn a_ninth_player_is_turned_away() {
     }
     let step = room.join(ConnId(99), &hello("Late", Class::Fighter)).expect("answers");
     assert!(step.close.contains(&ConnId(99)));
+    let first = step.send.iter().find(|(to, _)| *to == To::One(ConnId(99))).map(|(_, f)| f.as_bytes());
+    assert_eq!(first.and_then(crate::rooms::turned_away), Some(crate::rooms::TurnedAway::RoomFull));
 }
 
 /// The prop of a kind `want` takes nearest the origin, by chunk rings.
