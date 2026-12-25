@@ -268,6 +268,14 @@ fn HeroForm(done: Callback<()>) -> impl IntoView {
     let class = RwSignal::new(c0);
     let female = RwSignal::new(f0);
     let blank = move || name.with(|n| n.trim().is_empty());
+    // `autofocus` works only as the document loads, not on coming here from
+    // the home page.
+    let name_box = NodeRef::<html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(el) = name_box.get() {
+            let _ = el.focus();
+        }
+    });
     let saved = move || {
         let n = name.get();
         (!n.trim().is_empty()).then(|| store::hero(&n)).flatten()
@@ -291,7 +299,7 @@ fn HeroForm(done: Callback<()>) -> impl IntoView {
                         data-testid="name"
                         maxlength="24"
                         required
-                        autofocus
+                        node_ref=name_box
                         prop:value=move || name.get()
                         on:input=move |e| name.set(event_target_value(&e))
                     />
@@ -414,7 +422,7 @@ fn Home(naming: RwSignal<bool>, entered: RwSignal<Option<String>>) -> impl IntoV
     };
     view! {
         <main class="app home">
-            <section class="lobby" data-testid="home">
+            <section class="lobby front" data-testid="home">
                 <h1>"Light & Explore"</h1>
                 <Pitch/>
                 <p class="refused" role="status" data-testid="home-refused">{move || notice.get()}</p>

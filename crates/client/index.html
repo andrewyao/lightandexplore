@@ -85,10 +85,13 @@
       .start { margin-top: 14px; padding: 10px 26px; font-family: var(--serif); font-size: 17px; background: linear-gradient(#c79a55, #8d6a35); border-color: var(--bronze-hi); color: #1c1407; }
       .lobby .eyebrow { margin: 0 0 4px; color: var(--bronze-hi); text-transform: uppercase; font-size: 11px; font-weight: 700; letter-spacing: 0.16em; }
       .eyebrow::before { content: "✦"; margin-right: 8px; }
+      .front { text-align: center; }
       .lobby h1.ask { font-size: clamp(30px, 5vw, 40px); color: var(--paper); }
       .availability { margin: 18px 0; color: var(--muted); }
       .choices { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
       .choices button { flex: 1 1 180px; min-width: 0; margin: 0; padding: 12px 18px; font-family: var(--serif); font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .choices .start { flex-basis: 100%; }
+      .choices .start:only-child { padding-block: 20px; font-size: 26px; }
       .choices .join { border-color: var(--bronze); color: var(--bronze-hi); }
       .start.wide { display: block; width: 100%; }
       .home-foot { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: center; margin-top: 12px; }
