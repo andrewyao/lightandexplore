@@ -5,6 +5,7 @@ pub mod draw;
 pub mod gait;
 pub mod icons;
 pub mod input;
+pub mod loading;
 pub mod music;
 pub mod packs;
 pub mod probe;

@@ -12,6 +12,7 @@ use std::time::Duration;
 use client::draw::{self, Painter};
 use client::gait::Gaits;
 use client::input::{Controls, Ticker};
+use client::loading::Loading;
 use client::music::{Intensity, Mood};
 use client::packs::{self, Order, Packs};
 use client::sound;
@@ -162,7 +163,7 @@ pub struct FloatView {
 #[derive(Copy, Clone, Debug)]
 pub struct Ui {
     pub screen: RwSignal<Screen>,
-    pub gpu: RwSignal<String>,
+    pub loading: RwSignal<Loading>,
     pub hud: RwSignal<Option<Hud>>,
     pub sheet: RwSignal<Option<Sheet>>,
     pub toasts: RwSignal<Vec<Toast>>,
@@ -192,7 +193,7 @@ impl Ui {
     pub fn new() -> Ui {
         Ui {
             screen: RwSignal::new(Screen::Connecting),
-            gpu: RwSignal::new("starting GPU".into()),
+            loading: RwSignal::new(Loading::Files(0)),
             hud: RwSignal::new(None),
             sheet: RwSignal::new(None),
             toasts: RwSignal::new(Vec::new()),
@@ -229,7 +230,7 @@ pub struct Play {
     /// Turn the controls to face your hero once it appears.
     align: bool,
     pub gpu: Option<lightrender::Gpu>,
-    pub gpu_status: String,
+    pub loading: Loading,
     pub canvas: Option<HtmlCanvasElement>,
     size: [u32; 2],
     toasts: Vec<Toast>,
@@ -294,7 +295,7 @@ impl Play {
             painter: Painter::default(),
             align: true,
             gpu: None,
-            gpu_status: "starting".into(),
+            loading: Loading::Files(0),
             canvas: None,
             size: [0, 0],
             toasts: Vec::new(),
@@ -745,12 +746,15 @@ pub fn sync(sh: &Shared) {
         }
     }
     let toasts = p.toasts.clone();
-    let gpu = p.gpu_status.clone();
+    if matches!(p.loading, Loading::Files(_)) {
+        p.loading = crate::download::progress();
+    }
+    let loading = p.loading.clone();
     let Some(view) = p.session.replica().map(|r| r.view(now)) else {
         drop(guard);
         set(ui.screen, Screen::Connecting);
         set(ui.toasts, toasts);
-        set(ui.gpu, gpu);
+        set(ui.loading, loading);
         return;
     };
     let (floats, alive) = Play::floater_pass(&p.floaters, &view, p.camera, &p.canvas, p.size, now);
@@ -773,7 +777,7 @@ pub fn sync(sh: &Shared) {
     drop(guard);
     set(ui.screen, Screen::Game);
     set(ui.toasts, toasts);
-    set(ui.gpu, gpu);
+    set(ui.loading, loading);
     set(ui.floaters, floats);
     if let Some((h, sheet, map, prompt, lesson)) = refresh {
         set(ui.hud, h);
