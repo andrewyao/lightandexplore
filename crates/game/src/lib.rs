@@ -43,7 +43,7 @@ pub mod stats;
 mod wire;
 pub mod world;
 
-pub use authority::{GIVE_REACH, MAX_PARTY, MAX_PLAYERS, RUSH_ARRIVE, Room, Step, To, VIEW, recruit_fee};
+pub use authority::{FIRST_PLAYER, GIVE_REACH, MAX_PARTY, MAX_PLAYERS, RUSH_ARRIVE, Room, Step, To, VIEW, recruit_fee};
 pub use geom::{Aabb2, Footprint, Vec2, Vec3};
 pub use model::{
     ActorId, ActorState, Body, ConnId, Event, FlightView, Input, Look, LootKind, LootView, Member, PartyView, Request, Sheet, TICK_HZ, Tick, Vitals, flag,

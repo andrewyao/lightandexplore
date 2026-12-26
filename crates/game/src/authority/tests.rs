@@ -2614,3 +2614,133 @@ fn fire_falls_on_a_lava_cave_and_ice_on_an_ice_cave_but_not_in_town_or_elsewhere
     assert!(!route.legs[1].cave());
     assert_eq!(under_the_sky(&mut room, a, route.path[2]).0, vec![], "the first leg is clear");
 }
+
+/// A tab as its browser remembers it: its name, its saved hero, and the id
+/// the last room gave it.
+#[derive(Clone)]
+struct Tab {
+    name: String,
+    save: CharacterSave,
+    id: Option<ActorId>,
+}
+
+impl Tab {
+    /// Heroes told apart by class and purse.
+    fn new(i: usize) -> Tab {
+        let mut save = CharacterSave::new(Class::ALL[i % Class::ALL.len()], false);
+        save.pack.gold = 100 + i as u32;
+        Tab {
+            name: format!("P{i}"),
+            save,
+            id: None,
+        }
+    }
+
+    fn enter(&self, room: &mut Room, conn: u64) -> ActorId {
+        let hello = wire::encode(&ClientMsg::Hello {
+            name: self.name.clone(),
+            hero: NewHero {
+                class: self.save.class,
+                female: false,
+            },
+            save: Some(self.save.clone()),
+            world: Some(WorldSave { seed: 77, reached: 0 }),
+            resume: self.id,
+        });
+        welcomed(&room.join(ConnId(conn), &hello).expect("joins"), ConnId(conn))
+    }
+}
+
+/// Brings all but the last `new` of `tabs` into a room, restarts it, and has
+/// every tab join in `order`. Then every tab must be the only one in its seat, with its own hero.
+fn return_after_a_restart(tabs: &[Tab], new: usize, order: &[usize]) {
+    let mut before = Room::new(1);
+    let mut tabs = tabs.to_vec();
+    let old = tabs.len() - new;
+    for (i, t) in tabs[..old].iter_mut().enumerate() {
+        t.id = Some(t.enter(&mut before, i as u64));
+    }
+    let mut room = Room::new(2);
+    let mut seats = BTreeMap::new();
+    for &i in order {
+        seats.insert(tabs[i].enter(&mut room, i as u64), i);
+    }
+    assert_eq!(seats.len(), tabs.len(), "two tabs share a seat after returning as {order:?}");
+    for (id, i) in seats {
+        let hero = room.save_of(id).expect("a hero");
+        assert_eq!((hero.class, hero.pack.gold), (tabs[i].save.class, tabs[i].save.pack.gold), "P{i} got another hero after returning as {order:?}");
+        assert_eq!(room.humans[&id].conn, Some(ConnId(i as u64)), "P{i} was put out after returning as {order:?}");
+    }
+}
+
+fn orders(n: usize) -> Vec<Vec<usize>> {
+    let mut all = vec![Vec::new()];
+    for i in 0..n {
+        all = all
+            .iter()
+            .flat_map(|o| {
+                (0..=o.len()).map(move |at| {
+                    let mut o = o.clone();
+                    o.insert(at, i);
+                    o
+                })
+            })
+            .collect();
+    }
+    all
+}
+
+#[test]
+fn players_keep_their_own_heroes_when_a_restarted_room_takes_them_back() {
+    for n in [2, 3] {
+        let tabs: Vec<Tab> = (0..n).map(Tab::new).collect();
+        for order in orders(n) {
+            return_after_a_restart(&tabs, 0, &order);
+        }
+    }
+    // Eight return in 40,320 orders. These put every one of them in every
+    // place, next to every other.
+    let tabs: Vec<Tab> = (0..MAX_PLAYERS).map(Tab::new).collect();
+    for step in [1, 3, 5, 7] {
+        for first in 0..MAX_PLAYERS {
+            let order: Vec<usize> = (0..MAX_PLAYERS).map(|i| (first + i * step) % MAX_PLAYERS).collect();
+            return_after_a_restart(&tabs, 0, &order);
+        }
+    }
+}
+
+#[test]
+fn a_second_tab_and_a_newcomer_join_a_restarted_room_as_themselves() {
+    let tabs = [Tab::new(0), Tab::new(0), Tab::new(1)];
+    for order in orders(3) {
+        return_after_a_restart(&tabs, 0, &order);
+        return_after_a_restart(&tabs, 1, &order);
+    }
+}
+
+#[test]
+fn an_id_from_before_players_ids_were_random_is_nobodys() {
+    let mut room = Room::new(3);
+    let ann = join(&mut room, 1, "Ann", Class::Fighter);
+    ticks(&mut room, 20);
+    for old in 1..100 {
+        let tab = Tab {
+            id: Some(ActorId(old)),
+            ..Tab::new(1)
+        };
+        let id = tab.enter(&mut room, 2);
+        assert!(id != ann && id.0 >= FIRST_PLAYER);
+        room.frame(ConnId(2), &wire::encode(&ClientMsg::Leave)).expect("leaves");
+    }
+}
+
+#[test]
+fn a_tab_that_changed_its_name_does_not_take_its_old_hero_along() {
+    let mut room = Room::new(4);
+    let mut tab = Tab::new(0);
+    let ann = tab.enter(&mut room, 1);
+    room.leave(ConnId(1));
+    tab.id = Some(ann);
+    tab.name = "Ben".into();
+    assert_ne!(tab.enter(&mut room, 2), ann);
+}

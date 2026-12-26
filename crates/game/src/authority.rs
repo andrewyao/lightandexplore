@@ -59,6 +59,11 @@ const REGROW_TICKS: u32 = 3 * 60 * TICK_HZ;
 const LOOT_TICKS: u32 = 3 * 60 * TICK_HZ;
 const SAVE_EVERY: u32 = 2 * TICK_HZ;
 
+/// Players' ids are random and start here; bots and beasts count up from one
+/// and never reach it. So an id from a room that has since restarted belongs
+/// to nobody in the new one, and its player joins afresh with its own hero.
+pub const FIRST_PLAYER: u32 = 1 << 31;
+
 /// Where frames go.
 pub use lightrooms::To;
 
@@ -144,6 +149,9 @@ pub(crate) struct Loot {
 #[derive(Debug)]
 pub struct Room {
     pub(crate) rng: Rng,
+    /// Draws players' ids, apart from `rng` so the world does not depend on
+    /// who joins.
+    ids: Rng,
     pub(crate) now: u32,
     next_id: u32,
     pub(crate) map: Option<Map>,
@@ -180,6 +188,7 @@ impl Room {
     pub fn new(seed: u64) -> Room {
         Room {
             rng: Rng::new(seed),
+            ids: Rng::new(!seed),
             now: 0,
             next_id: 1,
             map: None,
@@ -225,6 +234,15 @@ impl Room {
         id
     }
 
+    fn player_id(&mut self) -> ActorId {
+        loop {
+            let id = ActorId(self.ids.next_u64() as u32 | FIRST_PLAYER);
+            if !self.humans.contains_key(&id) {
+                return id;
+            }
+        }
+    }
+
     pub(crate) fn map(&self) -> &Map {
         self.map.as_ref().expect("a room with actors has a map")
     }
@@ -247,6 +265,7 @@ impl Room {
         let mut step = Step::default();
         if let Some(id) = resume
             && let Some(h) = self.humans.get_mut(&id)
+            && h.name == name
         {
             if let Some(old) = h.conn.replace(conn) {
                 self.conns.remove(&old);
@@ -254,7 +273,6 @@ impl Room {
                 step.close.push(old);
             }
             h.grace_until = None;
-            h.name = name;
             h.known.clear();
             h.sheet = None;
             h.party = None;
@@ -366,7 +384,7 @@ impl Room {
 
     /// Makes a hero from `save` in town `town`, and returns its id.
     fn spawn_hero(&mut self, save: &CharacterSave, town: u16, human: bool, owner: Option<ActorId>, home: Option<(ChunkKey, u8)>) -> ActorId {
-        let id = self.fresh_id();
+        let id = if human { self.player_id() } else { self.fresh_id() };
         let center = self
             .map
             .as_ref()

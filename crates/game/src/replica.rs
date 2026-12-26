@@ -86,6 +86,8 @@ impl ViewState<'_> {
 #[derive(Debug)]
 pub struct Replica {
     you: ActorId,
+    /// The room's newest tick heard of.
+    tick: Tick,
     host: Option<ActorId>,
     map: Map,
     towns: Vec<Vec2>,
@@ -131,13 +133,14 @@ impl Replica {
 
     /// Builds a replica from the room's first frame, which is `Welcome`.
     pub fn new(welcome: &[u8]) -> Result<Replica, WireError> {
-        let ServerMsg::Welcome { you, host, seed, .. } = wire::decode_server(welcome)? else {
+        let ServerMsg::Welcome { you, host, seed, tick } = wire::decode_server(welcome)? else {
             return Err(WireError::Unexpected);
         };
         let map = Map::new(seed);
         let towns = map.route.towns.clone();
         Ok(Replica {
             you,
+            tick,
             host,
             map,
             towns,
@@ -163,6 +166,11 @@ impl Replica {
 
     pub fn you(&self) -> ActorId {
         self.you
+    }
+
+    /// The room's newest tick heard of. It counts from the room's start.
+    pub fn tick(&self) -> Tick {
+        self.tick
     }
 
     /// A newer socket took this player over.
@@ -209,6 +217,7 @@ impl Replica {
                 events,
                 vitals,
             } => {
+                self.tick = tick;
                 self.observe_clock(tick, now_ms);
                 self.vitals = vitals;
                 for e in events {
