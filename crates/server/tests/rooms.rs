@@ -15,6 +15,7 @@ use game::{Action, ActorId, Frame, MAX_PLAYERS, NewHero, Replica};
 use server::{Config, Server};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Mutex;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
@@ -22,6 +23,10 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const SOON: Duration = Duration::from_secs(5);
+
+/// Held by the tests that run many rooms, so they do not slow each other
+/// until a socket is dropped.
+static MANY_ROOMS: Mutex<()> = Mutex::const_new(());
 
 async fn start() -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -119,6 +124,7 @@ async fn a_full_room_turns_the_next_player_away_but_the_server_still_has_rooms()
 
 #[tokio::test]
 async fn past_the_limit_a_new_room_is_refused_but_a_running_one_takes_joins() {
+    let _alone = MANY_ROOMS.lock().await;
     let server = start().await;
     let addr = server.addr();
     let mut held = Vec::new();
@@ -231,6 +237,7 @@ async fn return_to_a_reopened_room(addr: SocketAddr, away: usize) {
 
 #[tokio::test]
 async fn players_keep_their_own_heroes_in_a_room_that_closed_and_was_opened_again_by_a_friend() {
+    let _alone = MANY_ROOMS.lock().await;
     let server = start().await;
     let addr = server.addr();
     tokio::join!(
