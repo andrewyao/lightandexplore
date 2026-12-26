@@ -184,7 +184,7 @@ impl Layers {
         }
         let mut texels = resample(&decode_png(embedded(doc, image)?)?, LAYER);
         if opaque {
-            for t in texels.pixels.chunks_exact_mut(4) {
+            for t in texels.pixels.as_chunks_mut::<4>().0 {
                 t[3] = 255;
             }
         } else {
@@ -274,7 +274,9 @@ fn simplified(model: &Model, budget: usize) -> Model {
     for layer in layers {
         let part: Vec<u16> = model
             .indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .filter(|t| model.vertices[usize::from(t[0])].layer == layer)
             .flatten()
             .copied()
@@ -308,7 +310,7 @@ fn simplified_part(model: &Model, indices: &[u16], budget: usize) -> Model {
         vertices: Vec::new(),
         indices: Vec::with_capacity(kept.len()),
     };
-    for tri in kept.chunks_exact(3) {
+    for tri in kept.as_chunks::<3>().0 {
         let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(positions[tri[k] as usize]));
         let face = (b - a).cross(c - a).normalize_or(Vec3::Y);
         for &w in tri {
@@ -375,9 +377,9 @@ fn decode_png(bytes: &[u8]) -> Result<Rgba> {
     let texels = (info.width * info.height) as usize;
     let pixels = match info.color_type {
         png::ColorType::Rgba => buf[..texels * 4].to_vec(),
-        png::ColorType::Rgb => buf[..texels * 3].chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        png::ColorType::Rgb => buf[..texels * 3].as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         png::ColorType::Grayscale => buf[..texels].iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf[..texels * 2].chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::GrayscaleAlpha => buf[..texels * 2].as_chunks::<2>().0.iter().flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
         other => return Err(format!("a {other:?} texture").into()),
     };
     Ok(Rgba {
@@ -438,7 +440,7 @@ fn resample(image: &Rgba, size: u32) -> Rgba {
 /// blends in a colour nobody painted.
 fn bleed(image: &mut Rgba) {
     let (w, h) = (image.width as i64, image.height as i64);
-    let mut known: Vec<bool> = image.pixels.chunks_exact(4).map(|t| t[3] > 8).collect();
+    let mut known: Vec<bool> = image.pixels.as_chunks::<4>().0.iter().map(|t| t[3] > 8).collect();
     if !known.contains(&true) {
         return;
     }

@@ -342,7 +342,7 @@ impl SetPiece {
                 return Err("a gate belongs to a town, not a piece".into());
             }
             let (x, y, z) = p.size;
-            let tall = p.tall.map_or((y, y), |t| t);
+            let tall = p.tall.unwrap_or((y, y));
             if ![x, y, z, tall.0, tall.1].iter().all(|v| v.is_finite() && *v > 0.0) || tall.0 > tall.1 {
                 return Err(format!("{:?} at {:?} has a bad size", p.make, p.at));
             }

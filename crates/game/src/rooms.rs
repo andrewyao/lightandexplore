@@ -1,5 +1,5 @@
 //! The room list types come from lightrooms; what is the game's own is
-//! the frame that says the server runs its limit of rooms.
+//! the frames that turn a socket away instead of welcoming it.
 
 pub use lightrooms::rooms::{Listed, Listing, MAX_ROOMS, Stage, Summary};
 
@@ -11,9 +11,23 @@ pub fn full() -> Frame {
     wire::frame(&ServerMsg::Full)
 }
 
-/// True for the frame `full()` builds.
-pub fn is_full(bytes: &[u8]) -> bool {
-    matches!(wire::decode::<ServerMsg>(bytes), Ok(ServerMsg::Full))
+/// Why a socket's first frame was not a welcome. Trying again would get the
+/// same answer, so the player goes home instead.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TurnedAway {
+    /// The server runs its limit of rooms and would not start this one.
+    ServerFull,
+    /// The room has all the players it takes.
+    RoomFull,
+}
+
+/// Reads a socket's first frame as a refusal, if it is one.
+pub fn turned_away(bytes: &[u8]) -> Option<TurnedAway> {
+    match wire::decode::<ServerMsg>(bytes) {
+        Ok(ServerMsg::Full) => Some(TurnedAway::ServerFull),
+        Ok(ServerMsg::Refused(_)) => Some(TurnedAway::RoomFull),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -21,9 +35,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_full_frame_is_recognised_and_nothing_else_is() {
-        assert!(is_full(full().as_bytes()));
-        assert!(!is_full(&wire::encode(&ServerMsg::Replaced)));
-        assert!(!is_full(&[]));
+    fn only_the_frames_that_refuse_a_join_turn_a_player_away() {
+        assert_eq!(turned_away(full().as_bytes()), Some(TurnedAway::ServerFull));
+        assert_eq!(turned_away(&wire::encode(&ServerMsg::Refused("full".into()))), Some(TurnedAway::RoomFull));
+        assert_eq!(turned_away(&wire::encode(&ServerMsg::Replaced)), None);
+        assert_eq!(turned_away(&[]), None);
     }
 }
