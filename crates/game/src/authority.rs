@@ -60,7 +60,7 @@ const LOOT_TICKS: u32 = 3 * 60 * TICK_HZ;
 const SAVE_EVERY: u32 = 2 * TICK_HZ;
 
 /// Players' ids are random and start here; bots and beasts count up from one
-/// and never reach it. So an id from a room that has since restarted belongs
+/// and never reach it. So an id from a room that has since started over belongs
 /// to nobody in the new one, and its player joins afresh with its own hero.
 pub const FIRST_PLAYER: u32 = 1 << 31;
 

@@ -7,8 +7,8 @@
 //! second tab of the same room joins as a new player. A duplicated tab copies
 //! that storage, so when the room says another socket took the player over,
 //! this tab drops the id and rejoins as someone new instead of taking it back.
-//! It does the same when a restarted room lets it into someone else's seat
-//! (`client::seat`), before it has read, or saved, any of their hero.
+//! It does the same when a room that started over lets it into someone else's
+//! seat (`client::seat`), before it has read, or saved, any of their hero.
 
 use client::seat::Seat;
 use game::rooms::{TurnedAway, turned_away};

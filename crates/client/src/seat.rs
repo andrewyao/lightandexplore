@@ -1,11 +1,13 @@
 //! Whose place in a room a tab may take back.
 //!
 //! After a dropped socket or a reload, the tab asks for the player it was by
-//! its id. That id is only good in the room that gave it out. A room that has
-//! restarted since starts over, and one from before `FIRST_PLAYER` counts ids
-//! up from one again, so the same id can be somebody else's: taking it would
-//! hand this tab their hero, and the next save would put that hero over its
-//! own. A `Seat` remembers enough of the room to tell the two apart.
+//! its id. That id is only good in the room that gave it out. A room starts
+//! over when its server restarts, and also when everyone has gone, it closes,
+//! and somebody opens its link again. Then, and in one from before
+//! `FIRST_PLAYER`, ids count up from one again, so the same id can be somebody
+//! else's: taking it would hand this tab their hero, and the next save would
+//! put that hero over its own. A `Seat` remembers enough of the room to tell
+//! the two apart.
 
 use game::{ActorId, FIRST_PLAYER, TICK_HZ, Tick};
 use serde::{Deserialize, Serialize};
@@ -110,7 +112,7 @@ mod tests {
     }
 
     #[test]
-    fn a_seat_in_a_restarted_room_is_never_ours() {
+    fn a_seat_in_a_room_that_started_over_is_never_ours() {
         for heard in [101, 110, 200, 400, 5_000, 100_000] {
             let s = seated(heard);
             for down in [0, 1, 20, 200, 10_000] {
