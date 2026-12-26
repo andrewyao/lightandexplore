@@ -14,6 +14,12 @@ wasm:
 web:
     cd crates/client && trunk build
 
+# The HUD on phones and tablets, tapped in a headless Chrome. Needs Node 22
+# and Chrome (CHROME names another one); screenshots go to the folder given.
+hud shots="": web
+    cargo build -p server
+    node scripts/check-hud.mjs {{shots}}
+
 serve:
     cd crates/client && trunk build --release && cd ../.. && cargo run -p server
 

@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Light &amp; Explore</title>
     <!-- What a shared link shows. share.jpg is rendered by examples/share.rs;
          the image's URL must be absolute, so it names where deploy-web.sh ships. -->
@@ -70,7 +70,7 @@
       .crest.small .ico { width: 15px; height: 15px; }
 
       /* Home */
-      .home { display: grid; place-items: center; background: radial-gradient(ellipse at 50% 0%, #2f3a52 0%, var(--ink) 60%); }
+      .home { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); display: grid; place-items: center; background: radial-gradient(ellipse at 50% 0%, #2f3a52 0%, var(--ink) 60%); }
       .lobby { position: relative; width: min(620px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow-y: auto; box-sizing: border-box; padding: 28px 32px; background: rgba(20, 24, 34, 0.92); border: 1px solid var(--bronze-lo); border-radius: 6px; box-shadow: 0 30px 80px rgba(0,0,0,0.5), inset 0 1px 0 rgba(226,194,138,0.12); }
       .lobby h1 { margin: 0; font-size: 44px; line-height: 1; color: var(--bronze-hi); letter-spacing: -0.01em; }
       .lobby > .note:first-of-type { font-size: 14px; margin: 8px 0 14px; }
@@ -101,6 +101,10 @@
       .lobby .refused:empty { display: none; }
       .plain { list-style: none; margin: 0; padding: 0; }
       .plain li { padding: 4px 0; }
+
+      /* On a computer each part of the HUD has its own corner. Where they
+         would meet, the compact rules below lay them out as one grid. */
+      .hud { display: contents; }
 
       /* Medallion: who you are, top left. */
       .medallion { position: absolute; top: 14px; left: 14px; display: flex; gap: 12px; align-items: center; padding: 8px 16px 8px 8px; background: linear-gradient(90deg, rgba(20,24,34,0.88), rgba(20,24,34,0.55)); border-radius: 40px 8px 8px 40px; }
@@ -354,7 +358,7 @@
       .float.miss { color: #aab; font-size: 13px; }
       .float.level { color: var(--bronze-hi); font-size: 20px; }
       .float.skill { color: #9cc8ef; font: italic 600 14px var(--serif); }
-      .toasts { position: absolute; left: 14px; bottom: 150px; list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-width: 380px; pointer-events: none; }
+      .toasts { z-index: 1; position: absolute; left: 14px; bottom: 150px; list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-width: 380px; pointer-events: none; }
       .toasts li { padding: 5px 10px; font-size: 13px; background: rgba(20,24,34,0.82); border-left: 2px solid var(--bronze); }
       .fire { position: absolute; right: 18px; bottom: 140px; width: 84px; height: 84px; padding: 0; border-radius: 50%; border: 2px solid var(--bronze-hi); background: radial-gradient(circle at 50% 35%, #8a3a24, #431710); font: 700 17px var(--serif); letter-spacing: 0.04em; color: var(--paper); text-shadow: 0 1px 3px #000; box-shadow: 0 6px 18px rgba(0,0,0,0.55); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
       .fire:active { transform: scale(0.94); background: radial-gradient(circle at 50% 35%, #b04a2c, #5a1e14); }
@@ -362,19 +366,108 @@
       .status .perf { font-variant-numeric: tabular-nums; color: var(--paper); }
 
       @media (max-width: 760px) {
-        .orb { width: 80px; height: 80px; }
-        .slot { width: 44px; height: 44px; }
-        .slot .ico { width: 24px; height: 24px; }
-        .minimap { width: 120px; height: 120px; }
-        .pane { width: calc(100% - 28px); padding: 16px 16px 20px; }
+        .hero { grid-template-columns: 1fr; grid-template-rows: none; height: auto; }
+        .bag { grid-template-columns: repeat(auto-fill, 54px); overflow: visible; }
+        .system { left: 50%; top: 18%; transform: translateX(-50%); max-width: calc(100% - 28px); animation: none; }
+      }
+
+      /* Compact: phones, tablets, and small windows. The parts share one grid
+         kept clear of the notch and the home bar, so none covers another. */
+      @media (max-width: 1120px), (max-height: 500px) {
+        .app { --map: 150px; --orb: 96px; --slot: 48px;
+          --top: max(8px, env(safe-area-inset-top)); --right: max(8px, env(safe-area-inset-right)); --bottom: max(8px, env(safe-area-inset-bottom)); --left: max(8px, env(safe-area-inset-left)); }
+        .hud { position: absolute; inset: 0; box-sizing: border-box; padding: var(--top) var(--right) var(--bottom) var(--left); display: grid; gap: 4px; pointer-events: none;
+          grid-template: "me place map" auto "me goal map" auto "me note map" auto "me asks map" auto "party . map" minmax(0, 1fr) "hint hint fire" auto "menu tip fire" auto "dock dock dock" auto / clamp(194px, 26vw, 270px) minmax(0, 1fr) auto; }
+        .hud > :not(.downed) { position: relative; inset: auto; transform: none; animation: none; min-width: 0; box-sizing: border-box; }
+        .hud button, .hud .players-list, .hud .party-mini { pointer-events: auto; }
+        .hud .medallion { grid-area: me; align-self: start; justify-self: start; max-width: 100%; gap: 10px; padding: 6px 10px 6px 6px; border-radius: 34px 8px 8px 34px; }
+        .medallion .crest { width: 48px; height: 48px; }
+        .medallion .crest .ico { width: 26px; height: 26px; }
+        .who { min-width: 0; flex: 1; }
+        .who .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .purse { flex-wrap: wrap; }
+        .points { min-height: 28px; }
+        .hud .cartouche { grid-area: place; align-self: start; justify-self: center; max-width: 100%; padding: 3px 16px 4px; white-space: normal; text-align: center; }
+        .hud .objective, .hud .boss { grid-area: goal; justify-self: center; align-self: start; max-width: 100%; font-size: 13px; }
+        .hud .boss { width: min(460px, 100%); }
+        .hud:has(.boss) .objective { display: none; }
+        .hud .minimap { grid-area: map; justify-self: end; width: var(--map); height: var(--map); }
+        .hud .requests { grid-area: asks; justify-self: center; }
+        .request { flex-wrap: wrap; justify-content: center; padding: 6px 8px; }
+        .request button { min-height: 36px; }
+        /* The players button sits under the map, and its list takes the middle. */
+        .hud .players { display: contents; }
+        .hud .players.hidden { display: none; }
+        .hud .players-toggle { grid-area: map; align-self: start; justify-self: end; box-sizing: border-box; width: var(--map); margin-top: calc(var(--map) + 4px); }
+        .hud .players-list { grid-area: 1 / 2 / 6 / 3; align-self: start; justify-self: end; box-sizing: border-box; width: min(260px, 100%); max-height: 100%; }
+        .hud:has(.players-list) :is(.cartouche, .objective, .boss, .requests, .toasts) { display: none; }
+        .players-toggle, .player-name, .player-menu button { min-height: 32px; }
+        .hud .party-mini { grid-area: party; width: auto; align-self: start; max-height: 100%; overflow-y: auto; gap: 3px; }
+        .hud .prompt { grid-area: tip; align-self: end; justify-self: center; padding: 5px 12px; font-size: 14px; }
+        .hud .lesson { grid-area: hint; justify-self: center; flex-wrap: wrap; white-space: normal; }
+        .hud .fire { grid-area: fire; align-self: end; justify-self: end; }
+        .hud .menu { grid-area: menu; align-self: end; justify-self: start; gap: 6px; }
+        .menu button { width: 44px; height: 44px; }
+        .hud .dock { grid-area: dock; justify-self: center; align-items: center; gap: 8px; max-width: 100%; }
+        .slots { gap: 4px; padding: 5px; margin: 0; }
+        .sep { margin: 0 4px; }
+        .slot .tip { display: none; }
+        .slot { width: var(--slot); height: var(--slot); }
+        .slot .ico { width: 26px; height: 26px; }
+        .orb { flex: none; box-sizing: border-box; width: var(--orb); height: var(--orb); border-width: 2px; box-shadow: 0 0 0 2px var(--bronze-lo), 0 6px 16px rgba(0,0,0,0.6); }
+        .orb-text b { font-size: calc(var(--orb) * 0.23); }
+        .orb-text span { font-size: max(9px, calc(var(--orb) * 0.12)); }
+        .hud .toasts { grid-area: note; justify-self: center; max-width: 100%; }
+        .toasts li:nth-last-child(n + 3) { display: none; }
+        .request + .request { display: none; }
+        .app:has(.hud) .status { display: none; }
+
+        .pane { left: calc(50% + (var(--left) - var(--right)) / 2); top: calc(50% + (var(--top) - var(--bottom)) / 2); width: min(1000px, calc(100% - var(--left) - var(--right) - 14px)); height: min(640px, calc(100% - var(--top) - var(--bottom) - 24px)); padding: 24px 22px 20px; }
         .pane .corner { width: 30px; height: 30px; }
         .crest-top, .crest-bottom { width: 160px; height: 27px; top: -14px; }
         .crest-bottom { top: auto; bottom: -14px; }
-        .hero { grid-template-columns: 1fr; grid-template-rows: none; height: auto; }
-        .bag { grid-template-columns: repeat(auto-fill, 54px); overflow: visible; }
-        .cartouche { top: 86px; }
-        .objective { top: 144px; max-width: calc(100% - 28px); font-size: 13px; }
-        .system { left: 50%; top: 18%; transform: translateX(-50%); max-width: calc(100% - 28px); animation: none; }
+        .pane .close { flex: none; width: 44px; height: 44px; }
+        .pane .tabs button { width: 44px; height: 44px; }
+      }
+      @media (max-width: 760px), (max-height: 500px) {
+        .app { --map: 104px; --orb: 64px; --slot: 44px; }
+        .slot .ico { width: 24px; height: 24px; }
+        .medallion .crest { width: 40px; height: 40px; }
+        .hud .medallion { gap: 8px; padding: 5px 8px 5px 5px; }
+        .who .name { font-size: 15px; }
+        .who .cls { display: none; }
+        .purse { gap: 3px 6px; margin: 0; }
+        .points { font-size: 11px; line-height: 1.1; }
+        .fire { width: 72px; height: 72px; }
+        .hud .party-mini { justify-self: stretch; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
+        .pm { gap: 5px; padding: 2px 6px; font-size: 11px; line-height: 14px; border-radius: 4px; }
+        .pm .crest { display: none; }
+        .pm-name { width: auto; flex: 2; min-width: 0; }
+        /* Someone at the door, or a fall, matters more than the signposts. */
+        .hud:has(.request) :is(.cartouche, .objective, .toasts li:not(:last-child)) { display: none; }
+        .hud:has(.request):has(.boss) .toasts { display: none; }
+        .hud:has(.downed) :is(.cartouche, .objective, .boss, .requests, .toasts, .party-mini) { display: none; }
+        .downed h2 { font-size: 30px; }
+      }
+      /* A phone held sideways: a fall is told between the hero and the map. */
+      @media (max-height: 500px) {
+        .downed { place-content: start center; padding: var(--top) calc(var(--right) + var(--map) + 4px) 0 calc(var(--left) + clamp(194px, 26vw, 270px) + 4px); }
+        .downed h2 { font-size: 24px; }
+      }
+      /* A phone held upright: the map keeps the corner, the lines below it take
+         the full width, and the potions go under the skills. */
+      @media (max-width: 640px) and (min-height: 501px) {
+        .app { --orb: clamp(48px, calc((100vw - 224px) / 2), 80px); }
+        .hud { grid-template: "me me map" auto "place place place" auto "goal goal goal" auto "note note note" auto "asks asks asks" auto "party party party" minmax(0, 1fr) "hint hint fire" auto "tip tip fire" auto "menu menu fire" auto "dock dock dock" auto / minmax(0, 1fr) 64px var(--map); }
+        .slots { flex-wrap: wrap; justify-content: center; width: 200px; box-sizing: border-box; }
+        .hud .dock { gap: 4px; }
+        .hud .players-list { grid-area: 2 / 1 / 7 / -1; }
+        .hud:has(.players-list) .party-mini { display: none; }
+        .sep { width: 100%; height: 0; margin: 0; }
+        .hud .prompt { justify-self: start; }
+        .pane > header { flex-wrap: wrap; gap: 6px 14px; }
+        .pane > header h2::after { display: none; }
+        .tabs { order: 1; width: 100%; }
       }
       @media (prefers-reduced-motion: reduce) {
         .turn { animation: none; }
