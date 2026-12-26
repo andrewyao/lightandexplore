@@ -543,9 +543,6 @@ fn RoomView(room: String) -> impl IntoView {
                 }.into_any(),
                 Screen::Game => view! { <Hud sv ui/> }.into_any(),
             }}
-            <ul class="toasts" data-testid="toasts">
-                {move || ui.toasts.get().into_iter().map(|t| view! { <li>{t.text}</li> }).collect_view()}
-            </ul>
             <footer class="status" data-testid="gpu-status">
                 <div class="perf" data-testid="perf">{move || ui.perf.get()}</div>
                 {move || format!("{footer} · GPU {}", ui.gpu.get())}
@@ -604,184 +601,189 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
     let name = sv.with_value(|sh| sh.borrow().session.name.clone());
     let hud = move |f: fn(&play::Hud) -> String| ui.hud.with(|h| h.as_ref().map(f).unwrap_or_default());
     view! {
-        <section class="medallion" data-testid="meters">
-            {move || ui.hud.with(|h| h.as_ref().map(|h| {
-                let c = h.class;
-                view! {
-                    <div class="crest" style=crest_style(c) title=c.name()>
-                        {icon(icons::class(c))}
-                        <span class="lv">{h.level}</span>
-                    </div>
-                }
-            }))}
-            <div class="who">
-                <b class="name">{name}</b>
-                <span class="cls">{move || hud(|h| h.class.name().to_string())}</span>
-                <div class="xp" title=move || hud(|h| format!("{} of {} experience to the next level", h.xp, h.xp_next))>
-                    <span style=move || format!("width:{:.1}%", ui.hud.with(|h| h.as_ref().map_or(0.0, |h| pct(h.xp, h.xp_next))))></span>
-                </div>
-                <span class="purse">
-                    {icon(icons::GOLD)}
-                    {move || hud(|h| h.gold.to_string())}
-                    {move || ui.hud.with(|h| h.as_ref().filter(|h| h.points > 0).map(|h| view! {
-                        <button class="points" on:click=move |_| toggle(ui, Panel::Inventory)>
-                            {format!("{} points to spend", h.points)}
-                        </button>
-                    }))}
-                    {move || ui.sheet.with(|s| s.as_ref().and_then(|s| s.undo.clone())).map(|what| view! {
-                        <button class="points" data-testid="undo" on:click=move |_| act(Action::Undo)>
-                            {format!("Undo {what} (U)")}
-                        </button>
-                    })}
-                    {move || ui.hud.with(|h| h.as_ref().filter(|h| h.blessed > 0).map(|_| view! {
-                        <span class="blessed">"Blessed"</span>
-                    }))}
-                    {move || ui.hud.with(|h| h.as_ref().filter(|h| h.poisoned > 0).map(|h| view! {
-                        <span class="poisoned" data-testid="poisoned">{format!("Poisoned {}s", h.poisoned)}</span>
-                    }))}
-                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.gliding).map(|armed| view! {
-                        <span class="gliding" data-testid="gliding">{if armed { "Gliding" } else { "Gliding, hands full" }}</span>
-                    }))}
-                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.rushing_to.clone())).map(|to| view! {
-                        <span class="gliding" data-testid="rushing">{format!("Running to {to}")}</span>
-                    })}
-                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.errand.clone())).map(|line| view! {
-                        <span class="gliding" data-testid="errand">{line}</span>
-                        <button class="points" on:click=move |_| act(Action::DropErrand)>"Abandon"</button>
-                    })}
-                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.offer)).map(|e| view! {
-                        <button class="points" data-testid="offer" title=e.brief() on:click=move |_| act(Action::Errand)>
-                            {format!("Take errand: {}", e.name())}
-                        </button>
-                    })}
-                </span>
-            </div>
-        </section>
-
-        <section class="cartouche" data-testid="place">
-            <b>{move || hud(|h| h.place.clone())}</b>
-            <span>{move || hud(|h| h.next.clone().unwrap_or_default())}</span>
-        </section>
-        <p class="objective" data-testid="objective">{move || hud(|h| h.objective.clone().unwrap_or_default())}</p>
-
-        {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.guardian)).map(|(hp, level)| view! {
-            <section class="boss" data-testid="boss">
-                <span class="boss-name">{format!("Road guardian, level {level}")}</span>
-                <div class="boss-bar"><span style=format!("width:{hp}%")></span></div>
-            </section>
-        })}
-
-        <section class="dock" data-testid="skills">
-            <Orb ui kind="hp" label="Health" read=|h| (h.hp, h.max_hp)/>
-            <div class="slots">
-                {(0..3usize).map(|i| view! {
-                    {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.skills.get(i).cloned())).map(|s| {
-                        let k = s.key;
-                        let cooling = s.cooldown > 0;
-                        let sweep = if cooling { f32::from(s.cooldown) / f32::from(s.total.max(1)) } else { 0.0 };
-                        view! {
-                            <button
-                                class="slot skill"
-                                class:ready=!cooling && s.affordable
-                                class:dry=!s.affordable
-                                style=format!("--sweep:{:.3}", sweep.min(1.0))
-                                title=format!("{}: costs {} blood", s.name, s.cost)
-                                on:click=move |_| sv.with_value(|sh| sh.borrow_mut().controls.skill(k))
-                            >
-                                {icon(icons::skill(s.skill))}
-                                <span class="key">{k}</span>
-                                <span class="cost">{s.cost}</span>
-                                {cooling.then(|| view! { <span class="cd">{format!("{:.0}", (f32::from(s.cooldown) / 10.0).ceil())}</span> })}
-                                <span class="tip">{s.name}</span>
-                            </button>
-                        }
-                    })}
-                }).collect_view()}
-                <span class="sep"></span>
-                {Potion::ALL.into_iter().zip(["Z", "X", "C", "V"]).enumerate().map(|(i, (p, key))| {
-                    let n = move || ui.hud.with(|h| h.as_ref().map_or(0, |h| h.potions[i]));
+        <div class="hud">
+            <section class="medallion" data-testid="meters">
+                {move || ui.hud.with(|h| h.as_ref().map(|h| {
+                    let c = h.class;
                     view! {
-                        <button class=format!("slot potion p{i}") class:empty=move || n() == 0
-                            title=p.name() on:click=move |_| act(Action::Drink(p))>
-                            {icon(icons::potion(p))}
-                            <span class="key">{key}</span>
-                            <span class="count">{n}</span>
-                            <span class="tip">{p.name()}</span>
-                        </button>
-                    }
-                }).collect_view()}
-            </div>
-            <Orb ui kind="blood" label="Blood" read=|h| (h.blood, h.max_blood)/>
-        </section>
-
-        {move || (coarse_pointer() && ui.hud.with(|h| h.as_ref().is_some_and(|h| h.armed && h.downed.is_none()))).then(|| {
-            let hold = move |down: bool| sv.with_value(|sh| {
-                let mut p = sh.borrow_mut();
-                p.controls.attack(down);
-                if down {
-                    p.learn(ui::Lesson::Fight);
-                }
-            });
-            view! {
-                <button class="fire" data-testid="fire"
-                    on:pointerdown=move |e| { e.prevent_default(); hold(true) }
-                    on:pointerup=move |_| hold(false)
-                    on:pointercancel=move |_| hold(false)
-                    on:pointerleave=move |_| hold(false)
-                >"Fire"</button>
-            }
-        })}
-
-        <p class="prompt" data-testid="prompt">{move || ui.prompt.get()}</p>
-        {move || ui.lesson.get().filter(|_| !coarse_pointer()).map(|l| view! {
-            <p class="lesson" data-testid="lesson">
-                {l.keys().iter().map(|k| view! { <kbd>{*k}</kbd> }).collect_view()}
-                <span>{l.text()}</span>
-            </p>
-        })}
-
-        {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.downed)).map(|secs| view! {
-            <section class="downed" data-testid="downed">
-                <h2>"You have fallen"</h2>
-                <p>{format!("An ally can revive you for {secs} more seconds.")}</p>
-                <button on:click=move |_| act(Action::Respawn)>"Return to town (R)"</button>
-            </section>
-        })}
-
-        {move || ui.hud.with(|h| h.as_ref().filter(|h| h.party.len() > 1).map(|h| view! {
-            <section class="party-mini">
-                {h.party.iter().filter(|m| !m.you).map(|m| view! {
-                    <div class="pm" class:down=m.downed>
-                        <span class="crest small" style=crest_style(m.class)>{icon(icons::class(m.class))}</span>
-                        <span class="pm-name">{m.name.clone()}</span>
-                        <span class="pm-bar"><span style=format!("width:{}%", m.hp)></span></span>
-                    </div>
-                }).collect_view()}
-            </section>
-        }))}
-
-        {move || ui.hud.with(|h| h.as_ref().filter(|h| h.is_leader && !h.requests.is_empty()).map(|h| view! {
-            <section class="requests" data-testid="requests">
-                {h.requests.iter().map(|(id, label)| {
-                    let id = *id;
-                    view! {
-                        <div class="request">
-                            <span>{label.clone()}</span>
-                            <button class="yes" data-testid="accept" on:click=move |_| act(Action::Decide { who: id, accept: true })>"Accept"</button>
-                            <button on:click=move |_| act(Action::Decide { who: id, accept: false })>"Decline"</button>
+                        <div class="crest" style=crest_style(c) title=c.name()>
+                            {icon(icons::class(c))}
+                            <span class="lv">{h.level}</span>
                         </div>
                     }
-                }).collect_view()}
+                }))}
+                <div class="who">
+                    <b class="name">{name}</b>
+                    <span class="cls">{move || hud(|h| h.class.name().to_string())}</span>
+                    <div class="xp" title=move || hud(|h| format!("{} of {} experience to the next level", h.xp, h.xp_next))>
+                        <span style=move || format!("width:{:.1}%", ui.hud.with(|h| h.as_ref().map_or(0.0, |h| pct(h.xp, h.xp_next))))></span>
+                    </div>
+                    <span class="purse">
+                        {icon(icons::GOLD)}
+                        {move || hud(|h| h.gold.to_string())}
+                        {move || ui.hud.with(|h| h.as_ref().filter(|h| h.points > 0).map(|h| view! {
+                            <button class="points" on:click=move |_| toggle(ui, Panel::Inventory)>
+                                {format!("{} points to spend", h.points)}
+                            </button>
+                        }))}
+                        {move || ui.sheet.with(|s| s.as_ref().and_then(|s| s.undo.clone())).map(|what| view! {
+                            <button class="points" data-testid="undo" on:click=move |_| act(Action::Undo)>
+                                {format!("Undo {what} (U)")}
+                            </button>
+                        })}
+                        {move || ui.hud.with(|h| h.as_ref().filter(|h| h.blessed > 0).map(|_| view! {
+                            <span class="blessed">"Blessed"</span>
+                        }))}
+                        {move || ui.hud.with(|h| h.as_ref().filter(|h| h.poisoned > 0).map(|h| view! {
+                            <span class="poisoned" data-testid="poisoned">{format!("Poisoned {}s", h.poisoned)}</span>
+                        }))}
+                        {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.gliding).map(|armed| view! {
+                            <span class="gliding" data-testid="gliding">{if armed { "Gliding" } else { "Gliding, hands full" }}</span>
+                        }))}
+                        {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.rushing_to.clone())).map(|to| view! {
+                            <span class="gliding" data-testid="rushing">{format!("Running to {to}")}</span>
+                        })}
+                        {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.errand.clone())).map(|line| view! {
+                            <span class="gliding" data-testid="errand">{line}</span>
+                            <button class="points" on:click=move |_| act(Action::DropErrand)>"Abandon"</button>
+                        })}
+                        {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.offer)).map(|e| view! {
+                            <button class="points" data-testid="offer" title=e.brief() on:click=move |_| act(Action::Errand)>
+                                {format!("Take errand: {}", e.name())}
+                            </button>
+                        })}
+                    </span>
+                </div>
             </section>
-        }))}
 
-        <Minimap ui/>
-        <Players sv ui/>
-        <nav class="menu">
-            {TABS.map(|(panel, ico, title, key)| view! {
-                <button title=format!("{title} ({key})") on:click=move |_| toggle(ui, panel)>{icon(ico)}<span class="key">{key}</span></button>
-            }).into_iter().collect_view()}
-        </nav>
+            <section class="cartouche" data-testid="place">
+                <b>{move || hud(|h| h.place.clone())}</b>
+                <span>{move || hud(|h| h.next.clone().unwrap_or_default())}</span>
+            </section>
+            <p class="objective" data-testid="objective">{move || hud(|h| h.objective.clone().unwrap_or_default())}</p>
+
+            {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.guardian)).map(|(hp, level)| view! {
+                <section class="boss" data-testid="boss">
+                    <span class="boss-name">{format!("Road guardian, level {level}")}</span>
+                    <div class="boss-bar"><span style=format!("width:{hp}%")></span></div>
+                </section>
+            })}
+
+            <section class="dock" data-testid="skills">
+                <Orb ui kind="hp" label="Health" read=|h| (h.hp, h.max_hp)/>
+                <div class="slots">
+                    {(0..3usize).map(|i| view! {
+                        {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.skills.get(i).cloned())).map(|s| {
+                            let k = s.key;
+                            let cooling = s.cooldown > 0;
+                            let sweep = if cooling { f32::from(s.cooldown) / f32::from(s.total.max(1)) } else { 0.0 };
+                            view! {
+                                <button
+                                    class="slot skill"
+                                    class:ready=!cooling && s.affordable
+                                    class:dry=!s.affordable
+                                    style=format!("--sweep:{:.3}", sweep.min(1.0))
+                                    title=format!("{}: costs {} blood", s.name, s.cost)
+                                    on:click=move |_| sv.with_value(|sh| sh.borrow_mut().controls.skill(k))
+                                >
+                                    {icon(icons::skill(s.skill))}
+                                    <span class="key">{k}</span>
+                                    <span class="cost">{s.cost}</span>
+                                    {cooling.then(|| view! { <span class="cd">{format!("{:.0}", (f32::from(s.cooldown) / 10.0).ceil())}</span> })}
+                                    <span class="tip">{s.name}</span>
+                                </button>
+                            }
+                        })}
+                    }).collect_view()}
+                    <span class="sep"></span>
+                    {Potion::ALL.into_iter().zip(["Z", "X", "C", "V"]).enumerate().map(|(i, (p, key))| {
+                        let n = move || ui.hud.with(|h| h.as_ref().map_or(0, |h| h.potions[i]));
+                        view! {
+                            <button class=format!("slot potion p{i}") class:empty=move || n() == 0
+                                title=p.name() on:click=move |_| act(Action::Drink(p))>
+                                {icon(icons::potion(p))}
+                                <span class="key">{key}</span>
+                                <span class="count">{n}</span>
+                                <span class="tip">{p.name()}</span>
+                            </button>
+                        }
+                    }).collect_view()}
+                </div>
+                <Orb ui kind="blood" label="Blood" read=|h| (h.blood, h.max_blood)/>
+            </section>
+
+            {move || (coarse_pointer() && ui.hud.with(|h| h.as_ref().is_some_and(|h| h.armed && h.downed.is_none()))).then(|| {
+                let hold = move |down: bool| sv.with_value(|sh| {
+                    let mut p = sh.borrow_mut();
+                    p.controls.attack(down);
+                    if down {
+                        p.learn(ui::Lesson::Fight);
+                    }
+                });
+                view! {
+                    <button class="fire" data-testid="fire"
+                        on:pointerdown=move |e| { e.prevent_default(); hold(true) }
+                        on:pointerup=move |_| hold(false)
+                        on:pointercancel=move |_| hold(false)
+                        on:pointerleave=move |_| hold(false)
+                    >"Fire"</button>
+                }
+            })}
+
+            <p class="prompt" data-testid="prompt">{move || ui.prompt.get()}</p>
+            {move || ui.lesson.get().filter(|_| !coarse_pointer()).map(|l| view! {
+                <p class="lesson" data-testid="lesson">
+                    {l.keys().iter().map(|k| view! { <kbd>{*k}</kbd> }).collect_view()}
+                    <span>{l.text()}</span>
+                </p>
+            })}
+
+            {move || ui.hud.with(|h| h.as_ref().and_then(|h| h.downed)).map(|secs| view! {
+                <section class="downed" data-testid="downed">
+                    <h2>"You have fallen"</h2>
+                    <p>{format!("An ally can revive you for {secs} more seconds.")}</p>
+                    <button on:click=move |_| act(Action::Respawn)>"Return to town (R)"</button>
+                </section>
+            })}
+
+            {move || ui.hud.with(|h| h.as_ref().filter(|h| h.party.len() > 1).map(|h| view! {
+                <section class="party-mini">
+                    {h.party.iter().filter(|m| !m.you).map(|m| view! {
+                        <div class="pm" class:down=m.downed>
+                            <span class="crest small" style=crest_style(m.class)>{icon(icons::class(m.class))}</span>
+                            <span class="pm-name">{m.name.clone()}</span>
+                            <span class="pm-bar"><span style=format!("width:{}%", m.hp)></span></span>
+                        </div>
+                    }).collect_view()}
+                </section>
+            }))}
+
+            {move || ui.hud.with(|h| h.as_ref().filter(|h| h.is_leader && !h.requests.is_empty()).map(|h| view! {
+                <section class="requests" data-testid="requests">
+                    {h.requests.iter().map(|(id, label)| {
+                        let id = *id;
+                        view! {
+                            <div class="request">
+                                <span>{label.clone()}</span>
+                                <button class="yes" data-testid="accept" on:click=move |_| act(Action::Decide { who: id, accept: true })>"Accept"</button>
+                                <button on:click=move |_| act(Action::Decide { who: id, accept: false })>"Decline"</button>
+                            </div>
+                        }
+                    }).collect_view()}
+                </section>
+            }))}
+
+            <Minimap ui/>
+            <Players sv ui/>
+            <nav class="menu">
+                {TABS.map(|(panel, ico, title, key)| view! {
+                    <button title=format!("{title} ({key})") on:click=move |_| toggle(ui, panel)>{icon(ico)}<span class="key">{key}</span></button>
+                }).into_iter().collect_view()}
+            </nav>
+            <ul class="toasts" data-testid="toasts">
+                {move || ui.toasts.get().into_iter().map(|t| view! { <li>{t.text}</li> }).collect_view()}
+            </ul>
+        </div>
         {move || match ui.panel.get() {
             Panel::None => ().into_any(),
             Panel::Inventory => view! { <Inventory sv ui/> }.into_any(),
