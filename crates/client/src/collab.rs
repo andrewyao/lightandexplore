@@ -7,14 +7,57 @@
 //! second tab of the same room joins as a new player. A duplicated tab copies
 //! that storage, so when the room says another socket took the player over,
 //! this tab drops the id and rejoins as someone new instead of taking it back.
+//! It does the same when a room that started over lets it into someone else's
+//! seat (`client::seat`), before it has read, or saved, any of their hero.
 
+use client::seat::Seat;
 use game::rooms::{TurnedAway, turned_away};
-use game::{ActorId, Frame, NewHero, Replica, WireError};
+use game::{ActorId, Frame, NewHero, Replica, Tick, WireError};
 pub use lightrooms::client::{Socket, go_home, rooms_url, url};
 use lightrooms::client::{Link, Resume};
 
 /// This game's keys in `sessionStorage`.
 const APP: &str = "lightandexplore";
+
+/// How long a tab that had a seat keeps trying a full room. Its old hero
+/// may hold the last place, and goes after the room's 10 s grace.
+const FULL_RETRY_MS: f64 = 15_000.0;
+
+/// The seat kept for a reload, beside the bare id that pages from before
+/// seats read.
+fn load_seat(room: &str, name: &str) -> Option<Seat> {
+    let id = ActorId(Resume::new(APP, room).load()?);
+    let seat = session_storage()
+        .and_then(|s| s.get_item(&seat_key(room)).ok()?)
+        .and_then(|json| serde_json::from_str::<Seat>(&json).ok());
+    match seat {
+        Some(s) => s.is_for(id, name).then_some(s),
+        // An older page's id says nothing of its room.
+        None => Seat::is_unique(id).then(|| Seat::new(id, name, Tick(0), 0.0)),
+    }
+}
+
+fn save_seat(room: &str, seat: &Seat) {
+    Resume::new(APP, room).save(seat.id().0);
+    if let (Some(s), Ok(json)) = (session_storage(), serde_json::to_string(seat)) {
+        let _ = s.set_item(&seat_key(room), &json);
+    }
+}
+
+fn forget_seat(room: &str) {
+    Resume::new(APP, room).forget();
+    if let Some(s) = session_storage() {
+        let _ = s.remove_item(&seat_key(room));
+    }
+}
+
+fn seat_key(room: &str) -> String {
+    format!("{APP}.seat.{room}")
+}
+
+fn session_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.session_storage().ok().flatten()
+}
 
 /// Leaves a line for the home page to show once.
 pub fn leave_notice(text: &str) {
@@ -42,7 +85,12 @@ pub struct Session {
     pub name: String,
     pub hero: NewHero,
     replica: Option<Replica>,
-    resume: Option<ActorId>,
+    /// The place to take back on the next socket.
+    seat: Option<Seat>,
+    /// Whether this tab has been in the room before.
+    returning: bool,
+    /// When the room first said it was full.
+    full_since: Option<f64>,
     link: Link,
     pub leaving: bool,
 }
@@ -50,7 +98,9 @@ pub struct Session {
 impl Session {
     pub fn new(room: String, name: String, hero: NewHero) -> Session {
         Session {
-            resume: Resume::new(APP, &room).load().map(ActorId),
+            seat: load_seat(&room, &name),
+            returning: Resume::new(APP, &room).load().is_some(),
+            full_since: None,
             room,
             name,
             hero,
@@ -78,20 +128,42 @@ impl Session {
         if let Some(s) = self.link.socket() {
             let save = crate::store::hero(&self.name);
             let world = crate::store::world(&self.room);
-            s.send(Replica::hello(&self.name, self.hero, save, world, self.resume).as_bytes());
+            s.send(Replica::hello(&self.name, self.hero, save, world, self.seat.as_ref().map(Seat::id)).as_bytes());
         }
     }
 
+    /// `Err` drops the socket, and the next one joins with what is left of
+    /// the seat.
     pub fn receive(&mut self, bytes: &[u8], now_ms: f64) -> Result<Got, WireError> {
+        let wall = js_sys::Date::now();
         match &mut self.replica {
             None => {
                 if let Some(why) = turned_away(bytes) {
+                    let since = *self.full_since.get_or_insert(wall);
+                    if why == TurnedAway::RoomFull && self.returning && wall - since < FULL_RETRY_MS {
+                        return Err(WireError::Unexpected);
+                    }
                     self.leaving = true;
                     return Ok(Got::TurnedAway(why));
                 }
                 let r = Replica::new(bytes)?;
-                self.resume = Some(r.you());
-                Resume::new(APP, &self.room).save(r.you().0);
+                self.full_since = None;
+                self.returning = true;
+                let seat = match self.seat.take().filter(|s| s.id() == r.you()) {
+                    Some(s) if s.is_ours(r.tick(), wall) => s,
+                    Some(_) => {
+                        // Whoever sat here was told `Replaced` and is joining
+                        // again, so nobody misses the hero this takes along.
+                        if let Some(s) = self.link.socket() {
+                            s.send(Replica::leave().as_bytes());
+                        }
+                        forget_seat(&self.room);
+                        return Err(WireError::Unexpected);
+                    }
+                    None => Seat::new(r.you(), &self.name, r.tick(), wall),
+                };
+                save_seat(&self.room, &seat);
+                self.seat = Some(seat);
                 self.replica = Some(r);
                 self.link.welcomed();
                 Ok(Got::Welcome)
@@ -105,7 +177,12 @@ impl Session {
                     crate::store::set_world(&self.room, &w);
                 }
                 if r.replaced() {
-                    self.resume = None;
+                    self.seat = None;
+                    forget_seat(&self.room);
+                } else if let Some(s) = &mut self.seat
+                    && s.hear(r.tick(), wall)
+                {
+                    save_seat(&self.room, s);
                 }
                 Ok(Got::Frame)
             }
@@ -116,8 +193,8 @@ impl Session {
     pub fn leave(&mut self) {
         self.send(&Replica::leave());
         self.leaving = true;
-        self.resume = None;
-        Resume::new(APP, &self.room).forget();
+        self.seat = None;
+        forget_seat(&self.room);
     }
 
     /// Sends once welcomed; earlier frames are dropped.

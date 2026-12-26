@@ -9,5 +9,6 @@ pub mod music;
 pub mod packs;
 pub mod probe;
 pub mod rooms;
+pub mod seat;
 pub mod sound;
 pub mod ui;
