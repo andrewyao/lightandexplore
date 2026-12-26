@@ -9,6 +9,8 @@ mod collab;
 #[cfg(target_arch = "wasm32")]
 mod debug;
 #[cfg(target_arch = "wasm32")]
+mod download;
+#[cfg(target_arch = "wasm32")]
 mod play;
 #[cfg(target_arch = "wasm32")]
 mod store;
@@ -19,7 +21,7 @@ mod usage;
 fn main() {
     console_error_panic_hook::set_once();
     store::migrate();
-    art::fetch();
+    download::start();
     leptos::mount::mount_to_body(app::App);
 }
 

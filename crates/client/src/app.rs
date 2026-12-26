@@ -8,6 +8,7 @@ use std::time::Duration;
 use client::draw::{ICON_FRAMES, class_color, grade_color, icon_file};
 use client::icons;
 use client::input::Key;
+use client::loading::Loading;
 use client::rooms;
 use client::ui::{self, BlipKind, FORGE_STEPS};
 use game::item::{Base, Grade, Material, Potion, Slot};
@@ -27,6 +28,7 @@ use web_sys::{Element, KeyboardEvent, MouseEvent};
 use crate::audio::APP;
 use crate::collab::{self, Session};
 use crate::debug;
+use crate::download;
 use crate::play::{self, Panel, Play, Screen, Shared, Ui, now_ms};
 use crate::store;
 
@@ -166,15 +168,19 @@ fn on_mouse(sv: Sv, e: &MouseEvent) {
     });
 }
 
+fn reload() {
+    if let Some(w) = web_sys::window() {
+        let _ = w.location().reload();
+    }
+}
+
 /// A new player names themselves and picks a hero first. A shared room URL
 /// then opens that room straight away; otherwise the home page does.
 #[component]
 pub fn App() -> impl IntoView {
     let hash = web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default();
     let hash_change = window_event_listener(ev::hashchange, move |_| {
-        if let Some(w) = web_sys::window() {
-            let _ = w.location().reload();
-        }
+        reload();
     });
     on_cleanup(move || hash_change.remove());
     let target = StoredValue::new(rooms::room_from_hash(&hash));
@@ -459,19 +465,21 @@ fn RoomView(room: String) -> impl IntoView {
         sh.borrow_mut().canvas = Some(el.clone());
         let gpu_sh = sh.clone();
         spawn_local(async move {
-            gpu_sh.borrow_mut().gpu_status = "loading models".into();
-            play::sync(&gpu_sh);
-            let status = match art::ready().await {
-                Err(e) => format!("models unavailable: {e}"),
-                Ok(installed) => match lightrender::Gpu::from_canvas(el, installed).await {
-                    Ok(gpu) => {
-                        gpu_sh.borrow_mut().gpu = Some(gpu);
-                        "ready".to_string()
+            let loading = match download::ready().await {
+                Err(e) => Loading::NoFiles(e),
+                Ok(installed) => {
+                    gpu_sh.borrow_mut().loading = Loading::Graphics;
+                    play::sync(&gpu_sh);
+                    match lightrender::Gpu::from_canvas(el, installed).await {
+                        Ok(gpu) => {
+                            gpu_sh.borrow_mut().gpu = Some(gpu);
+                            Loading::Ready
+                        }
+                        Err(e) => Loading::NoGraphics(e.to_string()),
                     }
-                    Err(e) => format!("unavailable: {e}"),
-                },
+                }
             };
-            gpu_sh.borrow_mut().gpu_status = status;
+            gpu_sh.borrow_mut().loading = loading;
             play::sync(&gpu_sh);
         });
         play::connect(&sh);
@@ -545,7 +553,7 @@ fn RoomView(room: String) -> impl IntoView {
             }}
             <footer class="status" data-testid="gpu-status">
                 <div class="perf" data-testid="perf">{move || ui.perf.get()}</div>
-                {move || format!("{footer} · GPU {}", ui.gpu.get())}
+                {move || format!("{footer} · GPU {}", ui.loading.with(Loading::status))}
             </footer>
         </main>
     }
@@ -666,6 +674,13 @@ fn Hud(sv: Sv, ui: Ui) -> impl IntoView {
                 <section class="boss" data-testid="boss">
                     <span class="boss-name">{format!("Road guardian, level {level}")}</span>
                     <div class="boss-bar"><span style=format!("width:{hp}%")></span></div>
+                </section>
+            })}
+
+            {move || ui.loading.with(|l| l.notice().map(|text| (text, l.failed()))).map(|(text, failed)| view! {
+                <section class="loading" data-testid="loading" role="status">
+                    <p>{text}</p>
+                    {failed.then(|| view! { <button on:click=move |_| reload()>"Try again"</button> })}
                 </section>
             })}
 

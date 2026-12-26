@@ -32,21 +32,11 @@ pub const URLS: Files<&str> = Files {
     weapons: env!("LIGHTSEEK_URL_WEAPONS"),
 };
 
-/// The web client's downloads, in `ready`'s order.
-#[cfg(target_arch = "wasm32")]
-const ORDER: [&str; 4] = [URLS.figures, URLS.beasts, URLS.props, URLS.weapons];
-
-/// Starts the web client's downloads, as the page opens.
-#[cfg(target_arch = "wasm32")]
-pub fn fetch() {
-    lightrender::web::start(&ORDER);
-}
-
-/// The fetched assets, installed: what a web `Gpu` waits on.
-#[cfg(target_arch = "wasm32")]
-pub async fn ready() -> Result<Installed, lightrender::web::LoadError> {
-    lightrender::web::ready(ORDER, |[figures, beasts, props, weapons]| install(Files { figures, beasts, props, weapons })).await
-}
+/// How many bytes `URLS` unpack to, all together.
+pub const BYTES: usize = match usize::from_str_radix(env!("LIGHTSEEK_BYTES"), 10) {
+    Ok(n) => n,
+    Err(_) => panic!("LIGHTSEEK_BYTES is a number"),
+};
 
 /// Parses the assets into lightrender, once.
 pub fn install(files: Files<&[u8]>) -> Result<Installed, BadAsset> {

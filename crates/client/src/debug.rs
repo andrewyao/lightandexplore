@@ -23,7 +23,7 @@ use crate::play::{Shared, now_ms};
 fn state(sh: &Shared) -> JsValue {
     let p = sh.borrow();
     let view = p.session.replica().map(|r| r.view(now_ms()));
-    let probe = probe::probe(view.as_ref(), p.controls.intent().1, &p.gpu_status);
+    let probe = probe::probe(view.as_ref(), p.controls.intent().1, &p.loading.status());
     let json = serde_json::to_string(&probe).unwrap_or_default();
     JSON::parse(&json).unwrap_or(JsValue::NULL)
 }

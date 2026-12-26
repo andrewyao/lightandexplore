@@ -2,7 +2,8 @@
 //! which their licence keeps out of the repository, or else the committed
 //! public-domain `assets/figures.bin`. Native builds embed the assets; the
 //! web client fetches them from `LIGHTSEEK_URL_*`, each tagged with a hash of
-//! its bytes so a browser never pairs a new wasm with a stale cached file.
+//! its bytes so a browser never pairs a new wasm with a stale cached file, and
+//! knows from `LIGHTSEEK_BYTES` how much there is to come.
 
 use std::path::Path;
 
@@ -20,6 +21,7 @@ fn main() {
         "cargo::rustc-env=LIGHTSEEK_FIGURES={}",
         dir.join(figures).display()
     );
+    let mut total = 0;
     for (key, file) in [
         ("FIGURES", figures),
         ("BEASTS", "beasts.bin"),
@@ -33,7 +35,9 @@ fn main() {
             "cargo::rustc-env=LIGHTSEEK_URL_{key}=assets/{file}?v={:016x}",
             fnv1a(&bytes)
         );
+        total += bytes.len();
     }
+    println!("cargo::rustc-env=LIGHTSEEK_BYTES={total}");
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
